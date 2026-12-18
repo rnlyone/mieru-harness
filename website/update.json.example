@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "latest": {
+    "version": "1.1.0",
+    "notes": "Perbaikan bug dan startup lebih cepat.",
+    "releasedAt": "2026-12-18T00:00:00Z",
+    "minMacOS": "13.5",
+    "downloads": {
+      "macos-universal": "https://dsh-native.ruzman.my.id/downloads/DeepSeek-1.1.0-macos.dmg"
+    },
+    "sha256": {
+      "macos-universal": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  }
+}

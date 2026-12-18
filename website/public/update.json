@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "latest": {
+    "version": "1.3.2",
+    "notes": "Mieru 1.3.2: panel kanan kini berupa tab. Buka Files, Terminal, Jobs, Info atau Browser lewat tombol +. Link, job dan file dari chat membuka tabnya sendiri, dan setiap preview file (termasuk PDF) mendapat tab baru. Saat Mieru bekerja, baris langkah menampilkan logo Mieru beranimasi, teks berkilau dan waktu berjalan. Sidebar kiri bergaya Finder dengan tombol jendela dan logo Mieru di dalamnya. Pengguna baru mulai di folder 'Mieru Workspace', dan setiap sesi kini selalu berjalan di workspace. Crash saat membuka Settings sebelum Mieru selesai dimuat sudah diperbaiki. 'API Key Set' kini 'Settings'. Penyebab gagal koneksi kini dicatat untuk laporan bug.",
+    "releasedAt": "2026-12-18T15:11:17Z",
+    "minMacOS": "11.0",
+    "downloads": {
+      "macos-universal": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.3.2-macos.dmg"
+    },
+    "sha256": {
+      "macos-universal": "02ce5b1436ada2a802463ae61f6f0edaf14dff98ab396eeb7c8c00f6298350a8"
+    },
+    "size": {
+      "macos-universal": 107400539
+    }
+  }
+}

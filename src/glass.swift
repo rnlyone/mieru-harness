@@ -1,0 +1,330 @@
+import AppKit
+
+// ---------------------------------------------------------------------------
+// The glass look: porcelain and ink, like the app icon, over a soft sea tint.
+// Built on NSVisualEffectView, so macOS does the blur. Every colour adapts to
+// light and dark, and Reduce Transparency turns the glass into solid panels.
+// ---------------------------------------------------------------------------
+
+enum Theme {
+    static func color(_ light: NSColor, _ dark: NSColor) -> NSColor {
+        NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light }
+    }
+    static func rgb(_ hex: Int, _ a: CGFloat = 1) -> NSColor {
+        NSColor(srgbRed: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: a)
+    }
+    static let ink = color(rgb(0x14181F), rgb(0xF1F4F8))
+    static let inkSoft = color(rgb(0x14181F, 0.72), rgb(0xF1F4F8, 0.72))
+    static let onInk = color(.white, rgb(0x14181F))
+    static let fill = color(rgb(0xFFFFFF, 0.42), rgb(0xFFFFFF, 0.08))
+    static let fillStrong = color(rgb(0xFFFFFF, 0.72), rgb(0xFFFFFF, 0.15))
+    static let hairline = color(rgb(0x14181F, 0.10), rgb(0xFFFFFF, 0.12))
+    static let scrim = color(rgb(0xF6F8FB, 0.62), rgb(0x0E1218, 0.58))
+    static let solid = color(rgb(0xF4F6F9), rgb(0x171B22))
+    static let rimLit = color(rgb(0xFFFFFF, 0.95), rgb(0xFFFFFF, 0.42))
+    static let rimDim = color(rgb(0xFFFFFF, 0.25), rgb(0xFFFFFF, 0.06))
+    static let sea = [color(rgb(0x6FA8DC, 0.55), rgb(0x2B6CB0, 0.50)),
+                      color(rgb(0x8FD3D1, 0.45), rgb(0x1F7A8C, 0.42)),
+                      color(rgb(0xB9C4E8, 0.50), rgb(0x4A5A9A, 0.38))]
+    // The left sidebar is solid, like Finder's: no glass.
+    static let sidebar = color(rgb(0xF4F5F7), rgb(0x2B2F30))
+    static let sidebarRim = color(rgb(0x14181F, 0.10), rgb(0xFFFFFF, 0.07))
+    static let rowSelected = color(rgb(0x14181F, 0.10), rgb(0xFFFFFF, 0.11))
+    static let rowHover = color(rgb(0x14181F, 0.06), rgb(0xFFFFFF, 0.07))
+    /// The user's messages and their attachments, as in Claude: a soft grey, not the ink.
+    static let bubble = color(rgb(0x14181F, 0.07), rgb(0xFFFFFF, 0.10))
+    /// Tab strips: the recessed track and the raised selected tab, as in Terminal.
+    static let tabTrack = color(rgb(0x14181F, 0.06), rgb(0x000000, 0.22))
+    static let tabSelected = color(rgb(0xFFFFFF, 0.92), rgb(0xFFFFFF, 0.14))
+    static var reduceTransparency: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
+}
+
+/// A view whose layer colours follow light/dark and the transparency setting.
+class AdaptiveView: NSView {
+    private var token: NSObjectProtocol?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        token = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.refresh() }
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+    deinit { token.map(NSWorkspace.shared.notificationCenter.removeObserver) }
+
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refresh() }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); refresh() }
+
+    final func refresh() {
+        // NSColor.cgColor resolves against the current appearance.
+        let saved = NSAppearance.current
+        NSAppearance.current = effectiveAppearance
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        applyColors()
+        CATransaction.commit()
+        NSAppearance.current = saved
+    }
+    func applyColors() {}
+}
+
+/// The window's backdrop: the blurred desktop, with three soft pools of colour so
+/// that the panels in front have something to frost.
+final class SeaBackdrop: AdaptiveView {
+    private let blur = NSVisualEffectView()
+    private let tint = NSView()
+    private let pools = (0..<3).map { _ in CAGradientLayer() }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        blur.material = .underWindowBackground
+        blur.blendingMode = .behindWindow
+        blur.state = .followsWindowActiveState
+        tint.wantsLayer = true
+        for v in [blur, tint] { v.frame = bounds; v.autoresizingMask = [.width, .height]; addSubview(v) }
+        for p in pools {
+            p.type = .radial
+            p.startPoint = CGPoint(x: 0.5, y: 0.5)
+            p.endPoint = CGPoint(x: 1, y: 1)
+            tint.layer?.addSublayer(p)
+        }
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func layout() {
+        super.layout()
+        let w = bounds.width, h = bounds.height
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pools[0].frame = CGRect(x: -w * 0.25, y: h * 0.25, width: w * 0.9, height: h * 1.1)
+        pools[1].frame = CGRect(x: w * 0.45, y: -h * 0.45, width: w * 0.85, height: h * 1.1)
+        pools[2].frame = CGRect(x: w * 0.55, y: h * 0.45, width: w * 0.7, height: h * 0.9)
+        CATransaction.commit()
+    }
+    override func applyColors() {
+        let solid = Theme.reduceTransparency
+        layer?.backgroundColor = solid ? Theme.solid.cgColor : nil
+        tint.isHidden = solid
+        for (p, c) in zip(pools, Theme.sea) { p.colors = [c.cgColor, c.withAlphaComponent(0).cgColor] }
+    }
+}
+
+/// One pane of glass: frost, translucent fill, a rim lit from the top left, and a soft shadow.
+final class GlassPanel: AdaptiveView {
+    let content = NSView()
+    private let frost = NSVisualEffectView()
+    private let fillView = NSView()
+    private let rim = CAGradientLayer()
+    private let rimMask = CAShapeLayer()
+    private let radius: CGFloat
+
+    init(radius: CGFloat) {
+        self.radius = radius
+        super.init(frame: .zero)
+        frost.material = .popover
+        frost.blendingMode = .withinWindow
+        frost.state = .active
+        frost.wantsLayer = true
+        fillView.wantsLayer = true
+        content.wantsLayer = true
+        for v in [frost, fillView, content] {
+            v.autoresizingMask = [.width, .height]
+            v.layer?.cornerRadius = radius
+            v.layer?.masksToBounds = true
+            addSubview(v)
+        }
+        rim.startPoint = CGPoint(x: 0, y: 1)
+        rim.endPoint = CGPoint(x: 1, y: 0)
+        rimMask.fillColor = nil
+        rimMask.strokeColor = .black
+        rimMask.lineWidth = 1
+        rim.mask = rimMask
+        layer?.masksToBounds = false
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func layout() {
+        super.layout()
+        for v in [frost, fillView, content] { v.frame = bounds }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if rim.superlayer == nil { layer?.addSublayer(rim) }
+        rim.zPosition = 10
+        rim.frame = bounds
+        rimMask.path = CGPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerWidth: radius, cornerHeight: radius, transform: nil)
+        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        CATransaction.commit()
+    }
+    override func applyColors() {
+        let solid = Theme.reduceTransparency
+        frost.isHidden = solid
+        fillView.layer?.backgroundColor = (solid ? Theme.solid : Theme.fill).cgColor
+        rim.colors = solid ? [Theme.hairline.cgColor, Theme.hairline.cgColor]
+                           : [Theme.rimLit.cgColor, Theme.rimDim.cgColor, Theme.rimLit.withAlphaComponent(0.35).cgColor]
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowOpacity = 0.16
+        layer?.shadowRadius = 18
+        layer?.shadowOffset = CGSize(width: 0, height: -6)
+    }
+}
+
+/// A flat rounded fill, for bubbles and cards. No blur of its own: nested frost is slow.
+final class FillView: AdaptiveView {
+    var fill: NSColor { didSet { refresh() } }
+    private let border: NSColor?
+    init(_ fill: NSColor, radius: CGFloat, border: NSColor? = nil) {
+        self.fill = fill
+        self.border = border
+        super.init(frame: .zero)
+        layer?.cornerRadius = radius
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+    override func applyColors() {
+        layer?.backgroundColor = fill.cgColor
+        layer?.borderColor = border?.cgColor
+        layer?.borderWidth = border == nil ? 0 : 1
+    }
+}
+
+/// Round ink button with a symbol (send, stop).
+final class InkButton: NSButton {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        isBordered = false
+        imagePosition = .imageOnly
+        wantsLayer = true
+        layer?.cornerRadius = 16
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+    override var isEnabled: Bool { didSet { needsDisplay = true } }
+    override var wantsUpdateLayer: Bool { false }
+    override func draw(_ dirtyRect: NSRect) {
+        Theme.ink.withAlphaComponent(isEnabled ? (isHighlighted ? 0.75 : 1) : 0.28).setFill()
+        NSBezierPath(ovalIn: circle).fill()
+        guard let image = image else { return }
+        let size = image.size
+        let r = NSRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+        let tinted = NSImage(size: size, flipped: false) { rect in
+            image.draw(in: rect)
+            Theme.onInk.set()
+            rect.fill(using: .sourceAtop)
+            return true
+        }
+        tinted.draw(in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    }
+    private var circle: NSRect {
+        let d = min(bounds.width, bounds.height)
+        return NSRect(x: bounds.midX - d / 2, y: bounds.midY - d / 2, width: d, height: d)
+    }
+    override func drawFocusRingMask() { NSBezierPath(ovalIn: circle).fill() }
+    override var focusRingMaskBounds: NSRect { bounds }
+}
+
+func symbol(_ name: String, _ label: String, size: CGFloat = 13, weight: NSFont.Weight = .medium) -> NSImage {
+    let image = NSImage(systemSymbolName: name, accessibilityDescription: label) ?? NSImage()
+    return image.withSymbolConfiguration(.init(pointSize: size, weight: weight)) ?? image
+}
+
+// ---------------------------------------------------------------------------
+// Markdown, only what chat replies use: fences, headings, lists, bold, code.
+// ---------------------------------------------------------------------------
+
+enum Markdown {
+    enum Block { case text(NSAttributedString), code(String, String) }
+
+    static func blocks(_ source: String) -> [Block] {
+        var out: [Block] = [], lines: [String] = [], inCode = false, lang = ""
+        func flush() {
+            let joined = lines.joined(separator: "\n")
+            lines = []
+            if inCode { out.append(.code(joined, lang)); return }
+            let t = joined.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty { out.append(.text(prose(t))) }
+        }
+        for line in source.components(separatedBy: "\n") {
+            let t = line.trimmingCharacters(in: .whitespaces)
+            if t.hasPrefix("```") {
+                flush()
+                if !inCode { lang = String(t.dropFirst(3)) }
+                inCode.toggle()
+            } else { lines.append(line) }
+        }
+        flush()
+        return out
+    }
+
+    private static func prose(_ text: String) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        for (i, raw) in text.components(separatedBy: "\n").enumerated() {
+            var line = raw, size: CGFloat = 14, weight = NSFont.Weight.regular
+            let style = NSMutableParagraphStyle()
+            style.lineSpacing = 3
+            if let r = line.range(of: "^#{1,6} ", options: .regularExpression) {
+                size = line.hasPrefix("# ") ? 19 : line.hasPrefix("## ") ? 17 : 15
+                weight = .semibold
+                line.removeSubrange(r)
+            } else if let r = line.range(of: "^\\s*[-*] ", options: .regularExpression) {
+                let depth = CGFloat(line[r].count - 2) * 5
+                line.replaceSubrange(r, with: "•\t")
+                style.firstLineHeadIndent = depth
+                style.headIndent = depth + 16
+                style.tabStops = [NSTextTab(textAlignment: .left, location: depth + 16)]
+            }
+            if i > 0 { out.append(NSAttributedString(string: "\n")) }
+            let a = inline(line, size: size, weight: weight)
+            a.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: a.length))
+            out.append(a)
+        }
+        return out
+    }
+
+    private static let spans = try! NSRegularExpression(pattern: "`([^`]+)`|\\*\\*(.+?)\\*\\*")
+
+    private static func inline(_ s: String, size: CGFloat, weight: NSFont.Weight) -> NSMutableAttributedString {
+        let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: Theme.ink]
+        let out = NSMutableAttributedString(), ns = s as NSString
+        var at = 0
+        for m in spans.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
+            out.append(NSAttributedString(string: ns.substring(with: NSRange(location: at, length: m.range.location - at)), attributes: base))
+            var a = base
+            let code = m.range(at: 1), bold = m.range(at: 2)
+            if code.location != NSNotFound {
+                a[.font] = NSFont.monospacedSystemFont(ofSize: size - 1, weight: weight)
+                a[.backgroundColor] = Theme.fillStrong
+                out.append(NSAttributedString(string: ns.substring(with: code), attributes: a))
+            } else {
+                a[.font] = NSFont.systemFont(ofSize: size, weight: .semibold)
+                out.append(NSAttributedString(string: ns.substring(with: bold), attributes: a))
+            }
+            at = m.range.location + m.range.length
+        }
+        out.append(NSAttributedString(string: ns.substring(from: at), attributes: base))
+        return out
+    }
+}
+
+
+/// A solid rounded panel (the left sidebar), drawn like Finder's sidebar.
+final class SolidPanel: AdaptiveView {
+    let content = NSView()
+    private let radius: CGFloat
+
+    init(radius: CGFloat) {
+        self.radius = radius
+        super.init(frame: .zero)
+        layer?.cornerRadius = radius
+        layer?.borderWidth = 1
+        layer?.masksToBounds = true
+        if #available(macOS 10.15, *) { layer?.cornerCurve = .continuous }
+        content.autoresizingMask = [.width, .height]
+        addSubview(content)
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func layout() { super.layout(); content.frame = bounds }
+    override func applyColors() {
+        layer?.backgroundColor = Theme.sidebar.cgColor
+        layer?.borderColor = Theme.sidebarRim.cgColor
+    }
+}

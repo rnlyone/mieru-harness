@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Mieru Reports</title>
+<style>
+  :root { color-scheme: light dark; --ink: #15171c; --soft: #6b7280; --line: #e5e7eb; --bg: #f7f7f8; --card: #fff; --red: #c0392b; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #eceef2; --soft: #9aa1ad; --line: #2a2d33; --bg: #121315; --card: #1a1c1f; --red: #ff6b5e; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; gap: 12px; align-items: center; padding: 16px 24px; border-bottom: 1px solid var(--line); background: var(--card); position: sticky; top: 0; }
+  header h1 { font-size: 16px; margin: 0 auto 0 0; }
+  input, select, button { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+  button { cursor: pointer; }
+  main { display: grid; grid-template-columns: minmax(320px, 40%) 1fr; height: calc(100vh - 62px); }
+  #list { overflow: auto; border-right: 1px solid var(--line); }
+  .row { padding: 10px 24px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .row:hover, .row.on { background: var(--card); }
+  .row .t { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meta { color: var(--soft); font-size: 12px; }
+  .pill { display: inline-block; border: 1px solid var(--line); border-radius: 99px; padding: 0 8px; font-size: 11px; margin-right: 4px; }
+  .crash, .harness-exit { color: var(--red); }
+  #detail { overflow: auto; padding: 20px 24px; }
+  pre { white-space: pre-wrap; word-break: break-word; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px; font: 12px/1.4 ui-monospace, Menlo, monospace; }
+  .empty { color: var(--soft); padding: 40px 24px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Mieru Reports</h1>
+  <select id="status"><option value="">All</option><option>new</option><option>seen</option><option>fixing</option><option>fixed</option><option>wontfix</option><option>duplicate</option></select>
+  <input id="token" type="password" placeholder="Reports token" autocomplete="off">
+  <button id="load">Load</button>
+</header>
+<main>
+  <div id="list"><p class="empty">Enter the reports token to see reports.</p></div>
+  <div id="detail"></div>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+$("#token").value = sessionStorage.getItem("reportsToken") || "";
+async function api(path, options = {}) {
+  const token = $("#token").value.trim();
+  sessionStorage.setItem("reportsToken", token);
+  const res = await fetch("api/" + path, { ...options, headers: { "X-Reports-Token": token, "Content-Type": "application/json" } });
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error || res.statusText);
+  return body;
+}
+async function load() {
+  try {
+    const status = $("#status").value;
+    const data = await api("reports.php" + (status ? "?status=" + status : ""));
+    $("#list").innerHTML = data.reports.length ? data.reports.map((r) => `
+      <div class="row" data-id="${esc(r.id)}">
+        <div class="t ${esc(r.kind)}">${esc(r.title)}</div>
+        <div class="meta"><span class="pill">${esc(r.status)}</span><span class="pill">${esc(r.kind)}</span>
+          ${esc(r.version)} · ${esc(r.os)} · ${esc(r.receivedAt.replace("T", " ").slice(0, 16))}${r.sameSignature > 1 ? " · ×" + r.sameSignature : ""}</div>
+      </div>`).join("") : `<p class="empty">No reports.</p>`;
+    document.querySelectorAll(".row").forEach((el) => el.onclick = () => show(el.dataset.id, el));
+  } catch (e) { $("#list").innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
+}
+async function show(id, el) {
+  document.querySelectorAll(".row").forEach((r) => r.classList.toggle("on", r === el));
+  const r = await api("reports.php?id=" + encodeURIComponent(id));
+  const crash = r.crash ? `<h3>Crash report</h3><pre>${esc(r.crash.text)}</pre>` : "";
+  const log = r.harness?.log ? `<h3>Harness log</h3><pre>${esc(r.harness.log)}</pre>` : "";
+  const events = r.session?.events?.length ? `<h3>Session events</h3><pre>${esc(JSON.stringify(r.session.events, null, 2))}</pre>` : "";
+  $("#detail").innerHTML = `
+    <h2>${esc(r.title)}</h2>
+    <p class="meta">${esc(r.id)} · ${esc(r.kind)} · Mieru ${esc(r.app?.version)} (${esc(r.app?.arch)}) · ${esc(r.system?.os)} · ${esc(r.system?.model)}</p>
+    <p>
+      <select id="st">${["new","seen","fixing","fixed","wontfix","duplicate"].map((s) => `<option ${s === r.status ? "selected" : ""}>${s}</option>`).join("")}</select>
+      <input id="res" size="40" placeholder="Resolution" value="${esc(r.resolution)}">
+      <button id="save">Save</button>
+    </p>
+    ${r.note ? `<h3>Note from the user</h3><pre>${esc(r.note)}</pre>` : ""}
+    <h3>Message</h3><pre>${esc(r.message)}${r.code ? "\n\ncode: " + esc(r.code) : ""}</pre>
+    ${events}${crash}${log}`;
+  $("#save").onclick = async () => {
+    await api("reports.php?id=" + encodeURIComponent(id), { method: "POST", body: JSON.stringify({ status: $("#st").value, resolution: $("#res").value }) });
+    load();
+  };
+}
+$("#load").onclick = load;
+$("#status").onchange = load;
+if ($("#token").value) load();
+</script>
+</body>
+</html>

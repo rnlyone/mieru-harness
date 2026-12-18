@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="120 150 280 220" width="560" height="440">
+  <title>Mieru</title>
+  <g fill="#FFFFFF">
+    <path d="M158.5 199 A127.5 127.5 0 0 0 286 326.5" fill="none" stroke="#FFFFFF" stroke-width="50" stroke-linecap="round"/>
+    <path d="M228.8 173.3 L341.8 205.7 A60 60 0 1 1 228.8 173.3 Z" stroke="#FFFFFF" stroke-width="16" stroke-linejoin="round"/>
+    <circle cx="352" cy="288.5" r="25.2"/>
+  </g>
+</svg>

@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mieru Harness untuk macOS</title>
+<meta name="description" content="Mieru adalah aplikasi Mac native untuk DeepSeek Harness: sesi, workspace, terminal, berkas dan browser dalam satu jendela. Swift dan AppKit, Node.js sudah termasuk, jalan dari macOS 11.">
+<meta property="og:title" content="Mieru Harness untuk macOS">
+<meta property="og:description" content="Mieru adalah aplikasi Mac native untuk DeepSeek Harness: sesi, workspace, terminal, berkas dan browser dalam satu jendela. Swift dan AppKit, Node.js sudah termasuk, jalan dari macOS 11.">
+<meta property="og:url" content="https://harness.mieru.or.id/id/">
+<meta name="theme-color" content="#121316">
+<meta name="author" content="Ruzman">
+<link rel="canonical" href="https://harness.mieru.or.id/id/">
+<link rel="alternate" hreflang="en" href="https://harness.mieru.or.id/">
+<link rel="alternate" hreflang="id" href="https://harness.mieru.or.id/id/">
+<link rel="alternate" hreflang="ja" href="https://harness.mieru.or.id/jp/">
+<link rel="alternate" hreflang="x-default" href="https://harness.mieru.or.id/">
+<link rel="icon" href="/mieru.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=Geist+Mono:wght@400;500;700&family=Inter:wght@400;500;600&display=swap">
+
+<link rel="stylesheet" href="/assets/site.css?v=6">
+</head>
+<body>
+<script>document.documentElement.classList.add("js")</script>
+
+<header class="bar mono">
+  <a class="home" href="/id/" aria-label="Mieru"><svg viewBox="128 150 264 210" aria-hidden="true"><g fill="#fff"><path d="M158.5 199 A127.5 127.5 0 0 0 286 326.5" fill="none" stroke="#fff" stroke-width="50" stroke-linecap="round"/><path d="M228.8 173.3 L341.8 205.7 A60 60 0 1 1 228.8 173.3 Z" stroke="#fff" stroke-width="16" stroke-linejoin="round"/><circle cx="352" cy="288.5" r="25.2"/></g></svg><b>Mieru</b></a>
+  <nav aria-label="Bagian halaman">
+    <a href="#features" data-nav="features">Isi</a>
+    <a href="#principles" data-nav="principles">Prinsip</a>
+    <a href="#start" data-nav="start">Pasang</a>
+    <a href="/id/releases/">Rilis</a>
+  </nav>
+  <span class="grow"></span>
+  <span class="langs" role="group" aria-label="Bahasa"><a href="/?lang=en" hreflang="en" lang="en" data-lang="en">EN</a><a href="/id/" hreflang="id" lang="id" data-lang="id" aria-current="page">ID</a><a href="/jp/" hreflang="ja" lang="ja" data-lang="jp">JP</a></span>
+  <span class="ver" data-version-label>macOS 11+</span>
+  <a class="get" href="https://dsh-native.ruzman.my.id/downloads/Mieru-1.3.2-macos.dmg" data-dmg><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v9M4 7l4 4 4-4M2 14.5h12" fill="none" stroke="currentColor" stroke-width="1.6"/></svg> Unduh</a>
+</header>
+
+<main class="frame" id="top">
+
+  <section id="mieru" aria-labelledby="t-hero">
+    <div class="head mono"><span>01 / Mieru Harness</span><span>Swift · AppKit · Node 22</span></div>
+    <div class="hero">
+      <div class="copy">
+        <h1 id="t-hero" data-in>Harness-nya, kini terlihat.</h1>
+        <p class="lede" data-in style="--d:1"><strong>Mieru</strong> adalah aplikasi Mac native untuk DeepSeek Harness: sesi, workspace, terminal, berkas dan browser dalam satu jendela. Ditulis dengan Swift dan AppKit, tanpa Chromium, dengan Node.js yang sudah ikut di dalamnya.</p>
+        <div class="actions" data-in style="--d:2">
+          <a class="btn primary mono" href="https://dsh-native.ruzman.my.id/downloads/Mieru-1.3.2-macos.dmg" data-dmg><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v9M4 7l4 4 4-4M2 14.5h12" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span data-dl-text>Unduh Mieru 1.3.2</span></a>
+          <a class="btn mono" href="#start">Cara memasang</a>
+          <a class="btn mono" href="https://github.com/rnlyone/mieru-harness"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>Lihat di GitHub</a>
+        </div>
+        <p class="meta mono" data-in style="--d:3"><span data-meta>macOS 11 atau lebih baru · Universal (Apple silicon dan Intel) · 107 MB</span></p>
+        <p class="note" data-in style="--d:4"><b>Satu unduhan, lalu selesai.</b> Versi berikutnya dipasang dari dalam aplikasi lewat Check for Updates, lengkap dengan cek SHA-256 dan tanda tangan.</p>
+      </div>
+      <div class="stage" id="stage" aria-hidden="true">
+        <canvas id="ascii"></canvas>
+        <div class="cap mono"><span>見える · mieru · terlihat</span><span data-lens-hint>Arahkan kursor</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="features" aria-labelledby="t-features">
+    <div class="head mono"><span>02 / Isi jendela</span><span>Delapan bagian, satu aplikasi</span></div>
+    <div class="intro">
+      <h2 id="t-features" data-in>Semua fitur harness, digambar native.</h2>
+      <p data-in style="--d:1">Mieru menjalankan inti resmi <b>@deepseek-ai/dsh</b> di 127.0.0.1 dan memakai API yang sama dengan antarmuka web-nya. Bedanya, setiap layar di bawah ini adalah AppKit asli.</p>
+    </div>
+    <div class="grid">
+      <article class="cell" data-in style="--d:0">
+        <div class="top mono"><span>Sesi &amp; workspace</span><span class="key">⌘N</span></div>
+<pre aria-hidden="true"><b>▾ Mieru Workspace</b>               <i>+</i>
+    Perbaiki jendela update   2m
+  <span class="k">  Sidebar seperti Finder   40m</span>
+    Crash di Settings          3h
+<b>▸ dsh-native</b>
+<b>▸ website</b>
+<i>  Cari sesi…</i></pre>
+        <div class="body">
+          <h3>Sesi dan workspace</h3>
+          <p>Buat, ganti nama, sematkan, fork, arsipkan dan cari sesi. Setiap sesi berjalan di folder workspace-nya sendiri.</p>
+          <div class="tags"><span>Pin</span><span>Fork</span><span>Arsip</span></div>
+        </div>
+      </article>
+      <article class="cell" data-in style="--d:1">
+        <div class="top mono"><span>Langkah terlipat</span><span class="key">▸</span></div>
+<pre aria-hidden="true"><b>▾ Ran 3 commands, read 2 files</b>
+  ├ $ swift build           0.8s
+  ├ $ ./build.sh             41s
+  ├ read src/app.swift
+  ├ read src/panels.swift
+  └ <i>thinking  12 baris</i>
+<b>▸ Ran 1 command</b></pre>
+        <div class="body">
+          <h3>Langkah yang terlipat</h3>
+          <p>Pikiran dan pemanggilan alat dalam satu giliran tampil sebagai satu baris. Buka untuk melihat tiap langkah, buka lagi untuk keluarannya.</p>
+          <div class="tags"><span>Thinking</span><span>Tool calls</span><span>Diff</span></div>
+        </div>
+      </article>
+      <article class="cell" data-in style="--d:2">
+        <div class="top mono"><span>Persetujuan</span><span class="key">⏎</span></div>
+<pre aria-hidden="true"><i>Mieru ingin menjalankan:</i>
+
+  <b>$ rm -rf .build</b>
+
+<span class="k"> Allow Once ⏎ </span>   Reject ⎋
+
+<i>Rencana: 4 langkah  ·  Tinjau</i></pre>
+        <div class="body">
+          <h3>Izin sebelum bertindak</h3>
+          <p>Allow Once dengan Return, Reject dengan Esc. Rencana bisa ditinjau sebelum dijalankan, dan pertanyaan pilihan ganda dijawab di tempat.</p>
+          <div class="tags"><span>Approval</span><span>Plan review</span></div>
+        </div>
+      </article>
+      <article class="cell" data-in style="--d:3">
+        <div class="top mono"><span>Composer</span><span class="key">/</span></div>
+<pre aria-hidden="true"><b>perbaiki @src/updater.swift</b>
+<b>lalu jalankan /test</b>▍
+
+
+
+<i>+  Akses: Ask   Agent   Model ▾</i>   <span class="k"> ↑ </span></pre>
+        <div class="body">
+          <h3>Kotak perintah</h3>
+          <p>Lampirkan gambar dan berkas, panggil perintah dengan <b>/</b>, rujuk berkas dengan <b>@</b>, lalu pilih mode akses, model dan tingkat penalaran.</p>
+          <div class="tags"><span>@ berkas</span><span>/ perintah</span><span>Gambar</span></div>
+        </div>
+      </article>
+      <article class="cell" data-in style="--d:0">
+        <div class="top mono"><span>Panel kanan</span><span class="key">⌘B</span></div>
+<pre aria-hidden="true"><span class="k"> Files </span> Terminal  Info  <span class="k"> spec.pdf × </span>  <b>+</b>
+
+<b>▾ src</b>
+    app.swift
+    <b>panels.swift</b>
+    updater.swift
+<b>▸ assets</b>
+  README.md</pre>
+        <div class="body">
+          <h3>Semuanya dalam tab</h3>
+          <p>Buka Files, Terminal, Jobs, Info atau Browser sebagai tab lewat tombol +. Setiap berkas yang dipratinjau, termasuk PDF dan Office, mendapat tab sendiri.</p>
+          <div class="tags"><span>Tab</span><span>PDF</span><span>Office</span></div>
+        </div>
+      </article>
+      <article class="cell" data-in style="--d:1">
+        <div class="top mono"><span>Terminal</span><span class="key">$</span></div>
+<pre aria-hidden="true"><i>~/Documents/Mieru Workspace</i>
+<b>$ npm test</b>
+
+  ✓ 42 passed   (1.9s)
+
+<b>$ git status --short</b>
+ M src/app.swift
+<b>$</b> ▍</pre>
+        <div class="body">
+          <h3>Terminal di sebelah chat</h3>
+          <p>Terminal sungguhan di workspace yang sama dengan sesi, jadi hasil kerja agen bisa langsung dicoba tanpa pindah aplikasi.</p>
+          <div class="tags"><span>Shell</span><span>Workspace</span></div>
+        </div>
+      </article>
+      <article class="cell" data-in style="--d:2">
+        <div class="top mono"><span>Browser</span><span class="key">⌘T</span></div>
+<pre aria-hidden="true"><span class="k"> localhost:5173 </span>  docs   <i>+</i>
+<i>‹  ›  ⟳</i>   <b>http://localhost:5173/</b>
+┌──────────────────────────────┐
+│                              │
+│   tautan dari chat terbuka   │
+│   di sini, bukan di Safari   │
+└──────────────────────────────┘</pre>
+        <div class="body">
+          <h3>Browser bertab</h3>
+          <p>Tautan dari chat terbuka di panel kanan dengan tab, Back, Forward dan Reload. Satu klik untuk membukanya di browser utama.</p>
+          <div class="tags"><span>Tab</span><span>Preview</span></div>
+        </div>
+      </article>
+      <article class="cell" data-in style="--d:3">
+        <div class="top mono"><span>Update &amp; laporan</span><span class="key">↻</span></div>
+<pre aria-hidden="true"><b>Mieru versi baru tersedia</b>
+
+Mengunduh  <b>███████████</b><i>░░░░</i>  75%
+<i>80 MB dari 107 MB · 14 dtk</i>
+                        <span class="k"> Cancel </span>
+
+<i>Gagal? </i><b>Report Bug</b><i> mengirim lognya</i></pre>
+        <div class="body">
+          <h3>Update dan Report Bug</h3>
+          <p>Progres tiap tahap terlihat dan bisa dibatalkan. Kegagalan di chat punya tombol Report Bug, tanpa isi percakapan, nama pengguna atau kunci API.</p>
+          <div class="tags"><span>SHA-256</span><span>codesign</span><span>Crash report</span></div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section id="principles" aria-labelledby="t-principles">
+    <div class="head mono"><span>03 / Prinsip</span><span>Berlaku di setiap rilis</span></div>
+    <div class="principles">
+      <div class="lead">
+        <h2 id="t-principles" data-in>Dibuat seperti aplikasi Mac biasa.</h2>
+        <p data-in style="--d:1">Bukan halaman web yang dibungkus. Mieru membuka cepat, ikut tema terang dan gelap sistem, dan tetap jalan di Mac yang tidak lagi dapat macOS terbaru.</p>
+      </div>
+      <dl>
+        <div class="row" data-in style="--d:0"><dt>Native, bukan web</dt><dd>Swift, AppKit, WebKit dan PDFKit. Tidak ada Electron dan tidak ada Chromium yang ikut terpasang.</dd></div>
+        <div class="row" data-in style="--d:1"><dt>Inti resmi, tidak diubah</dt><dd>Mieru menjalankan <code>@deepseek-ai/dsh</code> apa adanya dan berbicara lewat RPC, stream WebSocket dan event yang sama dengan antarmuka web-nya.</dd></div>
+        <div class="row" data-in style="--d:2"><dt>Node.js sudah di dalam</dt><dd>Node 22 ikut terbawa untuk Apple silicon dan Intel. Tidak perlu Homebrew, nvm atau terminal untuk memasang.</dd></div>
+        <div class="row" data-in style="--d:3"><dt>Jalan di Mac lama</dt><dd>macOS 11 Big Sur ke atas, termasuk Monterey di MacBook Pro Intel. Satu DMG universal untuk keduanya.</dd></div>
+        <div class="row" data-in style="--d:4"><dt>Update yang bisa diperiksa</dt><dd>Setiap rilis punya SHA-256 di feed. Aplikasi menolak DMG yang tidak cocok dan memeriksa tanda tangannya sebelum memasang.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section id="start" aria-labelledby="t-start">
+    <div class="head mono"><span>04 / Pasang</span><span>Kira-kira dua menit</span></div>
+    <div class="start">
+      <div>
+        <h2 id="t-start" class="sr">Cara memasang Mieru</h2>
+        <ol class="steps">
+          <li data-in style="--d:0"><h3>Unduh DMG-nya</h3><p>Satu berkas untuk Apple silicon dan Intel, sekitar <span data-size>107 MB</span>.</p></li>
+          <li data-in style="--d:1"><h3>Seret ke Applications</h3><p>Buka DMG, lalu seret Mieru ke folder Applications. Node.js dan harness sudah ada di dalamnya.</p></li>
+          <li data-in style="--d:2"><h3>Izinkan sekali</h3><p>Mieru belum dinotarisasi Apple, jadi macOS menolaknya pada pembukaan pertama. Buka System Settings, Privacy &amp; Security, lalu pilih Open Anyway.</p></li>
+          <li data-in style="--d:3"><h3>Masuk atau tambah API key</h3><p>Masuk dengan akun DeepSeek atau tempel API key di Settings. Sesi pertama berjalan di <code>~/Documents/Mieru Workspace</code>.</p></li>
+        </ol>
+      </div>
+      <aside class="release" aria-labelledby="t-rel" data-in>
+        <div>
+          <p class="when mono" data-date>Dirilis 18 Desember 2026</p>
+          <h3 id="t-rel" data-rel-version>Yang baru di 1.3.2</h3>
+        </div>
+        <ul class="notes" data-notes><li>Panel kanan kini berupa tab: buka Files, Terminal, Jobs, Info atau Browser lewat tombol +, dan link, job serta file dari chat membuka tabnya sendiri. Setiap preview file, termasuk PDF, mendapat tab baru.</li><li>Saat Mieru bekerja, baris langkah menampilkan logo Mieru beranimasi, teks berkilau dan waktu berjalan.</li><li>Sidebar kiri bergaya Finder dengan tombol jendela dan logo Mieru di dalamnya.</li><li>Pengguna baru mulai di folder Mieru Workspace, dan setiap sesi kini selalu berjalan di workspace.</li><li>Crash saat membuka Settings sebelum Mieru selesai dimuat sudah diperbaiki. API Key Set kini Settings.</li><li>Penyebab gagal koneksi kini dicatat untuk laporan bug.</li></ul>
+        <dl class="facts mono">
+          <dt>Sistem</dt><dd data-min>macOS 11 atau lebih baru</dd>
+          <dt>Ukuran</dt><dd data-size>107 MB</dd>
+          <dt>Arsitektur</dt><dd>Universal</dd>
+        </dl>
+        <div>
+          <p class="mono label">SHA-256</p>
+          <div class="sha"><code data-sha>02ce5b1436ada2a802463ae61f6f0edaf14dff98ab396eeb7c8c00f6298350a8</code><button type="button" data-copy>Salin</button></div>
+        </div>
+        <pre class="cmd" data-cmd>shasum -a 256 ~/Downloads/Mieru-1.3.2-macos.dmg</pre>
+        <div class="actions">
+          <a class="btn primary mono" href="https://dsh-native.ruzman.my.id/downloads/Mieru-1.3.2-macos.dmg" data-dmg><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v9M4 7l4 4 4-4M2 14.5h12" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span data-dl-text>Unduh Mieru 1.3.2</span></a>
+          <a class="btn mono" href="/id/releases/">Semua rilis</a>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+</main>
+
+<nav class="index" aria-label="Bagian halaman">
+  <a href="#mieru" data-sec="mieru">Mieru</a>
+  <a href="#features" data-sec="features">Isi</a>
+  <a href="#principles" data-sec="principles">Prinsip</a>
+  <a href="#start" data-sec="start">Pasang</a>
+</nav>
+
+<footer class="frame">
+  <div class="word" id="word" aria-hidden="true"><canvas id="wordc"></canvas></div>
+  <div class="fine">
+    <p class="credit">Dibuat oleh <a href="https://ruzman.my.id">Ruzman</a>. Karya lainnya ada di <a href="https://github.com/rnlyone">GitHub</a>.</p>
+    <p>Proyek tidak resmi dan tidak berafiliasi dengan DeepSeek. Mieru menjalankan inti resmi <code>@deepseek-ai/dsh</code> (MIT).</p>
+    <p class="mono links"><a href="/id/releases/">Rilis</a><a href="https://github.com/rnlyone/mieru-harness">Lihat di GitHub</a><a href="https://ruzman.my.id">ruzman.my.id</a><a href="https://dsh-native.ruzman.my.id/update.json">update.json</a></p>
+  </div>
+</footer>
+<script type="application/json" id="i18n">{"download": "Unduh Mieru {v}", "version": "Versi {v}", "min": "macOS {m} atau lebih baru", "universal": "Universal (Apple silicon dan Intel)", "released": "Dirilis {d}", "locale": "id-ID", "copy": "Salin", "copied": "Tersalin", "touch": "Sentuh dan geser", "feedNotes": true, "notes": {"1.3.2": ["Panel kanan kini berupa tab: buka Files, Terminal, Jobs, Info atau Browser lewat tombol +, dan link, job serta file dari chat membuka tabnya sendiri. Setiap preview file, termasuk PDF, mendapat tab baru.", "Saat Mieru bekerja, baris langkah menampilkan logo Mieru beranimasi, teks berkilau dan waktu berjalan.", "Sidebar kiri bergaya Finder dengan tombol jendela dan logo Mieru di dalamnya.", "Pengguna baru mulai di folder Mieru Workspace, dan setiap sesi kini selalu berjalan di workspace.", "Crash saat membuka Settings sebelum Mieru selesai dimuat sudah diperbaiki. API Key Set kini Settings.", "Penyebab gagal koneksi kini dicatat untuk laporan bug."], "1.3.1": ["Jendela update menunjukkan progres setiap tahap: unduh, buka DMG, salin, cek tanda tangan.", "Tombol Cancel tetap bisa ditekan sampai selesai, dan setiap tahap punya batas waktu.", "Kegagalan update bisa dilaporkan lewat Report Bug."], "1.3.0": ["Langkah thinking dan tool dilipat jadi satu baris ringkasan (“Ran 3 commands”) yang bisa dibuka per langkah.", "Error koneksi tidak lagi muncul dua kali dan diberi penjelasan.", "Tombol Report Bug pada error, laporan crash otomatis, dan menu Mieru › Report a Problem."], "1.2.0": ["Nama dan ikon baru: DeepSeek menjadi Mieru.", "Antarmuka Swift native dengan semua fitur Mieru Harness: sesi, workspace, terminal, berkas, jobs, browser, plugin, tugas terjadwal dan pengaturan.", "Blok kode berwarna; sidebar beranimasi dan bisa diubah lebarnya."], "1.1.0": ["Tampilan baru yang sepenuhnya native, tanpa browser.", "Aplikasi tidak lagi menutup sendiri saat dibuka, dan pembaruan dipasang langsung dari dalam aplikasi."]}, "relH3": "Yang baru di {v}"}</script>
+<script src="/assets/site.js?v=6" defer></script>
+</body>
+</html>

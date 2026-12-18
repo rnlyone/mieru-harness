@@ -1,0 +1,59 @@
+[
+  {
+    "version": "1.3.2",
+    "date": "2026-12-18T15:11:17Z",
+    "size": 107400539,
+    "sha256": "02ce5b1436ada2a802463ae61f6f0edaf14dff98ab396eeb7c8c00f6298350a8",
+    "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.3.2-macos.dmg",
+    "notes": {
+      "en": ["The right panel is now tabs: open Files, Terminal, Jobs, Info or Browser from the + menu, and links, jobs and files from the chat open their own tab. Every previewed file, PDFs included, gets a new tab.", "While Mieru works, the step row shows an animated Mieru mark, a sheen on the title and the time running.", "Finder-style sidebar with the window buttons and the Mieru mark inside it.", "New installs start in a Mieru Workspace folder, and every session now runs in a workspace.", "Fixed a crash when opening Settings before Mieru finished starting. API Key Set is now Settings.", "Connection failures now log their cause for bug reports."],
+      "id": ["Panel kanan kini berupa tab: buka Files, Terminal, Jobs, Info atau Browser lewat tombol +, dan link, job serta file dari chat membuka tabnya sendiri. Setiap preview file, termasuk PDF, mendapat tab baru.", "Saat Mieru bekerja, baris langkah menampilkan logo Mieru beranimasi, teks berkilau dan waktu berjalan.", "Sidebar kiri bergaya Finder dengan tombol jendela dan logo Mieru di dalamnya.", "Pengguna baru mulai di folder Mieru Workspace, dan setiap sesi kini selalu berjalan di workspace.", "Crash saat membuka Settings sebelum Mieru selesai dimuat sudah diperbaiki. API Key Set kini Settings.", "Penyebab gagal koneksi kini dicatat untuk laporan bug."],
+      "jp": ["右パネルがタブ式になりました。+ メニューから Files、Terminal、Jobs、Info、Browser を開けます。チャット内のリンク、ジョブ、ファイルはそれぞれ専用のタブで開き、プレビューしたファイル（PDF を含む）も新しいタブになります。", "Mieru の作業中は、ステップ行にアニメーションする Mieru マーク、タイトルの光沢、経過時間が表示されます。", "Finder 風のサイドバー。ウインドウボタンと Mieru マークがサイドバーの中に収まりました。", "新規インストールでは Mieru Workspace フォルダから始まり、すべてのセッションがワークスペース内で動くようになりました。", "Mieru の起動完了前に Settings を開くとクラッシュする問題を修正。API Key Set は Settings になりました。", "接続失敗の原因が記録され、バグ報告に含まれるようになりました。"]
+    }
+  },
+  {
+    "version": "1.3.1",
+    "date": "2026-12-18T14:18:57Z",
+    "size": 109154179,
+    "sha256": "757b36e75925e661801df21b7c53652314e7923a9663c0fdc88f1e3c3c7b80ff",
+    "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.3.1-macos.dmg",
+    "notes": {
+      "en": ["The update window shows the progress of every stage: download, open the disk image, copy, check the signature.", "Cancel stays clickable until the update finishes, and every stage has a time limit.", "A failed update can be sent with Report Bug."],
+      "id": ["Jendela update menunjukkan progres setiap tahap: unduh, buka DMG, salin, cek tanda tangan.", "Tombol Cancel tetap bisa ditekan sampai selesai, dan setiap tahap punya batas waktu.", "Kegagalan update bisa dilaporkan lewat Report Bug."],
+      "jp": ["アップデート画面に各段階（ダウンロード、ディスクイメージを開く、コピー、署名の確認）の進行状況が表示されます。", "完了するまで Cancel を押せるようになり、各段階に制限時間が付きました。", "アップデートの失敗を Report Bug で報告できます。"]
+    }
+  },
+  {
+    "version": "1.3.0",
+    "date": "2026-12-18T13:56:13Z",
+    "size": 109073183,
+    "sha256": "eec5fbadf9dd17c016b54edf67a304dd5c616728763fab83789670ba52097d7c",
+    "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.3.0-macos.dmg",
+    "notes": {
+      "en": ["Thinking and tool steps fold into one summary line (\u201cRan 3 commands\u201d) that opens step by step.", "Connection errors no longer show twice and come with an explanation.", "Report Bug on errors, automatic crash reports, and Mieru \u203a Report a Problem."],
+      "id": ["Langkah thinking dan tool dilipat jadi satu baris ringkasan (\u201cRan 3 commands\u201d) yang bisa dibuka per langkah.", "Error koneksi tidak lagi muncul dua kali dan diberi penjelasan.", "Tombol Report Bug pada error, laporan crash otomatis, dan menu Mieru \u203a Report a Problem."],
+      "jp": ["思考とツールのステップが 1 行の要約（\u201cRan 3 commands\u201d）にまとまり、ステップごとに開けます。", "接続エラーが二重に表示されなくなり、説明が付きました。", "エラーに Report Bug ボタン、自動クラッシュレポート、Mieru \u203a Report a Problem メニューを追加。"]
+    }
+  },
+  {
+    "version": "1.2.0",
+    "date": "2026-12-18T05:00:00Z",
+    "size": 106676053,
+    "notes": {
+      "en": ["New name and icon: DeepSeek becomes Mieru.", "A native Swift interface with every Mieru Harness feature: sessions, workspaces, terminal, files, jobs, browser, plugins, scheduled tasks and settings.", "Colored code blocks; sidebars that animate and can be resized."],
+      "id": ["Nama dan ikon baru: DeepSeek menjadi Mieru.", "Antarmuka Swift native dengan semua fitur Mieru Harness: sesi, workspace, terminal, berkas, jobs, browser, plugin, tugas terjadwal dan pengaturan.", "Blok kode berwarna; sidebar beranimasi dan bisa diubah lebarnya."],
+      "jp": ["名前とアイコンを一新。DeepSeek は Mieru になりました。", "Mieru Harness の全機能（セッション、ワークスペース、ターミナル、ファイル、ジョブ、ブラウザ、プラグイン、スケジュールタスク、設定）を備えたネイティブ Swift インターフェース。", "コードブロックの色分け。アニメーションしサイズ変更できるサイドバー。"]
+    }
+  },
+  {
+    "version": "1.1.0",
+    "date": "2026-12-17T18:11:00Z",
+    "size": 105181829,
+    "name": "DeepSeek",
+    "notes": {
+      "en": ["A fully native look, with no browser inside.", "The app no longer quits by itself when opened, and updates install from inside the app."],
+      "id": ["Tampilan baru yang sepenuhnya native, tanpa browser.", "Aplikasi tidak lagi menutup sendiri saat dibuka, dan pembaruan dipasang langsung dari dalam aplikasi."],
+      "jp": ["ブラウザを使わない、完全にネイティブな外観になりました。", "起動直後に終了してしまう問題を修正し、アップデートをアプリ内から入れられるようになりました。"]
+    }
+  }
+]

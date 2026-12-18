@@ -1,0 +1,549 @@
+// browser.swift — the right panel's Browser: web pages beside the session.
+//
+// Same rules as DSH's Sidebar Browser: HTTP(S) only, loopback included; a host
+// without a scheme becomes HTTPS; file:, script, data and blob addresses, embedded
+// credentials and the harness's own origin are refused. Each tab keeps its page
+// while other tabs or sessions are shown. After a restart a tab shows its saved
+// title and address and loads only when asked (Restore or Reload).
+
+import AppKit
+import WebKit
+
+/// Why an address was refused, in words for the notice line.
+struct BrowserRefusal: Error, ExpressibleByStringLiteral {
+    let message: String
+    init(stringLiteral value: String) { message = value }
+}
+
+enum BrowserAddress {
+    /// The harness origin (http://127.0.0.1:PORT); pages there are refused.
+    static var appOrigin: URL?
+
+    static func parse(_ input: String) -> Result<URL, BrowserRefusal> {
+        var s = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return .failure("Enter an address.") }
+        if s.range(of: "^[A-Za-z][A-Za-z0-9+.-]*:", options: .regularExpression) == nil
+            || s.range(of: "^[^/]+:[0-9]+(/|$)", options: .regularExpression) != nil {
+            s = "https://" + s
+        }
+        guard let u = URL(string: s), let scheme = u.scheme?.lowercased() else { return .failure("That isn't a valid address.") }
+        guard scheme == "http" || scheme == "https" else {
+            return .failure("Only http and https pages open here. Local files open in Files.")
+        }
+        guard let host = u.host, !host.isEmpty else { return .failure("That isn't a valid address.") }
+        if u.user != nil || u.password != nil { return .failure("Addresses with a user name or password are not allowed.") }
+        if let app = appOrigin, app.host == u.host, (app.port ?? 80) == (u.port ?? (scheme == "https" ? 443 : 80)) {
+            return .failure("Mieru Harness's own address can't be opened in the browser.")
+        }
+        return .success(u)
+    }
+}
+
+/// Where ordinary clicks on chat links go: "sidebar" (default) or "external".
+enum LinkOpening {
+    static var inSidebar: Bool {
+        get { (UserDefaults.standard.string(forKey: "linkOpening") ?? "sidebar") == "sidebar" }
+        set { UserDefaults.standard.set(newValue ? "sidebar" : "external", forKey: "linkOpening") }
+    }
+}
+
+final class BrowserTab: NSObject {
+    var url: URL?
+    var title: String
+    var web: WKWebView?
+    var restored: Bool      // saved from an earlier run and not loaded yet
+    init(url: URL?, title: String, restored: Bool = false) { self.url = url; self.title = title; self.restored = restored }
+}
+
+final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFieldDelegate {
+    private(set) var tabs: [BrowserTab] = []
+    private(set) var current: Int = -1
+    let strip = BrowserTabStrip()
+    private let address = NSTextField()
+    private let back = ActionButton("", symbol: "chevron.left", size: 12) {}
+    private let forward = ActionButton("", symbol: "chevron.right", size: 12) {}
+    private let reload = ActionButton("", symbol: "arrow.clockwise", size: 12) {}
+    private let external = ActionButton("", symbol: "safari", size: 12) {}
+    private let progress = NSProgressIndicator()
+    private let notice = makeLabel("", size: 11.5, color: .systemOrange)
+    private let host = NSView()
+    private let guide = NSStackView()
+    private var observers: [NSKeyValueObservation] = []
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        strip.onSelect = { [weak self] i in self?.select(i) }
+        strip.onClose = { [weak self] i in self?.close(at: i) }
+        strip.onNew = { [weak self] in self?.newTab() }
+        let top = strip
+
+        back.setHandler { [weak self] in self?.currentWeb?.goBack() }
+        back.toolTip = "Back"
+        forward.setHandler { [weak self] in self?.currentWeb?.goForward() }
+        forward.toolTip = "Forward"
+        reload.setHandler { [weak self] in self?.reloadOrStop() }
+        reload.toolTip = "Reload"
+        external.setHandler { [weak self] in self?.openExternally() }
+        external.toolTip = "Open in system browser"
+        address.placeholderString = "Enter an http(s) address"
+        address.font = .systemFont(ofSize: 12)
+        address.controlSize = .small
+        address.bezelStyle = .roundedBezel
+        address.lineBreakMode = .byTruncatingTail
+        address.cell?.isScrollable = true
+        address.delegate = self
+        address.target = self
+        address.action = #selector(go)
+        address.setAccessibilityLabel("Address")
+        address.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let bar = hstack([back, forward, reload, address, external], spacing: 4)
+        bar.heightAnchor.constraint(equalToConstant: 26).isActive = true
+
+        progress.style = .bar
+        progress.isIndeterminate = false
+        progress.controlSize = .small
+        progress.minValue = 0
+        progress.maxValue = 1
+        progress.isHidden = true
+        progress.translatesAutoresizingMaskIntoConstraints = false
+        notice.isHidden = true
+        notice.maximumNumberOfLines = 3
+
+        host.wantsLayer = true
+        host.layer?.cornerRadius = 10
+        host.layer?.masksToBounds = true
+        host.translatesAutoresizingMaskIntoConstraints = false
+
+        let globe = NSImageView(image: symbol("globe", "Browser", size: 30) ?? NSImage())
+        globe.contentTintColor = .systemBlue
+        let openNew = pushButton("New Tab  ⌘T") { [weak self] in self?.newTab() }
+        guide.orientation = .vertical
+        guide.alignment = .centerX
+        guide.spacing = 10
+        for v in [globe, makeLabel("Browser", size: 15, weight: .semibold),
+                  makeLabel("Open web pages and local dev servers beside the session.", size: 12, color: Theme.inkSoft), openNew] {
+            guide.addArrangedSubview(v)
+        }
+        guide.translatesAutoresizingMaskIntoConstraints = false
+
+        let stack = vstack([top, bar, notice], spacing: 6)
+        for v in [stack, progress, host, guide] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        for v in [top, bar] { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        notice.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            progress.topAnchor.constraint(equalTo: stack.bottomAnchor, constant: 2),
+            progress.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            progress.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            progress.heightAnchor.constraint(equalToConstant: 3),
+            host.topAnchor.constraint(equalTo: stack.bottomAnchor, constant: 6),
+            host.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            host.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            host.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            guide.centerXAnchor.constraint(equalTo: host.centerXAnchor),
+            guide.centerYAnchor.constraint(equalTo: host.centerYAnchor),
+            guide.widthAnchor.constraint(lessThanOrEqualTo: host.widthAnchor, constant: -24),
+        ])
+        restore()
+        refresh()
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    private var currentTab: BrowserTab? { tabs.indices.contains(current) ? tabs[current] : nil }
+    private var currentWeb: WKWebView? { currentTab?.web }
+
+    // -- tabs -----------------------------------------------------------------------
+
+    /// Opens a new tab, loading `url` when given; otherwise focuses the address field.
+    func newTab(_ url: URL? = nil) {
+        let tab = BrowserTab(url: nil, title: "New Tab")
+        tabs.append(tab)
+        select(tabs.count - 1)
+        if let u = url { load(u, in: tab) } else { window?.makeFirstResponder(address) }
+        save()
+    }
+
+    /// Opens an address from a chat link or a plugin. Returns false when refused.
+    @discardableResult
+    func open(_ text: String) -> Bool {
+        switch BrowserAddress.parse(text) {
+        case .success(let u): newTab(u); return true
+        case .failure(let m): newTab(); show(notice: m.message); address.stringValue = text; return false
+        }
+    }
+
+    private func select(_ i: Int) {
+        current = i
+        for (k, t) in tabs.enumerated() { t.web?.isHidden = k != i }
+        notice.isHidden = true
+        refresh()
+    }
+
+    func closeCurrent() { close(at: current) }
+
+    func close(at i: Int) {
+        guard tabs.indices.contains(i) else { return }
+        let tab = tabs[i]
+        tab.web?.stopLoading()
+        tab.web?.removeFromSuperview()
+        tabs.remove(at: i)
+        if i < current || current >= tabs.count { current -= 1 }
+        select(max(min(current, tabs.count - 1), tabs.isEmpty ? -1 : 0))
+        save()
+    }
+
+    private func webView(for tab: BrowserTab) -> WKWebView {
+        if let w = tab.web { return w }
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        let w = WKWebView(frame: host.bounds, configuration: config)
+        w.navigationDelegate = self
+        w.uiDelegate = self
+        w.allowsBackForwardNavigationGestures = true
+        w.allowsMagnification = true
+        w.setValue(false, forKey: "drawsBackground")
+        w.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(w)
+        NSLayoutConstraint.activate([
+            w.topAnchor.constraint(equalTo: host.topAnchor),
+            w.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            w.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            w.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+        ])
+        tab.web = w
+        observers.append(w.observe(\.estimatedProgress) { [weak self] w, _ in self?.webChanged(w) })
+        observers.append(w.observe(\.isLoading) { [weak self] w, _ in self?.webChanged(w) })
+        observers.append(w.observe(\.title) { [weak self] w, _ in self?.webChanged(w) })
+        observers.append(w.observe(\.url) { [weak self] w, _ in self?.webChanged(w) })
+        observers.append(w.observe(\.canGoBack) { [weak self] w, _ in self?.webChanged(w) })
+        return w
+    }
+
+    private func load(_ u: URL, in tab: BrowserTab) {
+        tab.url = u
+        tab.restored = false
+        if tab.title == "New Tab" || tab.title.isEmpty { tab.title = u.host ?? u.absoluteString }
+        let w = webView(for: tab)
+        w.isHidden = tabs.firstIndex(of: tab) != current
+        w.load(URLRequest(url: u))
+        refresh()
+        save()
+    }
+
+    private func webChanged(_ w: WKWebView) {
+        guard let tab = tabs.first(where: { $0.web === w }) else { return }
+        if let u = w.url { tab.url = u }
+        if let t = w.title, !t.isEmpty { tab.title = t }
+        if tab === currentTab { refresh() } else { refreshPicker() }
+        if !w.isLoading { save() }
+    }
+
+    // -- toolbar --------------------------------------------------------------------
+
+    @objc private func go() {
+        let text = address.stringValue
+        guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        switch BrowserAddress.parse(text) {
+        case .success(let u):
+            if currentTab == nil { newTab(u) } else { load(u, in: currentTab!) }
+            notice.isHidden = true
+        case .failure(let m):
+            show(notice: m.message)
+        }
+    }
+
+    private func reloadOrStop() {
+        guard let tab = currentTab else { return }
+        if let w = tab.web, w.isLoading { w.stopLoading(); return }
+        if tab.web == nil || tab.restored, let u = tab.url { load(u, in: tab); return }
+        tab.web?.reload()
+    }
+
+    private func openExternally() {
+        if let u = currentTab?.url ?? URL(string: address.stringValue) { NSWorkspace.shared.open(u) }
+    }
+
+    private func show(notice text: String) {
+        notice.stringValue = text
+        notice.isHidden = false
+    }
+
+    private func refreshPicker() {
+        strip.update(tabs.map { ($0.title, $0.web?.isLoading ?? false) }, current: current)
+    }
+
+    private func refresh() {
+        refreshPicker()
+        let tab = currentTab
+        let w = tab?.web
+        guide.isHidden = tab != nil
+        if window?.firstResponder != address.currentEditor() || tab?.web?.isLoading == true {
+            address.stringValue = tab?.url?.absoluteString ?? ""
+        }
+        back.isEnabled = w?.canGoBack ?? false
+        forward.isEnabled = w?.canGoForward ?? false
+        reload.isEnabled = tab?.url != nil
+        external.isEnabled = tab?.url != nil
+        let loading = w?.isLoading ?? false
+        reload.image = symbol(loading ? "xmark" : "arrow.clockwise", loading ? "Stop" : "Reload", size: 12)
+        reload.toolTip = loading ? "Stop" : "Reload"
+        progress.isHidden = !loading
+        progress.doubleValue = w?.estimatedProgress ?? 0
+        if let t = tab, t.restored, t.web == nil, let u = t.url { showRestore(t, u) } else { restoreCard?.removeFromSuperview(); restoreCard = nil }
+    }
+
+    private var restoreCard: NSView?
+    private func showRestore(_ t: BrowserTab, _ u: URL) {
+        restoreCard?.removeFromSuperview()
+        let st = vstack([makeLabel(t.title, size: 14, weight: .semibold),
+                         makeLabel(u.absoluteString, size: 11.5, color: Theme.inkSoft),
+                         pushButton("Restore") { [weak self] in self?.load(u, in: t) }], spacing: 8, alignment: .centerX)
+        st.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(st)
+        NSLayoutConstraint.activate([st.centerXAnchor.constraint(equalTo: host.centerXAnchor),
+                                     st.centerYAnchor.constraint(equalTo: host.centerYAnchor),
+                                     st.widthAnchor.constraint(lessThanOrEqualTo: host.widthAnchor, constant: -24)])
+        restoreCard = st
+    }
+
+    // -- persistence ----------------------------------------------------------------
+
+    private func save() {
+        let list = tabs.compactMap { t -> [String: String]? in t.url.map { ["url": $0.absoluteString, "title": t.title] } }
+        UserDefaults.standard.set(list, forKey: "browserTabs")
+    }
+
+    private func restore() {
+        for d in UserDefaults.standard.array(forKey: "browserTabs") as? [[String: String]] ?? [] {
+            if let s = d["url"], let u = URL(string: s) { tabs.append(BrowserTab(url: u, title: d["title"] ?? u.absoluteString, restored: true)) }
+        }
+        current = tabs.isEmpty ? -1 : 0
+    }
+
+    // -- WebKit ---------------------------------------------------------------------
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let u = action.request.url, let scheme = u.scheme?.lowercased() else { decisionHandler(.cancel); return }
+        if ["about", "blob", "data"].contains(scheme), action.targetFrame?.isMainFrame == false { decisionHandler(.allow); return }
+        if scheme == "about" { decisionHandler(.allow); return }
+        guard scheme == "http" || scheme == "https" else {
+            // mailto:, app links and the like belong to the system.
+            if action.navigationType == .linkActivated { NSWorkspace.shared.open(u) }
+            decisionHandler(.cancel)
+            return
+        }
+        if action.targetFrame?.isMainFrame ?? true, case .failure(let m) = BrowserAddress.parse(u.absoluteString) {
+            show(notice: m.message)
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if response.isForMainFrame, !response.canShowMIMEType {
+            show(notice: "This page is a download. Use “Open in system browser” to download it.")
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if webView === currentWeb { notice.isHidden = true }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed(webView, error) }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(webView, error) }
+
+    private func failed(_ w: WKWebView, _ error: Error) {
+        let e = error as NSError
+        if e.code == NSURLErrorCancelled || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
+        if w === currentWeb { show(notice: "Couldn't load the page: \(e.localizedDescription)") }
+        refresh()
+    }
+
+    /// Pages that open a new window (target=_blank) get a new tab.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let u = action.request.url, case .success(let ok) = BrowserAddress.parse(u.absoluteString) { newTab(ok) }
+        return nil
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        let a = NSAlert()
+        a.messageText = frame.request.url?.host ?? "Web page"
+        a.informativeText = message
+        if let w = window { a.beginSheetModal(for: w) { _ in completionHandler() } } else { a.runModal(); completionHandler() }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        let a = NSAlert()
+        a.messageText = frame.request.url?.host ?? "Web page"
+        a.informativeText = message
+        a.addButton(withTitle: "OK")
+        a.addButton(withTitle: "Cancel")
+        if let w = window { a.beginSheetModal(for: w) { completionHandler($0 == .alertFirstButtonReturn) } } else { completionHandler(a.runModal() == .alertFirstButtonReturn) }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tab strip, in the manner of Finder and Terminal tabs: equal-width pills in a
+// track, the current one raised, a spinner while loading, a close button on hover,
+// and a round + at the end.
+// ---------------------------------------------------------------------------
+
+final class BrowserTabStrip: NSView {
+    var onSelect: ((Int) -> Void)?
+    var onClose: ((Int) -> Void)?
+    var onNew: (() -> Void)?
+    private let track = FillView(Theme.color(Theme.rgb(0x14181F, 0.06), Theme.rgb(0x000000, 0.28)), radius: 10)
+    private let row = NSStackView()
+    private let plus = NSButton()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        row.orientation = .horizontal
+        row.distribution = .fillEqually
+        row.spacing = 4
+        plus.bezelStyle = .regularSquare
+        plus.isBordered = false
+        plus.image = symbol("plus", "New tab", size: 12, weight: .semibold)
+        plus.contentTintColor = Theme.ink
+        plus.wantsLayer = true
+        plus.layer?.cornerRadius = 13
+        plus.layer?.backgroundColor = Theme.fillStrong.cgColor
+        plus.target = self
+        plus.action = #selector(newTab)
+        plus.toolTip = "New browser tab (⌘T)"
+        plus.setAccessibilityLabel("New tab")
+        for v in [track, row, plus] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 32),
+            track.leadingAnchor.constraint(equalTo: leadingAnchor),
+            track.topAnchor.constraint(equalTo: topAnchor),
+            track.bottomAnchor.constraint(equalTo: bottomAnchor),
+            track.trailingAnchor.constraint(equalTo: plus.leadingAnchor, constant: -6),
+            row.leadingAnchor.constraint(equalTo: track.leadingAnchor, constant: 3),
+            row.trailingAnchor.constraint(equalTo: track.trailingAnchor, constant: -3),
+            row.topAnchor.constraint(equalTo: track.topAnchor, constant: 3),
+            row.bottomAnchor.constraint(equalTo: track.bottomAnchor, constant: -3),
+            plus.trailingAnchor.constraint(equalTo: trailingAnchor),
+            plus.centerYAnchor.constraint(equalTo: centerYAnchor),
+            plus.widthAnchor.constraint(equalToConstant: 26),
+            plus.heightAnchor.constraint(equalToConstant: 26),
+        ])
+        setAccessibilityRole(.tabGroup)
+        setAccessibilityLabel("Browser tabs")
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        effectiveAppearance.performAsCurrentDrawingAppearance { self.plus.layer?.backgroundColor = Theme.fillStrong.cgColor }
+    }
+
+    @objc private func newTab() { onNew?() }
+
+    func update(_ tabs: [(title: String, loading: Bool)], current: Int) {
+        let views = row.arrangedSubviews.compactMap { $0 as? BrowserTabPill }
+        for (i, t) in tabs.enumerated() {
+            let pill: BrowserTabPill
+            if i < views.count { pill = views[i] } else {
+                pill = BrowserTabPill()
+                row.addArrangedSubview(pill)
+            }
+            pill.index = i
+            pill.onSelect = { [weak self] k in self?.onSelect?(k) }
+            pill.onClose = { [weak self] k in self?.onClose?(k) }
+            pill.set(title: t.title, loading: t.loading, active: i == current)
+        }
+        for v in views.dropFirst(tabs.count) { row.removeArrangedSubview(v); v.removeFromSuperview() }
+        track.isHidden = tabs.isEmpty
+    }
+}
+
+final class BrowserTabPill: NSView {
+    var index = 0
+    var onSelect: ((Int) -> Void)?
+    var onClose: ((Int) -> Void)?
+    private let label = makeLabel("", size: 11.5, color: Theme.inkSoft)
+    private let close = NSButton()
+    private let spinner = NSProgressIndicator()
+    private var active = false
+    private var hover = false { didSet { restyle() } }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = 7
+        layer?.borderWidth = 1
+        label.alignment = .center
+        label.lineBreakMode = .byTruncatingTail
+        label.maximumNumberOfLines = 1
+        label.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(200), for: .horizontal)
+        close.isBordered = false
+        close.image = symbol("xmark", "Close tab", size: 9, weight: .bold)
+        close.contentTintColor = Theme.inkSoft
+        close.target = self
+        close.action = #selector(closeTab)
+        close.toolTip = "Close tab"
+        close.isHidden = true
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isDisplayedWhenStopped = false
+        for v in [label, close, spinner] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        NSLayoutConstraint.activate([
+            close.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            close.centerYAnchor.constraint(equalTo: centerYAnchor),
+            close.widthAnchor.constraint(equalToConstant: 16),
+            close.heightAnchor.constraint(equalToConstant: 16),
+            spinner.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -7),
+            spinner.centerYAnchor.constraint(equalTo: centerYAnchor),
+            spinner.widthAnchor.constraint(equalToConstant: 14),
+            spinner.heightAnchor.constraint(equalToConstant: 14),
+            label.leadingAnchor.constraint(equalTo: close.trailingAnchor, constant: 2),
+            label.trailingAnchor.constraint(equalTo: spinner.leadingAnchor, constant: -2),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            widthAnchor.constraint(greaterThanOrEqualToConstant: 54),
+        ])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.radioButton)
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func set(title: String, loading: Bool, active: Bool) {
+        label.stringValue = title
+        toolTip = title
+        setAccessibilityLabel(title)
+        setAccessibilityValue(active)
+        self.active = active
+        if loading { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+        restyle()
+    }
+
+    private func restyle() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            self.layer?.backgroundColor = (self.active ? Theme.fillStrong : self.hover ? Theme.fill : NSColor.clear).cgColor
+            self.layer?.borderColor = (self.active ? Theme.hairline : NSColor.clear).cgColor
+        }
+        label.textColor = active ? Theme.ink : Theme.inkSoft
+        label.font = .systemFont(ofSize: 11.5, weight: active ? .semibold : .regular)
+        close.isHidden = !hover
+    }
+
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); restyle() }
+    override func updateTrackingAreas() {
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+    }
+    override func mouseEntered(with event: NSEvent) { hover = true }
+    override func mouseExited(with event: NSEvent) { hover = false }
+    override func mouseDown(with event: NSEvent) { onSelect?(index) }
+    override func otherMouseUp(with event: NSEvent) { if event.buttonNumber == 2 { onClose?(index) } }
+    override func accessibilityPerformPress() -> Bool { onSelect?(index); return true }
+    @objc private func closeTab() { onClose?(index) }
+}

@@ -1,0 +1,1488 @@
+// The main window: sidebar, conversation (Chat or Trajectory), message box, right panel.
+
+import AppKit
+
+final class MainWindow: NSObject, NSWindowDelegate {
+    let window: NSWindow
+    private let sidebar = SidebarView()
+    private let transcript = TranscriptView()
+    private let trajectory = TrajectoryView()
+    private let composer = ComposerView()
+    private let right = RightPanel()
+    private let titleLabel = makeLabel("Mieru", size: 14, weight: .semibold)
+    private let subtitle = makeLabel("", size: 11.5, color: Theme.inkSoft)
+    private let tabs = NSSegmentedControl(labels: ["Chat", "Trajectory"], trackingMode: .selectOne, target: nil, action: nil)
+    /// "in Mieru Workspace ⌄" under New Session: a quiet line of text that opens the folders.
+    private let workspacePicker = NSButton()
+    private let statusText = makeLabel("", size: 11.5, color: Theme.inkSoft)
+    private let spinner = NSProgressIndicator()
+    private let usageText = makeLabel("", size: 11.5, color: Theme.inkSoft)
+    private var rightPanel: GlassPanel!
+    private var sidePanel: SolidPanel!
+    private var backdrop: NSView!
+    // Side panels slide in and out: their widths stay put while the edge constraints
+    // move, so contents never squash and the window keeps its size.
+    private var rightWidth: NSLayoutConstraint!
+    private var sideWidth: NSLayoutConstraint!
+    // Each panel has a shown and a hidden position; exactly one of each pair is active.
+    private var rightOn: NSLayoutConstraint!, rightOff: NSLayoutConstraint!
+    private var sideOn: NSLayoutConstraint!, sideOff: NSLayoutConstraint!
+    private(set) var sideShown = true
+    private(set) var rightShown = true
+    private let sideHandle = ResizeHandle()
+    private let rightHandle = ResizeHandle()
+    static let mainMinWidth: CGFloat = 440
+    /// Top gaps that leave room for the window buttons; smaller in full screen.
+    /// Keeps the header clear of the window buttons when the sidebar is closed.
+    private var headerClear: NSLayoutConstraint!
+    /// The margin around the panels, and between them and the conversation.
+    static let edge: CGFloat = 8
+    private let overlay = makeLabel("", size: 13, color: Theme.inkSoft)
+
+    private(set) var api: DSHAPI?
+    private var hub: EventHub?
+    private var workspaces: WorkspaceStore?
+    private var sessions: SessionStore?
+    private var projections: ProjectionStore?
+    private var model: SessionModel?
+    private var currentId: String?
+    /// A new session not created yet: the workspace it will go in.
+    private var draft = false
+    private var draftWorkspace: String?
+    private var draftPreset: String?
+    private var draftModel: (provider: String, model: String, effort: String?)?
+    private var draftAccess: String?
+    private var catalog: J = [:]
+    private var presets: [J] = []
+    private var accessOptions: [J] = []
+    private var commands: [String: [J]] = [:]
+    private var feedback: [String: (rating: String, version: Any)] = [:]
+    private var approvals: [String: [(request: J, reply: (Any?) -> Void)]] = [:]
+    private var notices: [String: [Item]] = [:]
+    private var renderScheduled = false
+    private var accountStatus = "signed-out"
+    private var keyConfigured = true
+    private var accountStream: RemoteStream?
+
+    var settings: SettingsWindow?
+    var plugins: PluginsWindow?
+    var automation: AutomationWindow?
+    var onRestart: (() -> Void)?
+
+    override init() {
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        super.init()
+        window.title = "Mieru"
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.minSize = NSSize(width: 820, height: 520)
+        window.setFrameAutosaveName("DeepSeekMain")
+        window.delegate = self
+        window.isReleasedWhenClosed = false
+        let tb = NSToolbar(identifier: "main")
+        tb.showsBaselineSeparator = false
+        window.toolbar = tb
+        // A full-height toolbar puts the window buttons inside the sidebar, as in Finder.
+        if #available(macOS 11.0, *) { window.toolbarStyle = .unified }
+        build()
+        if window.frame.origin == .zero { window.center() }
+    }
+
+    // -- layout -------------------------------------------------------------------
+
+    private func build() {
+        let back = SeaBackdrop()
+        window.contentView = back
+
+        backdrop = back
+        let side = SolidPanel(radius: 16)
+        sidePanel = side
+        side.translatesAutoresizingMaskIntoConstraints = false
+        pin(sidebar, in: side.content)
+        back.addSubview(side)
+
+        rightPanel = GlassPanel(radius: 16)
+        rightPanel.translatesAutoresizingMaskIntoConstraints = false
+        pin(right, in: rightPanel.content)
+        back.addSubview(rightPanel)
+
+        let main = NSView()
+        main.translatesAutoresizingMaskIntoConstraints = false
+        back.addSubview(main)
+
+        // Header
+        tabs.selectedSegment = 0
+        tabs.target = self
+        tabs.action = #selector(switchView)
+        tabs.segmentStyle = .texturedRounded
+        tabs.controlSize = .small
+        let more = NSPopUpButton(frame: .zero, pullsDown: true)
+        more.isBordered = false
+        more.addItem(withTitle: "")
+        more.item(at: 0)?.image = symbol("ellipsis.circle", "Session actions", size: 14)
+        (more.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
+        more.menu?.delegate = self
+        more.toolTip = "Session actions"
+        more.setAccessibilityLabel("Session actions")
+        moreMenu = more.menu
+        let toggle = ActionButton("", symbol: "sidebar.right", size: 14) { [weak self] in self?.toggleRight(nil) }
+        toggle.toolTip = "Show or hide the side panel (⌘B)"
+        let sideToggle = ActionButton("", symbol: "sidebar.left", size: 14) { [weak self] in self?.toggleSide(nil) }
+        sideToggle.toolTip = "Show or hide the sidebar (⌃⌘S)"
+        workspacePicker.isBordered = false
+        workspacePicker.imagePosition = .imageTrailing
+        workspacePicker.image = symbol("chevron.down", "Choose folder", size: 8, weight: .semibold)
+        workspacePicker.contentTintColor = Theme.inkSoft
+        workspacePicker.target = self
+        workspacePicker.action = #selector(pickWorkspace)
+        workspacePicker.toolTip = "Choose the folder this session works in"
+        workspacePicker.isHidden = true
+        let titleClick = NSClickGestureRecognizer(target: self, action: #selector(renameCurrent))
+        titleClick.numberOfClicksRequired = 2
+        titleLabel.addGestureRecognizer(titleClick)
+        titleLabel.toolTip = "Double-click to rename"
+        let titles = vstack([titleLabel, subtitle, workspacePicker], spacing: 1)
+        titles.detachesHiddenViews = true
+        let header = hstack([sideToggle, titles, NSView(), tabs, more, toggle], spacing: 10)
+        titles.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(250), for: .horizontal)
+        titleLabel.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(250), for: .horizontal)
+        subtitle.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(250), for: .horizontal)
+        workspacePicker.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(260), for: .horizontal)
+        main.addSubview(header)
+
+        // Conversation
+        transcript.translatesAutoresizingMaskIntoConstraints = false
+        trajectory.translatesAutoresizingMaskIntoConstraints = false
+        trajectory.isHidden = true
+        main.addSubview(transcript)
+        main.addSubview(trajectory)
+        let hello = makeLabel("What should we build?", size: 22, weight: .semibold)
+        let helloSub = makeLabel("Mieru works in the selected workspace folder.", size: 13, color: Theme.inkSoft)
+        transcript.empty.addArrangedSubview(hello)
+        transcript.empty.addArrangedSubview(helloSub)
+        transcript.onFeedback = { [weak self] it, rating in self?.giveFeedback(it, rating) }
+        transcript.onFork = { [weak self] it in self?.fork(atSeq: it.seq) }
+        transcript.onOpenPath = { [weak self] p in self?.openPath(p) }
+        transcript.resolvePath = { [weak self] p in
+            guard let self = self, !p.hasPrefix("/") else { return p }
+            let root = self.current().flatMap { self.workspaces?.workspace(of: $0)?.path } ?? self.model?.header.str("cwd") ?? NSHomeDirectory()
+            return (root as NSString).appendingPathComponent(p)
+        }
+        transcript.onReport = { [weak self] it in self?.reportProblem(it) }
+
+        // Footer and message box
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isDisplayedWhenStopped = false
+        let footer = hstack([spinner, statusText, NSView(), usageText], spacing: 6)
+        statusText.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        main.addSubview(footer)
+        main.addSubview(composer)
+        overlay.translatesAutoresizingMaskIntoConstraints = false
+        overlay.alignment = .center
+        overlay.lineBreakMode = .byWordWrapping
+        overlay.maximumNumberOfLines = 6
+        main.addSubview(overlay)
+
+        composer.onSend = { [weak self] text, att in self?.send(text, att) }
+        composer.onStop = { [weak self] in self?.stop(nil) }
+        composer.onUpload = { [weak self] url, done in self?.upload(url, done) }
+        composer.suggest = { [weak self] token, start, done in self?.suggest(token, start, done) }
+        composer.access.target = self
+        composer.access.action = #selector(pickAccess)
+        composer.preset.target = self
+        composer.preset.action = #selector(pickPreset)
+        composer.plus.menu?.delegate = self
+        plusMenu = composer.plus.menu
+        composer.model.menu?.delegate = self
+        modelMenu = composer.model.menu
+
+        // Right panel
+        right.files.onOpenExternally = { [weak self] p in self?.openPath(p) }
+        right.info.onJumpToSeq = { [weak self] seq in self?.transcript.scrollTo(seq: seq) }
+        right.info.onOpenSession = { [weak self] id in self?.open(id) }
+        right.onReveal = { [weak self] in if self?.rightShown == false { self?.toggleRight(nil) } }
+
+        // Sidebar
+        sidebar.onSelect = { [weak self] id in self?.open(id) }
+        sidebar.onNewSession = { [weak self] ws in self?.newSession(in: ws) }
+        sidebar.onAddWorkspace = { [weak self] in self?.addWorkspace(nil) }
+        sidebar.onNav = { [weak self] key in self?.nav(key) }
+        sidebar.onSessionMenu = { [weak self] id in self?.sessionMenu(id) ?? NSMenu() }
+        sidebar.onWorkspaceMenu = { [weak self] id in self?.workspaceMenu(id) ?? NSMenu() }
+
+        let d = UserDefaults.standard
+        rightShown = d.object(forKey: "rightPanel") as? Bool ?? true
+        sideShown = d.object(forKey: "sidePanel") as? Bool ?? true
+        let rw = CGFloat(d.object(forKey: "rightPanelWidth") as? Double ?? 340)
+        let sw = CGFloat(d.object(forKey: "sidePanelWidth") as? Double ?? 260)
+        rightWidth = rightPanel.widthAnchor.constraint(equalToConstant: rw)
+        sideWidth = side.widthAnchor.constraint(equalToConstant: sw)
+        rightOn = back.trailingAnchor.constraint(equalTo: rightPanel.trailingAnchor, constant: MainWindow.edge)
+        rightOff = rightPanel.leadingAnchor.constraint(equalTo: back.trailingAnchor, constant: 4)
+        sideOn = side.leadingAnchor.constraint(equalTo: back.leadingAnchor, constant: MainWindow.edge)
+        sideOff = back.leadingAnchor.constraint(equalTo: side.trailingAnchor, constant: 4)
+        rightPanel.isHidden = !rightShown
+        side.isHidden = !sideShown
+        for (h, isSide) in [(sideHandle, true), (rightHandle, false)] {
+            h.translatesAutoresizingMaskIntoConstraints = false
+            back.addSubview(h)
+            h.onDrag = { [weak self] dx in self?.resizePanel(side: isSide, by: dx) }
+            h.onEnd = { [weak self] in self?.savePanelWidths() }
+            h.onReset = { [weak self] in self?.resetPanelWidth(side: isSide) }
+        }
+        sideHandle.isHidden = !sideShown
+        rightHandle.isHidden = !rightShown
+        // Both panels run the full height, with the same margin all round; the conversation's
+        // header shares the row of the window buttons.
+        let e = MainWindow.edge
+        headerClear = header.leadingAnchor.constraint(greaterThanOrEqualTo: back.leadingAnchor, constant: 84)
+        NSLayoutConstraint.activate([
+            side.topAnchor.constraint(equalTo: back.topAnchor, constant: e),
+            rightPanel.topAnchor.constraint(equalTo: back.topAnchor, constant: e),
+            main.topAnchor.constraint(equalTo: back.topAnchor, constant: e),
+            headerClear,
+            sideShown ? sideOn : sideOff, sideWidth, rightShown ? rightOn : rightOff, rightWidth,
+            side.bottomAnchor.constraint(equalTo: back.bottomAnchor, constant: -e),
+            rightPanel.bottomAnchor.constraint(equalTo: back.bottomAnchor, constant: -e),
+            main.leadingAnchor.constraint(equalTo: side.trailingAnchor, constant: e),
+            main.trailingAnchor.constraint(equalTo: rightPanel.leadingAnchor, constant: -e),
+            sideHandle.centerXAnchor.constraint(equalTo: side.trailingAnchor, constant: e / 2),
+            sideHandle.topAnchor.constraint(equalTo: side.topAnchor, constant: 12),
+            sideHandle.bottomAnchor.constraint(equalTo: side.bottomAnchor, constant: -12),
+            sideHandle.widthAnchor.constraint(equalToConstant: 10),
+            rightHandle.centerXAnchor.constraint(equalTo: rightPanel.leadingAnchor, constant: -e / 2),
+            rightHandle.topAnchor.constraint(equalTo: rightPanel.topAnchor, constant: 12),
+            rightHandle.bottomAnchor.constraint(equalTo: rightPanel.bottomAnchor, constant: -12),
+            rightHandle.widthAnchor.constraint(equalToConstant: 10),
+            main.bottomAnchor.constraint(equalTo: back.bottomAnchor, constant: -e),
+            header.centerYAnchor.constraint(equalTo: back.topAnchor, constant: 26),
+            header.leadingAnchor.constraint(equalTo: main.leadingAnchor, constant: 12),
+            header.trailingAnchor.constraint(equalTo: main.trailingAnchor, constant: -8),
+            transcript.topAnchor.constraint(equalTo: back.topAnchor, constant: 52),
+            transcript.leadingAnchor.constraint(equalTo: main.leadingAnchor),
+            transcript.trailingAnchor.constraint(equalTo: main.trailingAnchor),
+            transcript.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: -8),
+            trajectory.topAnchor.constraint(equalTo: transcript.topAnchor),
+            trajectory.leadingAnchor.constraint(equalTo: main.leadingAnchor),
+            trajectory.trailingAnchor.constraint(equalTo: main.trailingAnchor),
+            trajectory.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -4),
+            // Centered, at most 820 wide, otherwise filling the column: a wide column
+            // never pulls the window narrower.
+            composer.centerXAnchor.constraint(equalTo: main.centerXAnchor),
+            composer.leadingAnchor.constraint(greaterThanOrEqualTo: main.leadingAnchor, constant: 16),
+            composer.widthAnchor.constraint(lessThanOrEqualToConstant: 820),
+            { let c = composer.widthAnchor.constraint(equalTo: main.widthAnchor, constant: -32); c.priority = NSLayoutConstraint.Priority(490); return c }(),
+            composer.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -6),
+            footer.leadingAnchor.constraint(equalTo: main.leadingAnchor, constant: 22),
+            footer.trailingAnchor.constraint(equalTo: main.trailingAnchor, constant: -22),
+            footer.bottomAnchor.constraint(equalTo: main.bottomAnchor, constant: -2),
+            footer.heightAnchor.constraint(equalToConstant: 18),
+            overlay.centerXAnchor.constraint(equalTo: transcript.centerXAnchor),
+            overlay.centerYAnchor.constraint(equalTo: transcript.centerYAnchor),
+            overlay.widthAnchor.constraint(lessThanOrEqualTo: transcript.widthAnchor, constant: -80),
+        ])
+        composer.isHidden = true
+    }
+
+    private var moreMenu: NSMenu?
+    private var plusMenu: NSMenu?
+    private var modelMenu: NSMenu?
+
+    // -- connection -----------------------------------------------------------------
+
+    func setStatus(_ text: String, busy: Bool) {
+        if api == nil {
+            overlay.stringValue = text
+            overlay.isHidden = text.isEmpty
+            transcript.empty.isHidden = !text.isEmpty
+        }
+        statusText.stringValue = api == nil ? "" : text
+        busy ? spinner.startAnimation(nil) : spinner.stopAnimation(nil)
+    }
+
+    func attach(api: DSHAPI) {
+        self.api = api
+        BrowserAddress.appOrigin = api.base
+        LinkField.onOpen = { [weak self] u in self?.openLink(u) ?? false }
+        overlay.isHidden = true
+        composer.isHidden = false
+        let hub = EventHub(api: api)
+        self.hub = hub
+        let ws = WorkspaceStore(api: api)
+        let proj = ProjectionStore(api: api)
+        let ss = SessionStore(api: api, hub: hub, projections: proj)
+        workspaces = ws; projections = proj; sessions = ss
+        sidebar.workspaces = ws
+        sidebar.sessions = ss
+        ws.onChange = { [weak self] in self?.sidebar.reload(); self?.refreshHeader(); self?.refreshWorkspacePicker() }
+        ss.onChange = { [weak self] in
+            guard let self = self else { return }
+            self.sidebarSoon()
+            self.refreshRunning()
+        }
+        ss.onError = { [weak self] id, msg in self?.notice(id, msg, error: true) }
+        proj.onChange = { [weak self] sid, key in
+            guard let self = self else { return }
+            if key == "title" || key == "*" { self.sidebarSoon() }
+            guard sid == self.currentId else { return }
+            if key == "userQuestions" || key == "plan" || key == "*" { self.renderCards() }
+            if key == "inbox" || key == "*" { self.renderQueue() }
+            if ["permissions", "agentPreset", "modelSelection", "*"].contains(key) { self.refreshControls() }
+            if key == "title" || key == "*" { self.refreshHeader() }
+            if ["tokenUsage", "contextPressure", "*"].contains(key) { self.refreshUsage() }
+            self.infoSoon()
+        }
+        hub.onRequest = { [weak self] event, agent, request, reply in
+            guard let self = self, event == "approval/request" else { reply(nil); return }
+            self.approvals[agent, default: []].append((request, reply))
+            if agent == self.currentId { self.renderCards() }
+            if !NSApp.isActive { NSApp.requestUserAttention(.criticalRequest) }
+            self.sidebarSoon()
+        }
+        hub.on("deepseek-account/session-expired") { [weak self] _ in
+            showError("Your DeepSeek account session has expired. Sign in again in Settings.", in: self?.window)
+        }
+        hub.on("deepseek-account/model-sign-in-required") { [weak self] _ in self?.askForKey() }
+        hub.on("credentials/record-updated") { [weak self] _ in self?.checkKey() }
+        hub.on("commands/change") { [weak self] _ in self?.commands = [:] }
+        hub.on("agent-preset/selected") { [weak self] _ in self?.refreshControls() }
+        hub.on("permission-presets/catalog-changed") { [weak self] _ in self?.loadCatalogs() }
+        hub.on("llm/adapters-updated") { [weak self] _ in self?.loadCatalogs() }
+        api.onConnection = { [weak self] up in self?.connectionChanged(up) }
+        accountStream = api.stream("account/watch") { [weak self] v in
+            self?.accountStatus = (v as? J)?.str("status") ?? "signed-out"
+            self?.refreshAccount()
+        }
+        loadCatalogs()
+        checkKey()
+        // A new install gets ~/Documents/Mieru Workspace; an existing list is left alone.
+        withWorkspace { _ in }
+        if let last = UserDefaults.standard.string(forKey: "lastSession") { open(last) } else { newSession(in: nil) }
+        setStatus("", busy: false)
+    }
+
+    /// The harness went away (restart or crash).
+    func detach() {
+        model?.stop()
+        api?.close()
+        api = nil
+        hub = nil
+        workspaces = nil; sessions = nil; projections = nil; model = nil
+        accountStream = nil
+        for (_, list) in approvals { for a in list { a.reply(nil) } }
+        approvals = [:]
+        settings?.window.close(); settings = nil
+        plugins?.window.close(); plugins = nil
+        automation?.window.close(); automation = nil
+        composer.isHidden = true
+        transcript.clear()
+        right.bind(api: nil, session: nil, projections: nil)
+    }
+
+    private func loadCatalogs() {
+        api?.call("session/modelCatalog") { [weak self] r in if case .success(let v) = r { self?.catalog = v as? J ?? [:]; self?.refreshControls() } }
+        api?.call("agentPresets/list") { [weak self] r in if case .success(let v) = r { self?.presets = (v as? J)?.objs("presets") ?? []; self?.refreshControls() } }
+        api?.call("permissionPresets/catalog") { [weak self] r in if case .success(let v) = r { self?.accessOptions = (v as? J)?.objs("options") ?? []; self?.refreshControls() } }
+    }
+
+    private func checkKey() {
+        api?.call("credentials/describe", ["refs": ["DEEPSEEK_API_KEY"]]) { [weak self] r in
+            guard case .success(let v) = r else { return }
+            self?.keyConfigured = ((v as? J)?.at("DEEPSEEK_API_KEY.configured") as? Bool) ?? false
+            self?.refreshAccount()
+        }
+    }
+
+    private func refreshAccount() {
+        let signedIn = accountStatus == "credential-stored"
+        sidebar.accountButton.title = signedIn || keyConfigured ? "  Settings" : "  Sign In or Add API Key"
+        sidebar.accountButton.contentTintColor = signedIn || keyConfigured ? Theme.ink : .systemOrange
+        if current() != nil || draft { renderCards() }
+    }
+
+    func askForKey() {
+        openSettings()?.setCredential { [weak self] in self?.checkKey() }
+    }
+
+    // -- sessions -----------------------------------------------------------------
+
+    private func current() -> String? { draft ? nil : currentId }
+
+    func open(_ id: String) {
+        guard api != nil else { return }
+        if id == currentId && !draft { return }
+        model?.stop()
+        draft = false
+        currentId = id
+        UserDefaults.standard.set(id, forKey: "lastSession")
+        transcript.clear()
+        feedback = [:]
+        let m = SessionModel(api: api!, sessionId: id)
+        model = m
+        m.onChange = { [weak self, weak m] in if self?.model === m { self?.renderSoon() } }
+        m.onLive = { [weak self, weak m] in if self?.model === m { self?.renderSoon() } }
+        m.onFailure = { [weak self] e in
+            if e.code.contains("not-found") {
+                UserDefaults.standard.removeObject(forKey: "lastSession")
+                self?.newSession(in: nil)
+            } else { self?.notice(id, e.description, error: true) }
+        }
+        m.start()
+        sidebar.select(id)
+        workspacePicker.isHidden = true
+        subtitle.isHidden = false
+        right.bind(api: api, session: id, projections: projections)
+        loadFeedback()
+        refreshHeader()
+        refreshControls()
+        refreshRunning()
+        refreshUsage()
+        renderCards()
+        renderQueue()
+        window.makeFirstResponder(composer.text)
+    }
+
+    func newSession(in workspace: String?) {
+        model?.stop()
+        model = nil
+        draft = true
+        currentId = nil
+        draftWorkspace = workspace ?? sidebar.selectedSession.flatMap { workspaces?.workspace(of: $0)?.id } ?? visibleWorkspaces.first?.id
+        draftPreset = nil; draftModel = nil; draftAccess = nil
+        transcript.clear()
+        transcript.show([], hasMore: false, loadEarlier: nil)
+        sidebar.select(nil)
+        right.bind(api: api, session: nil, projections: projections)
+        refreshWorkspacePicker()
+        workspacePicker.isHidden = false
+        subtitle.isHidden = true
+        refreshHeader()
+        refreshControls()
+        refreshRunning()
+        usageText.stringValue = ""
+        renderCards()
+        renderQueue()
+        window.makeFirstResponder(composer.text)
+    }
+
+    static var defaultWorkspacePath: String {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.path ?? NSHomeDirectory() + "/Documents"
+        return docs + "/Mieru Workspace"
+    }
+    private var workspaceWaiters: [(String) -> Void]?
+
+    /// Runs `then` with the draft's workspace. A session never starts without one: with no
+    /// workspace at all, this makes ~/Documents/Mieru Workspace first.
+    func withWorkspace(_ then: @escaping (String) -> Void) {
+        guard let api = api, let store = workspaces else { return }
+        store.whenLoaded { [weak self] in
+            guard let self = self else { return }
+            if let w = self.draftWorkspace, store.workspaces[w] != nil { then(w); return }
+            if let first = self.visibleWorkspaces.first?.id ?? store.ordered.first?.id { self.draftWorkspace = first; self.refreshWorkspacePicker(); then(first); return }
+            if self.workspaceWaiters != nil { self.workspaceWaiters?.append(then); return }
+            self.workspaceWaiters = [then]
+            let path = MainWindow.defaultWorkspacePath
+            do { try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true) }
+            catch { print("[Mieru] could not make \(path): \(error)") }
+            api.call("workspace/create", ["request": ["path": path]]) { [weak self] r in
+                guard let self = self else { return }
+                let waiters = self.workspaceWaiters ?? []
+                self.workspaceWaiters = nil
+                switch r {
+                case .failure(let e):
+                    showError("Mieru needs a workspace folder before it can start a session, and could not add \(path).\n\n\(e.description)\n\nUse File > Add Workspace… to choose one.", in: self.window)
+                case .success(let v):
+                    let id = (v as? J)?.str("workspaceId") ?? (v as? J)?.obj("workspace")?.str("workspaceId")
+                    guard let id = id else { return }
+                    self.draftWorkspace = id
+                    self.refreshWorkspacePicker()
+                    waiters.forEach { $0(id) }
+                }
+            }
+        }
+    }
+
+    /// Creates the draft session, then runs `then` with its id.
+    private func ensureSession(_ then: @escaping (String) -> Void) {
+        if let id = current() { then(id); return }
+        guard api != nil else { return }
+        withWorkspace { [weak self] w in self?.createSession(in: w, then) }
+    }
+
+    private func createSession(in workspace: String, _ then: @escaping (String) -> Void) {
+        guard let api = api, current() == nil else { if let id = current() { then(id) }; return }
+        var req: J = ["workspaceId": workspace]
+        if let p = draftPreset { req["agentPreset"] = p }
+        setStatus("Creating session…", busy: true)
+        api.call("session/create", ["request": req]) { [weak self] r in
+            guard let self = self else { return }
+            self.setStatus("", busy: false)
+            switch r {
+            case .failure(let e): showError(e.description, in: self.window)
+            case .success(let v):
+                guard let id = (v as? J)?.str("sessionId") else { return }
+                let model = self.draftModel, access = self.draftAccess
+                self.sessions?.reload()
+                self.open(id)
+                if let m = model { self.selectModel(provider: m.provider, model: m.model, effort: m.effort) }
+                if let a = access { self.runCommand("/permission \(a)", quiet: true) }
+                then(id)
+            }
+        }
+    }
+
+    private func send(_ text: String, _ attachments: [ComposerView.Attachment]) {
+        // Slash commands run directly.
+        if text.hasPrefix("/") {
+            let name = String(text.dropFirst().split(separator: " ").first ?? "")
+            let known = ["compact", "export", "feedback", "goal", "permission", "plan"]
+            if known.contains(name) || (current().flatMap { commands[$0] }?.contains { $0.str("name") == name } ?? false) {
+                if name == "export" { exportSession(nil); return }
+                ensureSession { [weak self] _ in self?.runCommand(text, receipts: attachments.compactMap { $0.receipt }) }
+                return
+            }
+        }
+        ensureSession { [weak self] id in
+            guard let self = self else { return }
+            var content: [J] = []
+            if !text.isEmpty { content.append(["type": "text", "text": text]) }
+            for a in attachments {
+                if let img = a.image { content.append(["type": "image", "mediaType": a.mediaType, "data": img.base64EncodedString(), "name": a.name]) }
+                else if let r = a.receipt { content.append(["type": "file", "receiptId": r]) }
+            }
+            let req: J = ["requestId": UUID().uuidString.lowercased(), "sessionId": id, "mode": "queue", "content": content,
+                          "clientTimeZone": TimeZone.current.identifier]
+            self.api?.call("session/prompt", ["request": req]) { [weak self] r in
+                if case .failure(let e) = r {
+                    if e.isMissingKey { self?.askForKey() } else { showError(e.description, in: self?.window) }
+                }
+            }
+            self.transcript.scrollToEnd()
+        }
+    }
+
+    private func runCommand(_ line: String, receipts: [String] = [], quiet: Bool = false) {
+        guard let id = current() else { return }
+        api?.call("commands/execute", ["agentId": id, "line": line, "submittedAttachments": receipts]) { [weak self] r in
+            switch r {
+            case .success(let v):
+                let res = (v as? J)?.obj("result") ?? [:]
+                if !quiet || res.str("kind") == "error", let t = res.str("text"), !t.isEmpty { self?.notice(id, t, error: res.str("kind") == "error") }
+                self?.refreshControls()
+            case .failure(let e): showError(e.description, in: self?.window)
+            }
+        }
+    }
+
+    private func upload(_ url: URL, _ done: @escaping (String?) -> Void) {
+        guard let data = try? Data(contentsOf: url) else { done(nil); return }
+        ensureSession { [weak self] id in
+            self?.api?.call("fileUploads/upload", ["agentId": id, "request": ["data": data.base64EncodedString(), "name": url.lastPathComponent]]) { r in
+                switch r {
+                case .success(let v): done((v as? J)?.str("receiptId"))
+                case .failure(let e): showError(e.description, in: self?.window); done(nil)
+                }
+            }
+        }
+    }
+
+    @objc func stop(_ sender: Any?) {
+        guard let id = current() else { return }
+        api?.run("session/cancel", ["request": ["sessionId": id]], in: window)
+    }
+
+    private func selectModel(provider: String, model: String, effort: String?) {
+        guard let id = current() else { draftModel = (provider, model, effort); refreshControls(); return }
+        var req: J = ["sessionId": id, "provider": provider, "model": model]
+        if let e = effort { req["reasoningEffort"] = e }
+        api?.run("session/selectModel", ["request": req], in: window) { [weak self] _ in self?.refreshControls() }
+    }
+
+    private func fork(atSeq seq: Int?) {
+        guard let id = current() else { return }
+        var req: J = ["sessionId": id]
+        if let s = seq { req["atSeq"] = s }
+        api?.run("session/fork", ["request": req], in: window) { [weak self] v in
+            if let nid = (v as? J)?.str("sessionId") { self?.sessions?.reload(); self?.open(nid) }
+        }
+    }
+
+    // -- rendering ------------------------------------------------------------------
+
+    private func renderSoon() {
+        guard !renderScheduled else { return }
+        renderScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in
+            self?.renderScheduled = false
+            self?.render()
+        }
+    }
+
+    private var sidebarScheduled = false
+    private func sidebarSoon() {
+        guard !sidebarScheduled else { return }
+        sidebarScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            self?.sidebarScheduled = false
+            self?.sidebar.reload()
+            self?.refreshHeader()
+        }
+    }
+
+    private var infoScheduled = false
+    private func infoSoon() {
+        guard !infoScheduled else { return }
+        infoScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            self?.infoScheduled = false
+            self?.right.info.refresh()
+        }
+    }
+
+    private func render() {
+        guard let m = model else { return }
+        var items = m.items()
+        if let id = currentId, let extra = notices[id] { items = merge(items, extra) }
+        transcript.feedback = feedback.mapValues { $0.rating }
+        transcript.show(items, hasMore: m.hasMore) { [weak m] in m?.loadEarlier {} }
+        if !trajectory.isHidden { trajectory.show(m.events) }
+        // Missing key: offer to fix it right where the failure shows.
+        if let last = items.last, last.kind == .error, APIError(code: "", message: last.text).isMissingKey { renderCards() }
+        refreshRunning()
+    }
+
+    /// Local notices (command results, errors) slotted in by sequence.
+    private func merge(_ items: [Item], _ extra: [Item]) -> [Item] {
+        var out = items
+        for n in extra {
+            // The session log already holds this failure (api-session/error repeats turn/end).
+            if n.kind == .error, items.contains(where: { $0.kind == .error && $0.text == n.text && $0.seq >= n.seq - 40 }) { continue }
+            let i = out.firstIndex { $0.seq > n.seq && !$0.live } ?? out.firstIndex { $0.live } ?? out.count
+            out.insert(n, at: i)
+        }
+        return out
+    }
+
+    /// Report Bug on a failure, or Mieru > Report a Problem… with no failure.
+    func reportProblem(_ item: Item?) {
+        let title = item.map { $0.text.components(separatedBy: "\n")[0] } ?? "Problem reported from the menu"
+        var report = Reporter.base(kind: item == nil ? "manual" : "error", title: title, message: item?.text ?? "")
+        if let it = item { report["code"] = it.code }
+        if let m = model, let id = currentId {
+            report["session"] = ["id": id, "events": Reporter.events(m.events)] as J
+        }
+        let prompt = item == nil ? "Report a problem with Mieru" : "Report this error?"
+        Reporter.present(report, prompt: prompt, in: window) { [weak self] id in
+            guard let self = self, let id = id else { return }
+            if let it = item { self.transcript.reported.insert(it.id) }
+            if let sid = self.currentId { self.notice(sid, "Report sent (\(id)). Thank you, it will be looked at.", error: false) }
+            else { self.render() }
+        }
+    }
+
+    /// The link to the harness dropped (sleep, a restart). Events sent meanwhile never arrive,
+    /// so a running turn would look stuck forever: say so in the chat, and reload once back.
+    private var offline = false
+    private var offlineNotice: (session: String, id: String)?
+    private func connectionChanged(_ up: Bool) {
+        sidebar.connection.stringValue = up ? "" : "Reconnecting to Mieru Harness…"
+        if !up {
+            guard !offline else { return }
+            offline = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                guard let self = self, self.offline, self.offlineNotice == nil, let id = self.currentId, !self.draft else { return }
+                self.notice(id, "Lost the connection to Mieru Harness. Reconnecting… The chat catches up once it is back.", error: false)
+                self.offlineNotice = (id, self.notices[id]?.last?.id ?? "")
+            }
+            return
+        }
+        guard offline else { return }
+        offline = false
+        if let n = offlineNotice { notices[n.session]?.removeAll { $0.id == n.id }; offlineNotice = nil }
+        // Read the session again: whatever happened while we were away is in the log.
+        if let id = currentId, !draft { currentId = nil; open(id) }
+    }
+
+    private func notice(_ session: String, _ text: String, error: Bool) {
+        let seq = (session == currentId ? model?.cursor : nil) ?? Int.max / 2
+        var it = Item(id: "n\(UUID().uuidString)", kind: error ? .error : .notice, text: text, seq: seq)
+        it.time = Date().timeIntervalSince1970 * 1000
+        notices[session, default: []].append(it)
+        if session == currentId { render() }
+        if error && APIError(code: "", message: text).isMissingKey && session == currentId { renderCards() }
+    }
+
+    private func refreshHeader() {
+        if draft {
+            titleLabel.stringValue = "New Session"
+            subtitle.stringValue = ""
+            window.title = "New Session"
+            return
+        }
+        guard let id = currentId else { return }
+        let t = sessions?.title(id) ?? "Session"
+        titleLabel.stringValue = t
+        window.title = t
+        let ws = workspaces?.workspace(of: id)
+        var sub: [String] = []
+        if let w = ws { sub.append(w.title.isEmpty ? (w.path as NSString).lastPathComponent : w.title) }
+        if let p = presetName(currentPreset()) { sub.append(p) }
+        subtitle.stringValue = sub.joined(separator: " · ")
+    }
+
+    /// Folders not archived, in the sidebar's order.
+    private var visibleWorkspaces: [WorkspaceStore.Workspace] {
+        let gone = SidebarView.archivedWorkspaces
+        return (workspaces?.ordered ?? []).filter { !gone.contains($0.id) }
+    }
+
+    private func refreshWorkspacePicker() {
+        let list = visibleWorkspaces
+        if draftWorkspace == nil || workspaces?.workspaces[draftWorkspace ?? ""] == nil { draftWorkspace = list.first?.id }
+        let w = draftWorkspace.flatMap { workspaces?.workspaces[$0] }
+        let name = w.map { $0.title.isEmpty ? ($0.path as NSString).lastPathComponent : $0.title } ?? "Choose a folder"
+        let t = NSMutableAttributedString(attributedString: plain("in ", size: 12, color: Theme.inkSoft))
+        t.append(plain(name + " ", size: 12, color: Theme.ink, weight: .medium))
+        workspacePicker.attributedTitle = t
+        workspacePicker.toolTip = w?.path
+        workspacePicker.setAccessibilityLabel("Folder: " + name)
+    }
+
+    @objc private func pickWorkspace() {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for w in visibleWorkspaces {
+            let item = ClosureMenuItem(w.title.isEmpty ? (w.path as NSString).lastPathComponent : w.title, symbol: "folder") { [weak self] in
+                self?.draftWorkspace = w.id
+                self?.refreshWorkspacePicker()
+            }
+            item.state = w.id == draftWorkspace ? .on : .off
+            item.toolTip = w.path
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        menu.addItem(ClosureMenuItem("Add Folder…", symbol: "plus") { [weak self] in self?.addWorkspace(nil) })
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: workspacePicker.bounds.height + 4), in: workspacePicker)
+    }
+
+    private func refreshRunning() {
+        let id = current()
+        let running = id.flatMap { sessions?.sessions[$0]?.running } ?? false
+        let streaming = model?.isStreaming ?? false
+        composer.running = running || streaming
+        let waiting = id.map { !(approvals[$0] ?? []).isEmpty } ?? false
+        if waiting { setStatus("Waiting for your approval", busy: false) }
+        else if running || streaming { setStatus("Working…", busy: true) }
+        else { setStatus("", busy: false) }
+    }
+
+    private func refreshUsage() {
+        guard let id = current(), let p = projections else { usageText.stringValue = ""; return }
+        var parts: [String] = []
+        if let u = p.get(id, "tokenUsage") as? J {
+            let input = (u.num("uncachedInputTokens") ?? 0) + (u.num("cacheReadTokens") ?? 0) + (u.num("cacheWriteTokens") ?? 0)
+            parts.append("\(formatTokens(input + (u.num("outputTokens") ?? 0))) tokens")
+            if input > 0 { parts.append("cache hit \(Int(100 * (u.num("cacheReadTokens") ?? 0) / input))%") }
+        }
+        if let c = p.get(id, "contextPressure") as? J, let w = c.num("contextWindow"), w > 0 {
+            parts.append("context \(Int(100 * (c.num("pressureTokens") ?? c.num("projectedTokens") ?? 0) / w))%")
+        }
+        usageText.stringValue = parts.joined(separator: " · ")
+    }
+
+    // -- composer controls ---------------------------------------------------------
+
+    private func currentAccess() -> String {
+        if let id = current(), let v = (projections?.get(id, "permissions") as? J)?.str("currentValue") { return v }
+        return draftAccess ?? "workspace-write"
+    }
+    private func currentPreset() -> String? {
+        if let id = current() {
+            if let p = projections?.get(id, "agentPreset") as? String { return p }
+            if let p = (projections?.get(id, "agentPreset") as? J)?.str("id") ?? (projections?.get(id, "agentPreset") as? J)?.str("agentPreset") { return p }
+            return model?.header.str("agentPreset")
+        }
+        return draftPreset ?? presets.first { $0.bool("isDefault") }?.str("id")
+    }
+    private func presetName(_ id: String?) -> String? {
+        guard let id = id else { return nil }
+        switch id {
+        case "standard": return "Standard mode"
+        case "ptc": return "PTC mode"
+        case "minimal": return "Minimal mode"
+        case "cordis": return "Cordis mode"
+        default: return humanize(id) + " mode"
+        }
+    }
+    private func currentModel() -> (provider: String, model: String, effort: String?)? {
+        if let id = current(), let sel = projections?.get(id, "modelSelection") as? J {
+            for key in ["next", "lastUsed"] {
+                if let m = sel.obj(key), let p = m.str("provider"), let mo = m.str("model") { return (p, mo, m.str("reasoningEffort")) }
+            }
+        }
+        if !draft || draftModel != nil { if let d = draftModel, draft { return d } }
+        if let d = catalog.obj("default"), let p = d.str("provider"), let m = d.str("model") { return (p, m, nil) }
+        return nil
+    }
+
+    private func refreshControls() {
+        // Access
+        composer.access.removeAllItems()
+        let access = currentAccess()
+        for o in accessOptions.isEmpty ? [["value": access] as J] : accessOptions {
+            composer.access.addItem(withTitle: accessTitle(o.str("value") ?? ""))
+            composer.access.lastItem?.representedObject = o.str("value")
+            composer.access.lastItem?.image = symbol(o.str("value") == "danger-full-access" ? "exclamationmark.shield" : o.str("value") == "read-only" ? "eye" : "pencil.and.outline", "", size: 11)
+        }
+        if let i = (0..<composer.access.numberOfItems).first(where: { composer.access.item(at: $0)?.representedObject as? String == access }) { composer.access.selectItem(at: i) }
+        // Preset
+        composer.preset.removeAllItems()
+        let preset = currentPreset()
+        for p in presets.sorted(by: { ($0.int("order") ?? 0) < ($1.int("order") ?? 0) }) {
+            composer.preset.addItem(withTitle: presetName(p.str("id")) ?? "")
+            composer.preset.lastItem?.representedObject = p.str("id")
+        }
+        if let i = (0..<composer.preset.numberOfItems).first(where: { composer.preset.item(at: $0)?.representedObject as? String == preset }) { composer.preset.selectItem(at: i) }
+        composer.preset.isHidden = presets.isEmpty
+        // Model
+        let cur = currentModel()
+        var name = cur?.model ?? "Model"
+        var effort = cur?.effort
+        for g in catalog.objs("groups") where g.str("id") == cur?.provider {
+            if let m = g.objs("models").first(where: { $0.str("id") == cur?.model }) {
+                name = m.str("name") ?? name
+                if effort == nil { effort = m.at("reasoning.defaultEffort") as? String }
+            }
+        }
+        composer.model.removeAllItems()
+        composer.model.addItem(withTitle: name + (effort.map { " · \(humanize($0))" } ?? ""))
+        refreshHeader()
+    }
+
+    @objc private func pickAccess() {
+        guard let v = composer.access.selectedItem?.representedObject as? String else { return }
+        let apply = { [weak self] in
+            guard let self = self else { return }
+            if self.current() == nil { self.draftAccess = v; self.refreshControls() } else { self.runCommand("/permission \(v)", quiet: true) }
+        }
+        if v == "danger-full-access" {
+            confirm("Allow full access?", "Mieru can run any command and change any file on this Mac without asking.", button: "Allow Full Access", in: window, apply)
+            refreshControls()
+        } else { apply() }
+    }
+
+    @objc private func pickPreset() {
+        guard let v = composer.preset.selectedItem?.representedObject as? String else { return }
+        guard let id = current() else { draftPreset = v; refreshControls(); return }
+        api?.run("agentPresets/select", ["agentId": id, "agentPreset": v], in: window) { [weak self] _ in self?.refreshControls() }
+    }
+
+    private func buildModelMenu(_ menu: NSMenu) {
+        while menu.items.count > 1 { menu.removeItem(at: 1) }
+        let cur = currentModel()
+        for g in catalog.objs("groups") {
+            let header = NSMenuItem(title: g.str("name") ?? "", action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(header)
+            for m in g.objs("models") {
+                let provider = g.str("id") ?? "", id = m.str("id") ?? ""
+                let efforts = (m.at("reasoning.efforts") as? [J]) ?? []
+                if efforts.isEmpty {
+                    let item = ClosureMenuItem(m.str("name") ?? id) { [weak self] in self?.selectModel(provider: provider, model: id, effort: nil) }
+                    item.state = cur?.provider == provider && cur?.model == id ? .on : .off
+                    item.toolTip = m.str("description")
+                    menu.addItem(item)
+                } else {
+                    let item = NSMenuItem(title: m.str("name") ?? id, action: nil, keyEquivalent: "")
+                    item.state = cur?.provider == provider && cur?.model == id ? .on : .off
+                    item.toolTip = m.str("description")
+                    let sub = NSMenu()
+                    let def = m.at("reasoning.defaultEffort") as? String
+                    for e in efforts {
+                        let eid = e.str("id") ?? ""
+                        let ei = ClosureMenuItem("Thinking: " + (e.str("name") ?? eid) + (eid == def ? " (default)" : "")) { [weak self] in
+                            self?.selectModel(provider: provider, model: id, effort: eid)
+                        }
+                        ei.toolTip = e.str("description")
+                        ei.state = cur?.model == id && (cur?.effort ?? def) == eid ? .on : .off
+                        sub.addItem(ei)
+                    }
+                    item.submenu = sub
+                    menu.addItem(item)
+                }
+            }
+        }
+        for f in catalog.objs("failures") {
+            let i = NSMenuItem(title: "\(f.str("provider") ?? ""): unavailable", action: nil, keyEquivalent: "")
+            i.isEnabled = false
+            menu.addItem(i)
+        }
+        menu.addItem(.separator())
+        menu.addItem(ClosureMenuItem("Model Settings…") { [weak self] in self?.openSettings()?.show(page: SettingsWindow.Page.providers.rawValue) })
+    }
+
+    private func buildPlusMenu(_ menu: NSMenu) {
+        while menu.items.count > 1 { menu.removeItem(at: 1) }
+        menu.addItem(ClosureMenuItem("Attach Files…", symbol: "paperclip") { [weak self] in self?.attachFiles() })
+        menu.addItem(.separator())
+        let list = current().flatMap { commands[$0] } ?? []
+        if list.isEmpty, let id = current() { loadCommands(id) }
+        let shown = list.isEmpty ? [["name": "compact", "description": "Compact older conversation history"], ["name": "plan", "description": "Enter or leave plan mode"],
+                                    ["name": "goal", "description": "Set or view the goal"], ["name": "export", "description": "Download this session log"]] as [J] : list
+        for c in shown {
+            let name = c.str("name") ?? ""
+            let item = ClosureMenuItem("/\(name)  —  \(c.str("description") ?? "")") { [weak self] in
+                guard let self = self else { return }
+                if c.obj("input") != nil || name == "goal" || name == "feedback" {
+                    self.composer.text.string = "/\(name) "
+                    self.window.makeFirstResponder(self.composer.text)
+                    self.composer.text.didChangeText()
+                } else if name == "export" { self.exportSession(nil) }
+                else { self.ensureSession { _ in self.runCommand("/\(name)") } }
+            }
+            menu.addItem(item)
+        }
+    }
+
+    private func attachFiles() {
+        let p = NSOpenPanel()
+        p.allowsMultipleSelection = true
+        p.canChooseDirectories = false
+        p.beginSheetModal(for: window) { [weak self] r in
+            guard r == .OK else { return }
+            for u in p.urls { self?.composer.attach(u) }
+        }
+    }
+
+    private func loadCommands(_ id: String) {
+        api?.call("commands/list", ["agentId": id]) { [weak self] r in if case .success(let v) = r { self?.commands[id] = v as? [J] ?? [] } }
+    }
+
+    private func suggest(_ token: String, _ start: Int, _ done: @escaping ([Suggestion]) -> Void) {
+        let q = String(token.dropFirst()).lowercased()
+        if token.hasPrefix("/") {
+            let list = current().flatMap { commands[$0] } ?? []
+            if list.isEmpty, let id = current() { loadCommands(id) }
+            let base = list.isEmpty ? [["name": "compact", "description": "Compact older conversation history"], ["name": "export", "description": "Download this session log"],
+                                       ["name": "feedback", "description": "Record feedback about this session"], ["name": "goal", "description": "Set or view the goal"],
+                                       ["name": "permission", "description": "Switch the permission preset"], ["name": "plan", "description": "Enter or leave plan mode"]] as [J] : list
+            done(base.filter { ($0.str("name") ?? "").hasPrefix(q) }.map {
+                Suggestion(title: "/" + ($0.str("name") ?? ""), detail: [$0.str("description"), $0.at("input.hint") as? String].compactMap { $0 }.joined(separator: "  "),
+                           insert: "/" + ($0.str("name") ?? "") + " ", replaceFrom: start)
+            })
+            return
+        }
+        guard let id = current() else { done([]); return }
+        api?.call("fileReferences/list", ["agentId": id, "query": q]) { [weak self] r in
+            var out: [Suggestion] = []
+            if case .success(let v) = r {
+                for f in (v as? [J] ?? []).prefix(8) {
+                    let p = f.str("path") ?? ""
+                    out.append(Suggestion(title: "@" + p + (f.str("kind") == "directory" ? "/" : ""), detail: f.str("kind") == "directory" ? "folder" : "file",
+                                          insert: "@" + p + " ", replaceFrom: start))
+                }
+            }
+            self?.api?.call("sessionReferenceResolver/candidates", ["agentId": id, "query": q]) { r in
+                if case .success(let v) = r {
+                    let list = (v as? [J]) ?? ((v as? J)?.objs("candidates") ?? [])
+                    for c in list.prefix(4) {
+                        let ref = c.str("reference") ?? c.str("text") ?? c.str("insert") ?? ("@session:" + (c.str("sessionId") ?? ""))
+                        out.append(Suggestion(title: c.str("title") ?? ref, detail: "session", insert: (ref.hasPrefix("@") ? ref : "@" + ref) + " ", replaceFrom: start))
+                    }
+                }
+                done(out)
+            }
+        }
+    }
+
+    // -- cards: approvals, questions, missing key --------------------------------------
+
+    private func renderCards() {
+        var cards: [NSView] = []
+        if let id = current() {
+            for (i, a) in (approvals[id] ?? []).enumerated() { cards.append(approvalCard(id, i, a.request)) }
+            if let q = projections?.get(id, "userQuestions") as? J {
+                for active in q.objs("active") where active.str("state") != "answered" { cards.append(questionCard(id, active)) }
+            }
+        }
+        let lastError = model?.items().last { $0.kind == .error }
+        let keyProblem = (lastError.map { APIError(code: "", message: $0.text).isMissingKey } ?? false)
+        if keyProblem || (!keyConfigured && accountStatus != "credential-stored" && (draft || model?.events.isEmpty == true)) {
+            cards.append(keyCard())
+        }
+        transcript.setCards(cards)
+        refreshRunning()
+    }
+
+    private func cardFrame(_ views: [NSView], strong: Bool = true) -> NSView {
+        let card = FillView(Theme.fillStrong, radius: 14, border: strong ? Theme.ink.withAlphaComponent(0.6) : Theme.hairline)
+        let st = vstack([], spacing: 10)
+        for v in views { addFull(v, to: st) }
+        pin(st, in: card, NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14))
+        return card
+    }
+
+    private func approvalCard(_ session: String, _ index: Int, _ req: J) -> NSView {
+        let tool = req.str("toolName") ?? "tool"
+        var views: [NSView] = [makeLabel("Allow \(humanize(tool.replacingOccurrences(of: "_", with: " ")))?", size: 14, weight: .semibold)]
+        let reason = (req.obj("displayReason")?.str("en")) ?? req.str("reason")
+        if let r = reason, !r.isEmpty { views.append(selectable(plain(r, size: 12.5, color: Theme.inkSoft))) }
+        if let cid = req.str("callId"), let it = model?.items().first(where: { $0.kind == .tool && $0.id == "c" + cid }) {
+            let detail = ToolText.body(it) ?? it.args.str("file_path") ?? it.args.str("url") ?? ToolText.title(it).detail
+            if !detail.isEmpty {
+                let lang = it.name == "bash" ? "bash" : it.name == "pwsh" ? "powershell" : Highlighter.language(forPath: it.args.str("file_path") ?? "")
+                views.append(CodeBlockView(String(detail.prefix(4000)), language: lang, header: false))
+            }
+        }
+        if tool == "exit_plan_mode", let plan = (projections?.get(session, "plan") as? J)?.obj("pending"), let text = plan.str("plan") ?? plan.str("text") {
+            for b in Markdown.blocks(text) { if case .text(let t) = b { views.append(selectable(t)) } }
+        }
+        let allow = pushButton(tool == "exit_plan_mode" ? "Approve Plan" : "Allow Once", primary: true) { [weak self] in self?.answerApproval(session, index, "allowed-once") }
+        let reject = pushButton("Reject") { [weak self] in self?.answerApproval(session, index, "rejected") }
+        reject.keyEquivalent = "\u{1b}"
+        views.append(hstack([allow, reject, makeLabel("Return allows, Esc rejects", size: 11, color: Theme.inkSoft)], spacing: 8))
+        return cardFrame(views)
+    }
+
+    private func answerApproval(_ session: String, _ index: Int, _ outcome: String) {
+        guard var list = approvals[session], list.indices.contains(index) else { return }
+        let a = list.remove(at: index)
+        approvals[session] = list
+        a.reply(outcome)
+        renderCards()
+        window.makeFirstResponder(composer.text)
+    }
+
+    private func questionCard(_ session: String, _ active: J) -> NSView {
+        let callId = active.str("callId") ?? ""
+        var views: [NSView] = []
+        var collect: [() -> J] = []
+        for q in active.objs("questions") {
+            let qid = q.str("id") ?? ""
+            if let h = q.str("header") { views.append(makeLabel(h.uppercased(), size: 10.5, weight: .semibold, color: Theme.inkSoft)) }
+            views.append(selectable(plain(q.str("question") ?? "", size: 14, weight: .semibold)))
+            if let d = q.str("detail") { views.append(selectable(plain(d, size: 12, color: Theme.inkSoft))) }
+            let multi = q.bool("multiSelect")
+            var buttons: [NSButton] = []
+            for o in q.objs("options") {
+                let b = multi ? NSButton(checkboxWithTitle: o.str("label") ?? "", target: nil, action: nil)
+                              : NSButton(radioButtonWithTitle: o.str("label") ?? "", target: nil, action: nil)
+                b.toolTip = o.str("description")
+                buttons.append(b)
+                var row: [NSView] = [b]
+                if let d = o.str("description") { row.append(makeLabel(d, size: 11.5, color: Theme.inkSoft)) }
+                views.append(hstack(row, spacing: 6))
+            }
+            if !multi {
+                for b in buttons {
+                    let t = ClosureTarget { for o in buttons where o !== b { o.state = .off } }
+                    b.target = t; b.action = #selector(ClosureTarget.fire)
+                    objc_setAssociatedObject(b, "t", t, .OBJC_ASSOCIATION_RETAIN)
+                }
+            }
+            let other = NSTextField(string: "")
+            other.placeholderString = "Other answer (optional)"
+            views.append(other)
+            collect.append {
+                var a: J = ["id": qid, "selected": buttons.filter { $0.state == .on }.map { $0.title }]
+                let o = other.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !o.isEmpty { a["custom"] = o }
+                return a
+            }
+        }
+        views.append(pushButton("Submit Answer", primary: true) { [weak self] in
+            self?.api?.run("userQuestions/answer", ["agentId": session, "callId": callId, "answer": ["answers": collect.map { $0() }]], in: self?.window)
+        })
+        return cardFrame(views)
+    }
+
+    private func keyCard() -> NSView {
+        cardFrame([
+            makeLabel("Connect DeepSeek", size: 14, weight: .semibold),
+            selectable(plain("Add your DeepSeek API key, or sign in with your DeepSeek account, so sessions can reach the model.", size: 12.5, color: Theme.inkSoft)),
+            hstack([pushButton("Add API Key…", primary: true) { [weak self] in self?.askForKey() },
+                    pushButton("Sign In…") { [weak self] in self?.openSettings()?.show(page: 0) }], spacing: 8),
+        ], strong: false)
+    }
+
+    private func renderQueue() {
+        guard let id = current(), let inbox = projections?.get(id, "inbox") as? J else {
+            composer.showQueue([], edit: { _, _ in }, remove: { _ in }, steer: { _ in })
+            return
+        }
+        var items: [J] = []
+        for key in ["next-turn", "next-step"] {
+            if let a = inbox[key] as? [J] { items += a } else if let o = inbox.obj(key), let a = o["items"] as? [J] { items += a }
+        }
+        func act(_ it: J, _ action: J) {
+            guard let itemId = it.str("itemId") ?? it.str("id") else { return }
+            api?.run("session/updateQueue", ["request": ["sessionId": id, "itemId": itemId, "action": action]], in: window)
+        }
+        composer.showQueue(items, edit: { it, text in act(it, ["kind": "edit", "content": [["type": "text", "text": text]]]) },
+                           remove: { act($0, ["kind": "remove"]) }, steer: { act($0, ["kind": "steer"]) })
+    }
+
+    // -- feedback --------------------------------------------------------------------
+
+    private func loadFeedback() {
+        guard let id = current() else { return }
+        api?.call("messageFeedback/list", ["request": ["sessionId": id]]) { [weak self] r in
+            guard let self = self, id == self.currentId, case .success(let v) = r else { return }
+            for i in (v as? J)?.objs("items") ?? [] {
+                if let m = i.str("messageId"), let rating = i.str("rating") { self.feedback[m] = (rating, i["version"] ?? NSNull()) }
+            }
+            self.render()
+        }
+    }
+
+    private func giveFeedback(_ it: Item, _ rating: String) {
+        guard let id = current() else { return }
+        let mid = it.messageId.replacingOccurrences(of: "!", with: "")
+        let existing = feedback[mid]
+        if existing?.rating == rating {
+            api?.run("messageFeedback/delete", ["request": ["sessionId": id, "messageId": mid, "ifVersion": existing!.version]], in: window) { [weak self] _ in
+                self?.feedback[mid] = nil; self?.render()
+            }
+            return
+        }
+        let send: (String?) -> Void = { [weak self] note in
+            var req: J = ["sessionId": id, "messageId": mid, "rating": rating, "ifVersion": existing?.version ?? NSNull()]
+            if let n = note, !n.isEmpty { req["note"] = n }
+            self?.api?.run("messageFeedback/put", ["request": req], in: self?.window) { v in
+                self?.feedback[mid] = (rating, (v as? J)?["version"] ?? (v as? J)?.obj("item")?["version"] ?? NSNull())
+                self?.render()
+            }
+        }
+        if rating == "negative" { prompt("What went wrong?", "Optional. Your note is stored with this session.", in: window) { send($0) } } else { send(nil) }
+    }
+
+    // -- menus -----------------------------------------------------------------------
+
+    private func sessionMenu(_ id: String) -> NSMenu {
+        let pinned = workspaces?.pinned.contains(id) ?? false
+        let archived = workspaces?.archived.contains(id) ?? false
+        return makeMenu([
+            ClosureMenuItem("Open") { [weak self] in self?.open(id) },
+            ClosureMenuItem("Rename…", symbol: "pencil") { [weak self] in self?.rename(id) },
+            ClosureMenuItem(pinned ? "Unpin" : "Pin", symbol: pinned ? "pin.slash" : "pin") { [weak self] in
+                self?.api?.run(pinned ? "workspace/unpinSession" : "workspace/pinSession", ["request": ["sessionId": id]], in: self?.window)
+            },
+            ClosureMenuItem("Fork", symbol: "arrow.triangle.branch") { [weak self] in
+                self?.api?.run("session/fork", ["request": ["sessionId": id]], in: self?.window) { v in
+                    if let nid = (v as? J)?.str("sessionId") { self?.sessions?.reload(); self?.open(nid) }
+                }
+            },
+            ClosureMenuItem("Export Session Log…", symbol: "square.and.arrow.up") { [weak self] in self?.export(id) },
+            nil,
+            ClosureMenuItem(archived ? "Unarchive" : "Archive", symbol: "archivebox") { [weak self] in
+                self?.api?.run(archived ? "workspace/unarchiveSession" : "workspace/archiveSession", ["request": ["sessionId": id]], in: self?.window) { _ in
+                    if !archived && id == self?.currentId { self?.newSession(in: nil) }
+                }
+            },
+            ClosureMenuItem("Copy Session ID") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(id, forType: .string) },
+        ])
+    }
+
+    private func workspaceMenu(_ id: String) -> NSMenu {
+        let w = workspaces?.workspaces[id]
+        let order = workspaces?.ordered.map { $0.id } ?? []
+        let i = order.firstIndex(of: id) ?? 0
+        return makeMenu([
+            ClosureMenuItem("New Session Here", symbol: "square.and.pencil") { [weak self] in self?.newSession(in: id) },
+            ClosureMenuItem("Rename…", symbol: "pencil") { [weak self] in
+                prompt("Rename workspace", value: w?.title ?? "", in: self?.window) { t in
+                    self?.api?.run("workspace/rename", ["request": ["workspaceId": id, "title": t]], in: self?.window)
+                }
+            },
+            ClosureMenuItem("Show in Finder", symbol: "folder") { if let p = w?.path { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)]) } },
+            ClosureMenuItem("Move Up") { [weak self] in
+                guard i > 0 else { return }
+                self?.api?.run("workspace/insertBefore", ["request": ["workspaceId": id, "beforeWorkspaceId": order[i - 1]]], in: self?.window)
+            },
+            ClosureMenuItem("Move Down") { [weak self] in
+                guard i + 1 < order.count else { return }
+                var req: J = ["workspaceId": order[i + 1]]
+                req["beforeWorkspaceId"] = id
+                self?.api?.run("workspace/insertBefore", ["request": req], in: self?.window)
+            },
+            nil,
+            ClosureMenuItem("Archive Folder", symbol: "archivebox") { [weak self] in
+                self?.sidebar.archive(workspace: id, true)
+                if self?.draftWorkspace == id { self?.draftWorkspace = self?.visibleWorkspaces.first?.id; self?.refreshWorkspacePicker() }
+            },
+            ClosureMenuItem("Remove Workspace…", symbol: "trash") { [weak self] in
+                confirm("Remove “\(w?.title ?? "workspace")” from Mieru?", "The folder and its files stay on disk; only the workspace entry is removed.", button: "Remove", in: self?.window) {
+                    self?.api?.run("workspace/delete", ["request": ["workspaceId": id]], in: self?.window)
+                }
+            },
+        ])
+    }
+
+    private func buildMoreMenu(_ menu: NSMenu) {
+        while menu.items.count > 1 { menu.removeItem(at: 1) }
+        guard let id = current() else {
+            menu.addItem(ClosureMenuItem("Add Workspace…") { [weak self] in self?.addWorkspace(nil) })
+            return
+        }
+        for item in sessionMenu(id).items.dropFirst() { item.menu?.removeItem(item); menu.addItem(item) }
+        menu.addItem(.separator())
+        menu.addItem(ClosureMenuItem("Compact Conversation", symbol: "rectangle.compress.vertical") { [weak self] in self?.runCommand("/compact") })
+        menu.addItem(ClosureMenuItem("Toggle Plan Mode", symbol: "list.bullet.rectangle") { [weak self] in self?.runCommand("/plan") })
+        menu.addItem(ClosureMenuItem("Set Goal…", symbol: "target") { [weak self] in
+            prompt("Set a goal", "Mieru keeps working toward it across turns.", in: self?.window) { t in self?.runCommand("/goal \(t)") }
+        })
+        menu.addItem(ClosureMenuItem("Session Feedback…", symbol: "bubble.left") { [weak self] in
+            prompt("Feedback about this session", in: self?.window) { t in self?.runCommand("/feedback \(t)") }
+        })
+    }
+
+    @objc func renameCurrent() { if let id = current() { rename(id) } }
+
+    private func rename(_ id: String) {
+        prompt("Rename session", value: sessions?.title(id) ?? "", in: window) { [weak self] t in
+            self?.api?.run("session/rename", ["request": ["sessionId": id, "title": t]], in: self?.window)
+        }
+    }
+
+    @objc func exportSession(_ sender: Any?) { if let id = current() { export(id) } }
+
+    private func export(_ id: String) {
+        guard let api = api else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "deepseek-session-\(id.prefix(8)).zip"
+        panel.beginSheetModal(for: window) { [weak self] r in
+            guard r == .OK, let url = panel.url else { return }
+            self?.setStatus("Exporting…", busy: true)
+            api.download("api/session.export", query: [URLQueryItem(name: "sessionId", value: id), URLQueryItem(name: "includeDescendants", value: "true")], to: url) { err in
+                self?.setStatus("", busy: false)
+                if let e = err { showError(e.description, in: self?.window) } else { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            }
+        }
+    }
+
+    // -- navigation ------------------------------------------------------------------
+
+    private func nav(_ key: String) {
+        switch key {
+        case "plugins": openPlugins(nil)
+        case "automation": openAutomation(nil)
+        case "account": openSettings()?.show(page: 0)
+        default: openSettings(nil)
+        }
+    }
+
+    /// Nil while the harness is not running yet: Settings reads everything from it.
+    @discardableResult @objc func openSettings(_ sender: Any? = nil) -> SettingsWindow? {
+        if settings == nil, let api = api {
+            settings = SettingsWindow(api: api)
+            settings?.onRestart = { [weak self] in self?.onRestart?() }
+        }
+        guard let settings = settings else {
+            let a = NSAlert()
+            a.messageText = "Settings aren't available yet"
+            a.informativeText = "Mieru is still starting its harness. Try again in a moment. If this stays, quit and reopen Mieru."
+            a.beginSheetModal(for: window)
+            return nil
+        }
+        settings.window.makeKeyAndOrderFront(nil)
+        return settings
+    }
+
+    @objc func openPlugins(_ sender: Any?) {
+        if plugins == nil, let api = api, let hub = hub {
+            plugins = PluginsWindow(api: api, hub: hub)
+            plugins?.onRestart = { [weak self] in self?.onRestart?() }
+        }
+        plugins?.window.makeKeyAndOrderFront(nil)
+        plugins?.refresh()
+    }
+
+    @objc func openAutomation(_ sender: Any?) {
+        if automation == nil, let api = api, let hub = hub {
+            automation = AutomationWindow(api: api, hub: hub)
+            automation?.onOpenSession = { [weak self] id in self?.window.makeKeyAndOrderFront(nil); self?.open(id) }
+            automation?.sessionTitle = { [weak self] id in self?.sessions?.title(id) ?? id }
+        }
+        automation?.window.makeKeyAndOrderFront(nil)
+        automation?.reload()
+    }
+
+    @objc func newSessionAction(_ sender: Any?) { newSession(in: nil) }
+
+    @objc func addWorkspace(_ sender: Any?) {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true
+        p.canChooseFiles = false
+        p.canCreateDirectories = true
+        p.prompt = "Add Workspace"
+        p.message = "Choose a folder Mieru can work in."
+        p.beginSheetModal(for: window) { [weak self] r in
+            guard r == .OK, let url = p.url else { return }
+            self?.api?.run("workspace/create", ["request": ["path": url.path]], in: self?.window) { v in
+                let id = (v as? J)?.str("workspaceId") ?? (v as? J)?.obj("workspace")?.str("workspaceId")
+                self?.newSession(in: id)
+            }
+        }
+    }
+
+    @objc func toggleRight(_ sender: Any?) { setPanels(side: sideShown, right: !rightShown, opening: .right) }
+    @objc func toggleSide(_ sender: Any?) { setPanels(side: !sideShown, right: rightShown, opening: .side) }
+
+    private enum Opening { case side, right }
+
+    /// Width the main column would get with these panels shown.
+    private func mainWidth(side: Bool, right: Bool) -> CGFloat {
+        backdrop.bounds.width - (side ? sideWidth.constant + 2 * MainWindow.edge : 4) - (right ? rightWidth.constant + 2 * MainWindow.edge : 4)
+    }
+
+    /// Shows or hides the side panels with a slide. The window never changes size:
+    /// when opening one panel would leave the conversation too narrow, the other closes.
+    private func setPanels(side: Bool, right: Bool, opening: Opening) {
+        var side = side, right = right
+        if side && right && mainWidth(side: true, right: true) < MainWindow.mainMinWidth {
+            if opening == .right { side = false } else { right = false }
+        }
+        if right, mainWidth(side: side, right: true) < MainWindow.mainMinWidth {
+            rightWidth.constant = max(ResizeHandle.rightMin, rightWidth.constant - (MainWindow.mainMinWidth - mainWidth(side: side, right: true)))
+        }
+        if side, mainWidth(side: true, right: right) < MainWindow.mainMinWidth {
+            sideWidth.constant = max(ResizeHandle.sideMin, sideWidth.constant - (MainWindow.mainMinWidth - mainWidth(side: true, right: right)))
+        }
+        let changes: [(panel: NSView, handle: NSView, on: NSLayoutConstraint, off: NSLayoutConstraint, show: Bool, was: Bool)] = [
+            (sidePanel, sideHandle, sideOn, sideOff, side, sideShown),
+            (rightPanel, rightHandle, rightOn, rightOff, right, rightShown),
+        ]
+        sideShown = side
+        rightShown = right
+        UserDefaults.standard.set(side, forKey: "sidePanel")
+        UserDefaults.standard.set(right, forKey: "rightPanel")
+        let moving = changes.filter { $0.show != $0.was }
+        guard !moving.isEmpty else { return }
+        for c in moving where c.show { c.panel.isHidden = false; c.panel.alphaValue = 0 }
+        for c in moving { c.handle.isHidden = true }
+        backdrop.layoutSubtreeIfNeeded()
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = reduce ? 0 : 0.28
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
+            ctx.allowsImplicitAnimation = true
+            for c in moving {
+                (c.show ? c.off : c.on).isActive = false
+                (c.show ? c.on : c.off).isActive = true
+                c.panel.animator().alphaValue = c.show ? 1 : 0
+            }
+            backdrop.layoutSubtreeIfNeeded()
+        }, completionHandler: { [weak self] in
+            guard let self = self else { return }
+            for c in moving {
+                let shown = c.panel === self.sidePanel ? self.sideShown : self.rightShown
+                c.panel.isHidden = !shown
+                c.panel.alphaValue = 1
+                c.handle.isHidden = !shown
+            }
+        })
+    }
+
+    private func resizePanel(side: Bool, by dx: CGFloat) {
+        let c = side ? sideWidth! : rightWidth!
+        let room = mainWidth(side: sideShown, right: rightShown) - MainWindow.mainMinWidth
+        let delta = side ? dx : -dx
+        let maxW = min(side ? ResizeHandle.sideMax : ResizeHandle.rightMax, c.constant + max(0, room))
+        c.constant = min(maxW, max(side ? ResizeHandle.sideMin : ResizeHandle.rightMin, c.constant + delta))
+    }
+
+    private func resetPanelWidth(side: Bool) {
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.2
+            ctx.allowsImplicitAnimation = true
+            (side ? sideWidth! : rightWidth!).animator().constant = side ? 260 : 340
+            backdrop.layoutSubtreeIfNeeded()
+        }
+        savePanelWidths()
+    }
+
+    private func savePanelWidths() {
+        UserDefaults.standard.set(Double(sideWidth.constant), forKey: "sidePanelWidth")
+        UserDefaults.standard.set(Double(rightWidth.constant), forKey: "rightPanelWidth")
+    }
+
+    /// A chat link: web pages go to the Browser tab when that is the preference,
+    /// files go to Files; anything else is left to the system.
+    func openLink(_ u: URL) -> Bool {
+        if u.isFileURL { openPath(u.path); return true }
+        guard let s = u.scheme?.lowercased(), s == "http" || s == "https", LinkOpening.inSidebar else { return false }
+        right.show(.browser)
+        right.browser.open(u.absoluteString)
+        return true
+    }
+
+    @objc func newBrowserTab(_ sender: Any?) {
+        right.show(.browser)
+        right.browser.newTab()
+    }
+
+    @objc func showPanelTab(_ sender: NSMenuItem) {
+        right.show(sender.tag)
+    }
+
+    @objc private func switchView() {
+        let traj = tabs.selectedSegment == 1
+        trajectory.isHidden = !traj
+        transcript.isHidden = traj
+        composer.isHidden = traj || api == nil
+        if traj, let m = model { trajectory.show(m.events) }
+    }
+    @objc func showChat(_ sender: Any?) { tabs.selectedSegment = 0; switchView() }
+    @objc func showTrajectory(_ sender: Any?) { tabs.selectedSegment = 1; switchView() }
+
+    private func openPath(_ path: String) {
+        var p = path
+        let reveal = p.hasPrefix("reveal:")
+        if reveal { p = String(p.dropFirst(7)) }
+        if p.hasPrefix("file://") { p = URL(string: p)?.path ?? p }
+        if p.contains("://") { if let u = URL(string: p) { NSWorkspace.shared.open(u) }; return }
+        let root = current().flatMap { workspaces?.workspace(of: $0)?.path } ?? model?.header.str("cwd")
+        let abs = p.hasPrefix("/") ? p : ((root ?? NSHomeDirectory()) as NSString).appendingPathComponent(p)
+        if reveal { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: abs)]); return }
+        // Inside the workspace: preview in the side panel; elsewhere: the default app.
+        if let r = root, abs.hasPrefix(r + "/") {
+            right.preview(String(abs.dropFirst(r.count + 1)))
+        } else { NSWorkspace.shared.open(URL(fileURLWithPath: abs)) }
+    }
+
+    func windowWillClose(_ notification: Notification) {}
+
+    // In full screen the toolbar would sit over the content as an opaque strip, and the
+    // window buttons are gone: drop the toolbar and close the gap left for the buttons.
+    private var savedToolbar: NSToolbar?
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        savedToolbar = window.toolbar
+        window.toolbar = nil
+        headerClear.isActive = false
+    }
+    func windowWillExitFullScreen(_ notification: Notification) {
+        headerClear.isActive = true
+    }
+    func windowDidExitFullScreen(_ notification: Notification) {
+        if let tb = savedToolbar { window.toolbar = tb }
+    }
+}
+
+extension MainWindow: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === moreMenu { buildMoreMenu(menu) }
+        else if menu === plusMenu { buildPlusMenu(menu) }
+        else if menu === modelMenu { buildModelMenu(menu) }
+    }
+}
+
+extension SettingsWindow {
+    func show(page: Int) {
+        window.makeKeyAndOrderFront(nil)
+        guard list.numberOfRows > page else { pendingPage = page; return }
+        list.selectRowIndexes([page], byExtendingSelection: false)
+        showPage(page)
+    }
+}

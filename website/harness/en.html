@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mieru Harness for macOS</title>
+<meta name="description" content="Mieru is a native Mac app for DeepSeek Harness: sessions, workspaces, terminal, files and browser in one window. Swift and AppKit, Node.js included, runs on macOS 11 and later.">
+<meta property="og:title" content="Mieru Harness for macOS">
+<meta property="og:description" content="Mieru is a native Mac app for DeepSeek Harness: sessions, workspaces, terminal, files and browser in one window. Swift and AppKit, Node.js included, runs on macOS 11 and later.">
+<meta property="og:url" content="https://harness.mieru.or.id/">
+<meta name="theme-color" content="#121316">
+<meta name="author" content="Ruzman">
+<link rel="canonical" href="https://harness.mieru.or.id/">
+<link rel="alternate" hreflang="en" href="https://harness.mieru.or.id/">
+<link rel="alternate" hreflang="id" href="https://harness.mieru.or.id/id/">
+<link rel="alternate" hreflang="ja" href="https://harness.mieru.or.id/jp/">
+<link rel="alternate" hreflang="x-default" href="https://harness.mieru.or.id/">
+<link rel="icon" href="/mieru.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=Geist+Mono:wght@400;500;700&family=Inter:wght@400;500;600&display=swap">
+
+<link rel="stylesheet" href="/assets/site.css?v=6">
+</head>
+<body>
+<script>document.documentElement.classList.add("js")</script>
+
+<header class="bar mono">
+  <a class="home" href="/?lang=en" aria-label="Mieru"><svg viewBox="128 150 264 210" aria-hidden="true"><g fill="#fff"><path d="M158.5 199 A127.5 127.5 0 0 0 286 326.5" fill="none" stroke="#fff" stroke-width="50" stroke-linecap="round"/><path d="M228.8 173.3 L341.8 205.7 A60 60 0 1 1 228.8 173.3 Z" stroke="#fff" stroke-width="16" stroke-linejoin="round"/><circle cx="352" cy="288.5" r="25.2"/></g></svg><b>Mieru</b></a>
+  <nav aria-label="Page sections">
+    <a href="#features" data-nav="features">Features</a>
+    <a href="#principles" data-nav="principles">Principles</a>
+    <a href="#start" data-nav="start">Install</a>
+    <a href="/releases/">Releases</a>
+  </nav>
+  <span class="grow"></span>
+  <span class="langs" role="group" aria-label="Language"><a href="/?lang=en" hreflang="en" lang="en" data-lang="en" aria-current="page">EN</a><a href="/id/" hreflang="id" lang="id" data-lang="id">ID</a><a href="/jp/" hreflang="ja" lang="ja" data-lang="jp">JP</a></span>
+  <span class="ver" data-version-label>macOS 11+</span>
+  <a class="get" href="https://dsh-native.ruzman.my.id/downloads/Mieru-1.3.2-macos.dmg" data-dmg><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v9M4 7l4 4 4-4M2 14.5h12" fill="none" stroke="currentColor" stroke-width="1.6"/></svg> Download</a>
+</header>
+
+<main class="frame" id="top">
+
+  <section id="mieru" aria-labelledby="t-hero">
+    <div class="head mono"><span>01 / Mieru Harness</span><span>Swift · AppKit · Node 22</span></div>
+    <div class="hero">
+      <div class="copy">
+        <h1 id="t-hero" data-in>Your harness, made visible.</h1>
+        <p class="lede" data-in style="--d:1"><strong>Mieru</strong> is a native Mac app for DeepSeek Harness: sessions, workspaces, terminal, files and a browser in one window. Written in Swift and AppKit, with no Chromium inside and Node.js already bundled.</p>
+        <div class="actions" data-in style="--d:2">
+          <a class="btn primary mono" href="https://dsh-native.ruzman.my.id/downloads/Mieru-1.3.2-macos.dmg" data-dmg><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v9M4 7l4 4 4-4M2 14.5h12" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span data-dl-text>Download Mieru 1.3.2</span></a>
+          <a class="btn mono" href="#start">How to install</a>
+          <a class="btn mono" href="https://github.com/rnlyone/mieru-harness"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>View on GitHub</a>
+        </div>
+        <p class="meta mono" data-in style="--d:3"><span data-meta>macOS 11 or later · Universal (Apple silicon and Intel) · 107 MB</span></p>
+        <p class="note" data-in style="--d:4"><b>Download once, and you’re done.</b> Later versions install from inside the app with Check for Updates, after a SHA-256 and signature check.</p>
+      </div>
+      <div class="stage" id="stage" aria-hidden="true">
+        <canvas id="ascii"></canvas>
+        <div class="cap mono"><span>見える · mieru · to be seen</span><span data-lens-hint>Move your pointer</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="features" aria-labelledby="t-features">
+    <div class="head mono"><span>02 / Inside the window</span><span>Eight parts, one app</span></div>
+    <div class="intro">
+      <h2 id="t-features" data-in>Every harness feature, drawn natively.</h2>
+      <p data-in style="--d:1">Mieru runs the official <b>@deepseek-ai/dsh</b> core on 127.0.0.1 and talks to it through the same API as its web interface. The difference: every screen below is real AppKit.</p>
+    </div>
+    <div class="grid">
+      <article class="cell" data-in style="--d:0">
+        <div class="top mono"><span>Sessions &amp; workspaces</span><span class="key">⌘N</span></div>
+<pre aria-hidden="true"><b>▾ Mieru Workspace</b>               <i>+</i>
+    Fix the update window     2m
+  <span class="k">  Sidebar like Finder      40m</span>
+    Crash on Settings          3h
+<b>▸ dsh-native</b>
+<b>▸ website</b>
+<i>  Search sessions…</i></pre>
+        <div class="body">
+          <h3>Sessions and workspaces</h3>
+          <p>Create, rename, pin, fork, archive and search sessions. Each one runs in its own workspace folder.</p>
+          <div class="tags"><span>Pin</span><span>Fork</span><span>Archive</span></div>
+        </div>
+      </article>
+      <article class="cell" data-in style="--d:1">
+        <div class="top mono"><span>Folded steps</span><span class="key">▸</span></div>
+<pre aria-hidden="true"><b>▾ Ran 3 commands, read 2 files</b>
+  ├ $ swift build           0.8s
+  ├ $ ./build.sh             41s
+  ├ read src/app.swift
+  ├ read src/panels.swift
+  └ <i>thinking  12 lines</i>
+<b>▸ Ran 1 command</b></pre>
+        <div class="body">
+          <h3>Steps that fold away</h3>
+          <p>Thinking and tool calls in a turn show as one line. Open it to see each step, open a step to see its output.</p>
+          <div class="tags"><span>Thinking</span><span>Tool calls</span><span>Diff</span></div>
+        </div>
+      </article>
+      <article class="cell" data-in style="--d:2">
+        <div class="top mono"><span>Approvals</span><span class="key">⏎</span></div>
+<pre aria-hidden="true"><i>Mieru wants to run:</i>
+
+  <b>$ rm -rf .build</b>
+
+<span class="k"> Allow Once ⏎ </span>   Reject ⎋
+
+<i>Plan: 4 steps  ·  Review</i></pre>
+        <div class="body">
+          <h3>Permission before action</h3>
+          <p>Allow Once with Return, Reject with Esc. Review a plan before it runs, and answer multiple-choice questions in place.</p>
+          <div class="tags"><span>Approval</span><span>Plan review</span></div>
+        </div>
+      </article>
+      <article class="cell" data-in style="--d:3">
+        <div class="top mono"><span>Composer</span><span class="key">/</span></div>
+<pre aria-hidden="true"><b>fix @src/updater.swift</b>
+<b>then run /test</b>▍
+
+
+
+<i>+  Access: Ask   Agent   Model ▾</i>   <span class="k"> ↑ </span></pre>
+        <div class="body">
+          <h3>The prompt box</h3>
+          <p>Attach images and files, run commands with <b>/</b>, reference files with <b>@</b>, then pick the access mode, model and reasoning effort.</p>
+          <div class="tags"><span>@ files</span><span>/ commands</span><span>Images</span></div>
+        </div>
+      </article>
+      <article class="cell" data-in style="--d:0">
+        <div class="top mono"><span>Right panel</span><span class="key">⌘B</span></div>
+<pre aria-hidden="true"><span class="k"> Files </span> Terminal  Info  <span class="k"> spec.pdf × </span>  <b>+</b>
+
+<b>▾ src</b>
+    app.swift
+    <b>panels.swift</b>
+    updater.swift
+<b>▸ assets</b>
+  README.md</pre>
+        <div class="body">
+          <h3>Tabs for everything</h3>
+          <p>Open Files, Terminal, Jobs, Info or Browser as tabs from the + menu. Every file you preview, PDF and Office included, gets its own tab.</p>
+          <div class="tags"><span>Tabs</span><span>PDF</span><span>Office</span></div>
+        </div>
+      </article>
+      <article class="cell" data-in style="--d:1">
+        <div class="top mono"><span>Terminal</span><span class="key">$</span></div>
+<pre aria-hidden="true"><i>~/Documents/Mieru Workspace</i>
+<b>$ npm test</b>
+
+  ✓ 42 passed   (1.9s)
+
+<b>$ git status --short</b>
+ M src/app.swift
+<b>$</b> ▍</pre>
+        <div class="body">
+          <h3>A terminal beside the chat</h3>
+          <p>A real terminal in the same workspace as the session, so you can try the agent’s work without switching apps.</p>
+          <div class="tags"><span>Shell</span><span>Workspace</span></div>
+        </div>
+      </article>
+      <article class="cell" data-in style="--d:2">
+        <div class="top mono"><span>Browser</span><span class="key">⌘T</span></div>
+<pre aria-hidden="true"><span class="k"> localhost:5173 </span>  docs   <i>+</i>
+<i>‹  ›  ⟳</i>   <b>http://localhost:5173/</b>
+┌──────────────────────────────┐
+│                              │
+│   links from the chat open   │
+│   here, not in Safari        │
+└──────────────────────────────┘</pre>
+        <div class="body">
+          <h3>A browser with tabs</h3>
+          <p>Links from the chat open in the right panel with tabs, Back, Forward and Reload. One click sends a page to your main browser.</p>
+          <div class="tags"><span>Tabs</span><span>Preview</span></div>
+        </div>
+      </article>
+      <article class="cell" data-in style="--d:3">
+        <div class="top mono"><span>Updates &amp; reports</span><span class="key">↻</span></div>
+<pre aria-hidden="true"><b>A new Mieru is available</b>
+
+Downloading <b>███████████</b><i>░░░░</i>  75%
+<i>80 MB of 107 MB · 14 s</i>
+                        <span class="k"> Cancel </span>
+
+<i>Failed? </i><b>Report Bug</b><i> sends the log</i></pre>
+        <div class="body">
+          <h3>Updates and Report Bug</h3>
+          <p>Every stage of an update shows its progress and can be cancelled. Failures in the chat have a Report Bug button that never sends your conversation, user name or API keys.</p>
+          <div class="tags"><span>SHA-256</span><span>codesign</span><span>Crash reports</span></div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section id="principles" aria-labelledby="t-principles">
+    <div class="head mono"><span>03 / Principles</span><span>In every release</span></div>
+    <div class="principles">
+      <div class="lead">
+        <h2 id="t-principles" data-in>Built like an ordinary Mac app.</h2>
+        <p data-in style="--d:1">Not a web page in a wrapper. Mieru opens fast, follows the system’s light and dark appearance, and keeps running on Macs that no longer get the newest macOS.</p>
+      </div>
+      <dl>
+        <div class="row" data-in style="--d:0"><dt>Native, not web</dt><dd>Swift, AppKit, WebKit and PDFKit. No Electron, and no Chromium installed alongside.</dd></div>
+        <div class="row" data-in style="--d:1"><dt>The official core, unchanged</dt><dd>Mieru runs <code>@deepseek-ai/dsh</code> as it ships and talks to it over the same RPC, WebSocket streams and events as its web interface.</dd></div>
+        <div class="row" data-in style="--d:2"><dt>Node.js inside</dt><dd>Node 22 comes bundled for Apple silicon and Intel. No Homebrew, nvm or terminal needed to install.</dd></div>
+        <div class="row" data-in style="--d:3"><dt>Runs on older Macs</dt><dd>macOS 11 Big Sur and later, Monterey on Intel MacBook Pros included. One universal disk image for both.</dd></div>
+        <div class="row" data-in style="--d:4"><dt>Updates you can check</dt><dd>Every release has a SHA-256 in the feed. The app refuses a disk image that does not match and checks its signature before installing.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section id="start" aria-labelledby="t-start">
+    <div class="head mono"><span>04 / Install</span><span>About two minutes</span></div>
+    <div class="start">
+      <div>
+        <h2 id="t-start" class="sr">How to install Mieru</h2>
+        <ol class="steps">
+          <li data-in style="--d:0"><h3>Download the disk image</h3><p>One file for Apple silicon and Intel, about <span data-size>107 MB</span>.</p></li>
+          <li data-in style="--d:1"><h3>Drag it to Applications</h3><p>Open the disk image and drag Mieru into Applications. Node.js and the harness are already inside.</p></li>
+          <li data-in style="--d:2"><h3>Allow it once</h3><p>Mieru is not notarized by Apple yet, so macOS blocks the first launch. Open System Settings, Privacy &amp; Security, and choose Open Anyway.</p></li>
+          <li data-in style="--d:3"><h3>Sign in or add an API key</h3><p>Sign in with your DeepSeek account or paste an API key in Settings. Your first session runs in <code>~/Documents/Mieru Workspace</code>.</p></li>
+        </ol>
+      </div>
+      <aside class="release" aria-labelledby="t-rel" data-in>
+        <div>
+          <p class="when mono" data-date>Released December 18, 2026</p>
+          <h3 id="t-rel" data-rel-version>What’s new in 1.3.2</h3>
+        </div>
+        <ul class="notes" data-notes><li>The right panel is now tabs: open Files, Terminal, Jobs, Info or Browser from the + menu, and links, jobs and files from the chat open their own tab. Every previewed file, PDFs included, gets a new tab.</li><li>While Mieru works, the step row shows an animated Mieru mark, a sheen on the title and the time running.</li><li>Finder-style sidebar with the window buttons and the Mieru mark inside it.</li><li>New installs start in a Mieru Workspace folder, and every session now runs in a workspace.</li><li>Fixed a crash when opening Settings before Mieru finished starting. API Key Set is now Settings.</li><li>Connection failures now log their cause for bug reports.</li></ul>
+        <dl class="facts mono">
+          <dt>System</dt><dd data-min>macOS 11 or later</dd>
+          <dt>Size</dt><dd data-size>107 MB</dd>
+          <dt>Architecture</dt><dd>Universal</dd>
+        </dl>
+        <div>
+          <p class="mono label">SHA-256</p>
+          <div class="sha"><code data-sha>02ce5b1436ada2a802463ae61f6f0edaf14dff98ab396eeb7c8c00f6298350a8</code><button type="button" data-copy>Copy</button></div>
+        </div>
+        <pre class="cmd" data-cmd>shasum -a 256 ~/Downloads/Mieru-1.3.2-macos.dmg</pre>
+        <div class="actions">
+          <a class="btn primary mono" href="https://dsh-native.ruzman.my.id/downloads/Mieru-1.3.2-macos.dmg" data-dmg><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v9M4 7l4 4 4-4M2 14.5h12" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span data-dl-text>Download Mieru 1.3.2</span></a>
+          <a class="btn mono" href="/releases/">All releases</a>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+</main>
+
+<nav class="index" aria-label="Page sections">
+  <a href="#mieru" data-sec="mieru">Mieru</a>
+  <a href="#features" data-sec="features">Features</a>
+  <a href="#principles" data-sec="principles">Principles</a>
+  <a href="#start" data-sec="start">Install</a>
+</nav>
+
+<footer class="frame">
+  <div class="word" id="word" aria-hidden="true"><canvas id="wordc"></canvas></div>
+  <div class="fine">
+    <p class="credit">Made by <a href="https://ruzman.my.id">Ruzman</a>. Find more on <a href="https://github.com/rnlyone">GitHub</a>.</p>
+    <p>An unofficial project, not affiliated with DeepSeek. Mieru runs the official <code>@deepseek-ai/dsh</code> core (MIT).</p>
+    <p class="mono links"><a href="/releases/">Releases</a><a href="https://github.com/rnlyone/mieru-harness">View on GitHub</a><a href="https://ruzman.my.id">ruzman.my.id</a><a href="https://dsh-native.ruzman.my.id/update.json">update.json</a></p>
+  </div>
+</footer>
+<script type="application/json" id="i18n">{"download": "Download Mieru {v}", "version": "Version {v}", "min": "macOS {m} or later", "universal": "Universal (Apple silicon and Intel)", "released": "Released {d}", "locale": "en-US", "copy": "Copy", "copied": "Copied", "touch": "Touch and drag", "feedNotes": false, "notes": {"1.3.2": ["The right panel is now tabs: open Files, Terminal, Jobs, Info or Browser from the + menu, and links, jobs and files from the chat open their own tab. Every previewed file, PDFs included, gets a new tab.", "While Mieru works, the step row shows an animated Mieru mark, a sheen on the title and the time running.", "Finder-style sidebar with the window buttons and the Mieru mark inside it.", "New installs start in a Mieru Workspace folder, and every session now runs in a workspace.", "Fixed a crash when opening Settings before Mieru finished starting. API Key Set is now Settings.", "Connection failures now log their cause for bug reports."], "1.3.1": ["The update window shows the progress of every stage: download, open the disk image, copy, check the signature.", "Cancel stays clickable until the update finishes, and every stage has a time limit.", "A failed update can be sent with Report Bug."], "1.3.0": ["Thinking and tool steps fold into one summary line (“Ran 3 commands”) that opens step by step.", "Connection errors no longer show twice and come with an explanation.", "Report Bug on errors, automatic crash reports, and Mieru › Report a Problem."], "1.2.0": ["New name and icon: DeepSeek becomes Mieru.", "A native Swift interface with every Mieru Harness feature: sessions, workspaces, terminal, files, jobs, browser, plugins, scheduled tasks and settings.", "Colored code blocks; sidebars that animate and can be resized."], "1.1.0": ["A fully native look, with no browser inside.", "The app no longer quits by itself when opened, and updates install from inside the app."]}, "relH3": "What’s new in {v}"}</script>
+<script src="/assets/site.js?v=6" defer></script>
+</body>
+</html>

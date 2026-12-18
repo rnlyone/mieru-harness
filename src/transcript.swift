@@ -1,0 +1,884 @@
+// The conversation: messages, thinking, tool calls with their output, and notices.
+// Rows are reused by item id, so a reply that is still being written only redraws itself.
+
+import AppKit
+
+final class TranscriptView: NSView {
+    let scroll = NSScrollView()
+    private let doc = FlippedView()
+    private let stack = vstack([], spacing: 16)
+    private let cards = vstack([], spacing: 12)
+    private var rows: [String: RowView] = [:]
+    private var order: [String] = []
+    private var seqs: [(String, Int)] = []
+    private let earlier = NSButton()
+    private var earlierHandler: (() -> Void)?
+    let empty = NSStackView()
+    /// Message actions.
+    var onFeedback: ((Item, String) -> Void)?
+    var onFork: ((Item) -> Void)?
+    var onOpenPath: ((String) -> Void)?
+    /// Turns a path the agent gave (maybe relative to the workspace) into a full one.
+    var resolvePath: ((String) -> String)?
+    var onReport: ((Item) -> Void)?
+    var feedback: [String: String] = [:]
+    /// Error items already reported, by id: their button reads "Reported".
+    var reported: Set<String> = []
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        earlier.title = "Load earlier messages"
+        earlier.bezelStyle = .inline
+        earlier.target = self
+        earlier.action = #selector(loadEarlier)
+        earlier.isHidden = true
+        stack.alignment = .centerX
+        stack.addArrangedSubview(earlier)
+        doc.addSubview(stack)
+        doc.addSubview(cards)
+        scroll.documentView = doc
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.contentInsets = NSEdgeInsets(top: 8, left: 0, bottom: 20, right: 0)
+        doc.translatesAutoresizingMaskIntoConstraints = false
+        pin(scroll, in: self)
+        NSLayoutConstraint.activate([
+            doc.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            doc.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            doc.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            stack.topAnchor.constraint(equalTo: doc.topAnchor, constant: 8),
+            stack.centerXAnchor.constraint(equalTo: doc.centerXAnchor),
+            stack.widthAnchor.constraint(lessThanOrEqualToConstant: 780),
+            stack.widthAnchor.constraint(lessThanOrEqualTo: doc.widthAnchor, constant: -56),
+            cards.topAnchor.constraint(equalTo: stack.bottomAnchor, constant: 14),
+            cards.centerXAnchor.constraint(equalTo: doc.centerXAnchor),
+            cards.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            cards.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
+        ])
+        let w = stack.widthAnchor.constraint(equalTo: doc.widthAnchor, constant: -56)
+        w.priority = NSLayoutConstraint.Priority(490)   // below the window's stay-put size
+        w.isActive = true
+        empty.orientation = .vertical
+        empty.alignment = .centerX
+        empty.spacing = 10
+        empty.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(empty)
+        NSLayoutConstraint.activate([
+            empty.centerXAnchor.constraint(equalTo: centerXAnchor),
+            empty.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -30),
+            empty.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -60),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    var isAtEnd: Bool {
+        guard let d = scroll.documentView else { return true }
+        return scroll.contentView.bounds.maxY >= d.frame.height + scroll.contentInsets.bottom - 40
+    }
+
+    func scrollToEnd() {
+        layoutSubtreeIfNeeded()
+        guard let d = scroll.documentView else { return }
+        let y = max(-scroll.contentInsets.top, d.frame.height + scroll.contentInsets.bottom - scroll.contentView.bounds.height)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    /// Scrolls to the first item at or after `seq`.
+    func scrollTo(seq: Int) {
+        guard let id = seqs.first(where: { $0.1 >= seq })?.0, let r = rows[id] else { return }
+        layoutSubtreeIfNeeded()
+        let y = r.convert(r.bounds, to: scroll.documentView).minY - 12
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: max(-scroll.contentInsets.top, y)))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    func clear() {
+        for (_, r) in rows { r.removeFromSuperview() }
+        rows = [:]
+        order = []
+        setCards([])
+    }
+
+    func show(_ items: [Item], hasMore: Bool, loadEarlier: (() -> Void)?) {
+        let items = TranscriptView.grouped(items)
+        let follow = isAtEnd
+        let firstBefore = order.first(where: { rows[$0] != nil })
+        let oldTop = firstBefore.flatMap { rows[$0]?.frame.minY }
+        earlier.isHidden = !hasMore
+        earlierHandler = loadEarlier
+        var next: [String: RowView] = [:]
+        // The last text of each reply gets the reply's actions.
+        var lastText: [String: String] = [:]
+        for it in items where it.kind == .text && !it.live { lastText[it.messageId] = it.id }
+        var views: [NSView] = [earlier]
+        for it in items {
+            var it = it
+            if it.kind == .text, !it.live, lastText[it.messageId] == it.id { it.messageId = "!" + it.messageId }
+            let row = rows[it.id] ?? RowView(owner: self)
+            row.update(it)
+            next[it.id] = row
+            views.append(row)
+        }
+        for (id, r) in rows where next[id] == nil { r.removeFromSuperview() }
+        rows = next
+        order = items.map { $0.id }
+        seqs = items.map { ($0.id, $0.seq) }
+        // Re-seat the arranged views in order without rebuilding them.
+        for v in stack.arrangedSubviews where !views.contains(v) { stack.removeArrangedSubview(v); v.removeFromSuperview() }
+        for (i, v) in views.enumerated() {
+            if i < stack.arrangedSubviews.count, stack.arrangedSubviews[i] === v { continue }
+            if v.superview === stack { stack.removeArrangedSubview(v) }
+            stack.insertArrangedSubview(v, at: i)
+            if v !== earlier { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        }
+        empty.isHidden = !items.isEmpty
+        if follow { scrollToEnd() }
+        else if let id = firstBefore, let old = oldTop, let r = rows[id] {
+            // Older messages were added above: keep the reader where they were.
+            layoutSubtreeIfNeeded()
+            let dy = r.frame.minY - old
+            if dy > 1 { scroll.contentView.scroll(to: NSPoint(x: 0, y: scroll.contentView.bounds.minY + dy)); scroll.reflectScrolledClipView(scroll.contentView) }
+        }
+    }
+
+    /// Folds each run of thinking, tool calls and retries into one `.group` item, so a
+    /// turn reads "Ran 3 commands, read 2 files" with the steps one click away.
+    /// A group's id is the turn's user message plus its place in the turn, so it keeps
+    /// its expanded state when the live reply turns into the saved one.
+    static func grouped(_ items: [Item]) -> [Item] {
+        var out: [Item] = [], run: [Item] = []
+        var turn = "start", index = 0, turnTime: Double = 0
+        func flush() {
+            guard !run.isEmpty else { return }
+            var g = Item(id: "g:\(turn)#\(index)", kind: .group, seq: run[0].seq)
+            g.children = run
+            g.time = turnTime
+            g.live = run.contains { $0.live }
+            out.append(g)
+            run = []
+            index += 1
+        }
+        for it in items {
+            let step = it.kind == .thought || it.kind == .tool || (it.kind == .notice && it.name == "retry")
+            if step { run.append(it); continue }
+            flush()
+            if it.kind == .user { turn = it.id; index = 0; turnTime = it.time }
+            out.append(it)
+        }
+        flush()
+        return out
+    }
+
+    /// Interactive cards under the transcript: approvals, questions, plan review.
+    func setCards(_ views: [NSView]) {
+        let follow = isAtEnd
+        cards.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for v in views { addFull(v, to: cards) }
+        if follow || !views.isEmpty { scrollToEnd() }
+    }
+
+    @objc private func loadEarlier() {
+        earlier.isEnabled = false
+        earlierHandler?()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.earlier.isEnabled = true }
+    }
+}
+
+/// One transcript item.
+final class RowView: NSView {
+    private weak var owner: TranscriptView?
+    private var item = Item(id: "", kind: .notice)
+    private var signature = ""
+    private var expanded = false
+    private var showAll = false
+    /// A group's step rows, reused so each keeps its own expanded state.
+    private var childRows: [String: RowView] = [:]
+
+    init(owner: TranscriptView?) {
+        self.owner = owner
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func update(_ it: Item) {
+        var sig = "\(it.kind)|\(it.attachments.count)|\(it.text.count)|\(it.status)|\(it.output.count)|\(it.argsText.count)|\(it.messageId)|\(it.live)|\(owner?.feedback[it.messageId.replacingOccurrences(of: "!", with: "")] ?? "")|\(owner?.reported.contains(it.id) == true)"
+        if it.kind == .group {
+            // Collapsed, only the summary matters; open, every step does.
+            sig += "|" + RowView.groupTitle(it.children).title + "|\(RowView.groupState(it.children))"
+            if expanded { sig += "|" + it.children.map { "\($0.id):\($0.text.count):\($0.status):\($0.output.count):\($0.argsText.count)" }.joined(separator: ",") }
+        }
+        if sig == signature { return }
+        item = it
+        signature = sig
+        rebuild()
+    }
+
+    private func rebuild() {
+        subviews.forEach { $0.removeFromSuperview() }
+        switch item.kind {
+        case .user: buildUser()
+        case .text: buildText()
+        case .thought: buildFold(title: item.live ? "Thinking…" : "Thought", icon: "brain", status: "", body: plain(item.text, size: 13, color: Theme.inkSoft))
+        case .tool: buildTool()
+        case .approval: buildApproval()
+        case .notice where item.name == "retry":
+            buildFold(title: item.text, icon: "arrow.clockwise", status: "", body: item.code.isEmpty ? nil : plain("Code: " + item.code, size: 12, color: Theme.inkSoft))
+        case .notice, .compaction: buildNotice(error: false)
+        case .error: buildNotice(error: true)
+        case .group: buildGroup()
+        case .deliverables: buildDeliverables()
+        case .divider: break
+        }
+    }
+
+    // -- groups of steps ----------------------------------------------------------
+
+    /// "Ran 3 commands, read 2 files"; "Thinking…" or the running tool while live.
+    static func groupTitle(_ steps: [Item]) -> (title: String, live: Bool) {
+        if let last = steps.last, last.live || last.status == "running" || last.status == "writing" || last.status == "waiting" {
+            if last.kind == .thought { return ("Thinking…", true) }
+            if last.kind == .tool {
+                let t = ToolText.title(last)
+                return ((t.detail.isEmpty ? t.verb : "\(t.verb) \(t.detail)") + (last.status == "waiting" ? " (waiting for approval)" : "…"), true)
+            }
+        }
+        var counts: [String: Int] = [:]
+        var order: [String] = []
+        func add(_ k: String) { if counts[k] == nil { order.append(k) }; counts[k, default: 0] += 1 }
+        for s in steps where s.kind == .tool {
+            switch s.name {
+            case "bash", "pwsh": add("command")
+            case "read", "read_image": add("read")
+            case "write", "edit": add("edit")
+            case "glob", "grep": add("search")
+            case "web_search": add("web")
+            case "web_fetch": add("fetch")
+            case "subagent", "subagent_fork": add("agent")
+            case "todo_write": add("todo")
+            default: add("tool")
+            }
+        }
+        func n(_ k: String, _ one: String, _ many: String) -> String { counts[k]! == 1 ? one : many.replacingOccurrences(of: "#", with: "\(counts[k]!)") }
+        var parts: [String] = order.map { k in
+            switch k {
+            case "command": return n(k, "ran a command", "ran # commands")
+            case "read": return n(k, "read a file", "read # files")
+            case "edit": return n(k, "edited a file", "edited # files")
+            case "search": return n(k, "searched the code", "searched the code # times")
+            case "web": return n(k, "searched the web", "searched the web # times")
+            case "fetch": return n(k, "fetched a page", "fetched # pages")
+            case "agent": return n(k, "ran an agent", "ran # agents")
+            case "todo": return "updated the to-dos"
+            default: return n(k, "used a tool", "used # tools")
+            }
+        }
+        let retries = steps.filter { $0.kind == .notice && $0.name == "retry" }.count
+        if retries > 0 { parts.append(retries == 1 ? "retried once" : "retried \(retries) times") }
+        if parts.isEmpty { return ("Thought", false) }
+        let failed = steps.filter { $0.kind == .tool && $0.status == "error" }.count
+        if failed > 0 { parts.append(failed == 1 ? "1 failed" : "\(failed) failed") }
+        var title = parts.joined(separator: ", ")
+        title = title.prefix(1).uppercased() + title.dropFirst()
+        return (title, false)
+    }
+
+    /// error, stopped, live or done, for the summary's icon.
+    static func groupState(_ steps: [Item]) -> String {
+        if groupTitle(steps).live { return "live" }
+        if steps.contains(where: { $0.kind == .tool && $0.status == "error" }) { return "error" }
+        if steps.contains(where: { $0.kind == .tool && $0.status == "stopped" }) { return "stopped" }
+        return "done"
+    }
+
+    private func buildGroup() {
+        let steps = item.children
+        let (title, _) = RowView.groupTitle(steps)
+        let state = RowView.groupState(steps)
+        // Running: the Mieru mark, a sheen on the title, and the time since the message.
+        let live = state == "live"
+        let since: Date? = live ? (item.time > 0 ? Date(timeIntervalSince1970: item.time / 1000) : RowView.firstSeen(item.id)) : nil
+        let line = StepHeader(title: title, expanded: expanded, live: live, since: since) { [weak self] in self?.toggle() }
+        let stack = vstack([line], spacing: 8)
+        line.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
+        if expanded {
+            // The steps, indented under a thin rule; each one opens on its own.
+            let list = vstack([], spacing: 8)
+            var next: [String: RowView] = [:]
+            for s in steps {
+                let r = childRows[s.id] ?? RowView(owner: owner)
+                r.update(s)
+                next[s.id] = r
+                addFull(r, to: list)
+            }
+            childRows = next
+            let rule = FillView(Theme.hairline, radius: 1)
+            rule.translatesAutoresizingMaskIntoConstraints = false
+            rule.widthAnchor.constraint(equalToConstant: 2).isActive = true
+            let body = NSView()
+            body.translatesAutoresizingMaskIntoConstraints = false
+            body.addSubview(rule)
+            list.translatesAutoresizingMaskIntoConstraints = false
+            body.addSubview(list)
+            NSLayoutConstraint.activate([
+                rule.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 4),
+                rule.topAnchor.constraint(equalTo: body.topAnchor),
+                rule.bottomAnchor.constraint(equalTo: body.bottomAnchor),
+                list.leadingAnchor.constraint(equalTo: rule.trailingAnchor, constant: 12),
+                list.trailingAnchor.constraint(equalTo: body.trailingAnchor),
+                list.topAnchor.constraint(equalTo: body.topAnchor),
+                list.bottomAnchor.constraint(equalTo: body.bottomAnchor),
+            ])
+            addFull(body, to: stack)
+        }
+        pin(stack, in: self)
+    }
+
+    /// The message as Claude shows it: pictures and files above, the text in a soft bubble,
+    /// and its time underneath.
+    private func buildUser() {
+        let it = item
+        let column = NSStackView()
+        column.orientation = .vertical
+        column.alignment = .trailing
+        column.spacing = 6
+        let images = it.attachments.filter { $0.str("block") == "image" }
+        let files = it.attachments.filter { $0.str("block") != "image" }
+        if !images.isEmpty {
+            let row = hstack(images.prefix(4).map { AttachmentThumb($0) }, spacing: 6)
+            row.alignment = .bottom
+            column.addArrangedSubview(row)
+            if images.count > 4 { column.addArrangedSubview(makeLabel("+\(images.count - 4) more", size: 11.5, color: Theme.inkSoft)) }
+        }
+        if !files.isEmpty {
+            let chips = files.map { f -> NSView in
+                let chip = FillView(Theme.bubble, radius: 10)
+                chip.translatesAutoresizingMaskIntoConstraints = false
+                let icon = NSImageView(image: fileIcon(f.str("name") ?? "file", isDir: false))
+                icon.widthAnchor.constraint(equalToConstant: 18).isActive = true
+                icon.heightAnchor.constraint(equalToConstant: 18).isActive = true
+                let name = makeLabel(f.str("name") ?? "File", size: 12.5)
+                name.lineBreakMode = .byTruncatingMiddle
+                name.widthAnchor.constraint(lessThanOrEqualToConstant: 220).isActive = true
+                pin(hstack([icon, name], spacing: 7), in: chip, NSEdgeInsets(top: 7, left: 9, bottom: 7, right: 11))
+                return chip
+            }
+            let row = hstack(chips, spacing: 6)
+            for c in chips { c.setContentHuggingPriority(.required, for: .horizontal) }
+            row.setHuggingPriority(.required, for: .horizontal)
+            column.addArrangedSubview(row)
+        }
+        var bubble: NSView?
+        if !it.text.isEmpty {
+            let b = FillView(Theme.bubble, radius: 16)
+            pin(selectable(plain(it.text, size: 14, color: Theme.ink)), in: b, NSEdgeInsets(top: 9, left: 14, bottom: 9, right: 14))
+            column.addArrangedSubview(b)
+            bubble = b
+        }
+        // Underneath: when it was sent, Copy and Fork.
+        let copy = ActionButton("", symbol: "doc.on.doc", size: 11) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(it.text, forType: .string) }
+        copy.toolTip = "Copy"
+        let fork = ActionButton("", symbol: "arrow.triangle.branch", size: 11) { [weak self] in self?.owner?.onFork?(it) }
+        fork.toolTip = "Fork from here"
+        var meta: [NSView] = []
+        if it.time > 0 { meta.append(makeLabel(relativeTime(it.time) == "now" ? "just now" : relativeTime(it.time) + " ago", size: 11.5, color: Theme.inkSoft)) }
+        meta += [copy, fork]
+        column.addArrangedSubview(hstack(meta, spacing: 8))
+        column.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(column)
+        NSLayoutConstraint.activate([
+            column.topAnchor.constraint(equalTo: topAnchor),
+            column.bottomAnchor.constraint(equalTo: bottomAnchor),
+            column.trailingAnchor.constraint(equalTo: trailingAnchor),
+            column.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 80),
+        ])
+        bubble?.menu = makeMenu([
+            ClosureMenuItem("Copy", symbol: "doc.on.doc") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(it.text, forType: .string) },
+            ClosureMenuItem("Fork from Here", symbol: "arrow.triangle.branch") { [weak self] in self?.owner?.onFork?(it) },
+        ])
+    }
+
+    /// Files the agent made, as cards: open in the side panel on click, Download beside.
+    private func buildDeliverables() {
+        let cards = item.attachments.map { f -> NSView in
+            DeliverableCard(path: owner?.resolvePath?(f.str("path") ?? "") ?? (f.str("path") ?? ""), description: f.str("description") ?? "",
+                            open: { [weak self] p in self?.owner?.onOpenPath?(p) })
+        }
+        let grid = vstack([], spacing: 8)
+        var i = 0
+        while i < cards.count {
+            let pair = Array(cards[i..<min(i + 2, cards.count)])
+            let row = NSStackView(views: pair.count == 1 ? pair + [NSView()] : pair)
+            row.orientation = .horizontal
+            row.distribution = .fillEqually
+            row.spacing = 8
+            addFull(row, to: grid)
+            i += 2
+        }
+        pin(grid, in: self)
+    }
+
+    private func buildText() {
+        let stack = vstack([], spacing: 10)
+        for block in Markdown.blocks(item.text) {
+            switch block {
+            case .text(let s): addFull(linked(s), to: stack)
+            case .code(let s, let lang): addFull(CodeBlockView(s, language: lang), to: stack)
+            }
+        }
+        if item.messageId.hasPrefix("!") {
+            let id = String(item.messageId.dropFirst())
+            let it = item
+            let rating = owner?.feedback[id]
+            let copy = ActionButton("", symbol: "doc.on.doc", size: 11) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(it.text, forType: .string) }
+            copy.toolTip = "Copy"
+            let up = ActionButton("", symbol: rating == "positive" ? "hand.thumbsup.fill" : "hand.thumbsup", size: 11) { [weak self] in self?.owner?.onFeedback?(it, "positive") }
+            up.toolTip = "Good response"
+            let down = ActionButton("", symbol: rating == "negative" ? "hand.thumbsdown.fill" : "hand.thumbsdown", size: 11) { [weak self] in self?.owner?.onFeedback?(it, "negative") }
+            down.toolTip = "Bad response"
+            stack.addArrangedSubview(hstack([copy, up, down], spacing: 12))
+        }
+        pin(stack, in: self)
+    }
+
+    /// Prose with file paths in `[label](<path>)` links made clickable.
+    private func linked(_ s: NSAttributedString) -> NSTextField {
+        let m = NSMutableAttributedString(attributedString: s)
+        let re = try! NSRegularExpression(pattern: "\\[([^\\]]+)\\]\\(<?([^)>]+)>?\\)")
+        for match in re.matches(in: m.string, range: NSRange(location: 0, length: m.length)).reversed() {
+            let label = (m.string as NSString).substring(with: match.range(at: 1))
+            let target = (m.string as NSString).substring(with: match.range(at: 2))
+            var attrs = m.attributes(at: match.range.location, effectiveRange: nil)
+            attrs[.link] = target.contains("://") ? URL(string: target) as Any : URL(fileURLWithPath: target.replacingOccurrences(of: "#L[0-9-L]+$", with: "", options: .regularExpression)) as Any
+            attrs[.foregroundColor] = NSColor.linkColor
+            m.replaceCharacters(in: match.range, with: NSAttributedString(string: label, attributes: attrs))
+        }
+        let bare = try! NSRegularExpression(pattern: "https?://[^\\s<>()\\[\\]\"'`]+[^\\s<>()\\[\\]\"'`.,;:!?]")
+        for match in bare.matches(in: m.string, range: NSRange(location: 0, length: m.length)) {
+            guard m.attribute(.link, at: match.range.location, effectiveRange: nil) == nil,
+                  let u = URL(string: (m.string as NSString).substring(with: match.range)) else { continue }
+            m.addAttributes([.link: u, .foregroundColor: NSColor.linkColor], range: match.range)
+        }
+        let f = selectable(m)
+        return f
+    }
+
+    private func buildFold(title: String, icon: String, status: String, body: NSAttributedString?, extra: [NSView] = []) {
+        let button = NSButton(title: " " + title.components(separatedBy: "\n")[0], target: self, action: #selector(toggle))
+        button.image = symbol(icon, status, size: 12)
+        button.imagePosition = .imageLeading
+        button.isBordered = false
+        button.contentTintColor = status == "error" ? .systemRed : Theme.inkSoft
+        button.font = .systemFont(ofSize: 12.5, weight: .medium)
+        button.lineBreakMode = .byTruncatingTail
+        button.alignment = .left
+        button.isEnabled = body != nil || !extra.isEmpty
+        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        button.toolTip = title
+        button.setAccessibilityLabel([title, status].filter { !$0.isEmpty }.joined(separator: ", "))
+        let stack = vstack([button], spacing: 6)
+        button.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
+        if expanded {
+            if let b = body, b.length > 0 { addFull(selectable(b), to: stack) }
+            for v in extra { addFull(v, to: stack) }
+        }
+        pin(stack, in: self)
+    }
+
+    private func buildTool() {
+        let t = ToolText.title(item)
+        let icon: String
+        switch item.status {
+        case "done": icon = "checkmark.circle"
+        case "error": icon = "xmark.octagon"
+        case "waiting": icon = "hand.raised"
+        case "stopped": icon = "stop.circle"
+        default: icon = "circle.dotted"
+        }
+        var extra: [NSView] = []
+        if item.name == "edit", let old = item.args.str("old_string"), let new = item.args.str("new_string") {
+            let diff = old.components(separatedBy: "\n").map { "- " + $0 } + new.components(separatedBy: "\n").map { "+ " + $0 }
+            extra.append(CodeBlockView(diff.joined(separator: "\n"), language: "diff", header: false))
+        }
+        if item.name == "todo_write", let todos = item.args["todos"] as? [J] {
+            extra.append(selectable(todoText(todos)))
+        }
+        if let body = ToolText.body(item), !body.isEmpty {
+            let lang: String
+            switch item.name {
+            case "bash": lang = "bash"
+            case "pwsh": lang = "powershell"
+            case "write": lang = Highlighter.language(forPath: item.args.str("file_path") ?? "")
+            case "workflow": lang = "javascript"
+            case "subagent", "subagent_fork", "exit_plan_mode": lang = "markdown"
+            default: lang = "json"
+            }
+            extra.append(CodeBlockView(body, language: lang, header: false))
+        }
+        if let p = item.args.str("file_path"), ["read", "write", "edit", "read_image"].contains(item.name) {
+            let open = ActionButton(p, symbol: "arrow.up.forward.square", size: 11) { [weak self] in self?.owner?.onOpenPath?(p) }
+            open.lineBreakMode = .byTruncatingMiddle
+            extra.append(open)
+        }
+        if !item.output.isEmpty {
+            let limit = 6000
+            let shown = showAll || item.output.count <= limit ? item.output : String(item.output.prefix(limit)) + "\n…"
+            extra.append(CodeBlockView(shown, language: nil, header: false, tint: item.status == "error" ? CodeTheme.error : CodeTheme.muted))
+            if item.output.count > limit && !showAll {
+                extra.append(ActionButton("Show all \(item.output.count) characters", size: 11) { [weak self] in self?.showAll = true; self?.rebuild() })
+            }
+        }
+        let title = t.detail.isEmpty ? t.verb : "\(t.verb)  ·  \(t.detail)"
+        buildFold(title: item.status == "writing" ? title + " …" : title, icon: icon, status: item.status, body: nil, extra: extra)
+    }
+
+    private func buildApproval() {
+        let outcome: String
+        switch item.status {
+        case "asked": outcome = "Waiting for your approval"
+        case "allowed-once": outcome = "Allowed once"
+        case "rejected": outcome = "Rejected"
+        case "cancelled": outcome = "Approval cancelled"
+        case "unavailable": outcome = "Approval unavailable"
+        default: outcome = item.status
+        }
+        let text = NSMutableAttributedString(attributedString: plain("\(humanize(item.name)): \(outcome)", size: 12, color: Theme.inkSoft, weight: .medium))
+        if !item.text.isEmpty { text.append(plain("\n" + item.text, size: 12, color: Theme.inkSoft)) }
+        let icon = NSImageView(image: symbol("hand.raised", "approval", size: 12))
+        icon.contentTintColor = Theme.inkSoft
+        let row = hstack([icon, selectable(text)], spacing: 6)
+        row.alignment = .top
+        pin(row, in: self)
+    }
+
+    private func buildNotice(error: Bool) {
+        let card = FillView(error ? NSColor.systemRed.withAlphaComponent(0.12) : Theme.fillStrong, radius: 12, border: error ? NSColor.systemRed.withAlphaComponent(0.4) : Theme.hairline)
+        let text = NSMutableAttributedString(attributedString: plain(item.text, size: 13, color: error ? .systemRed : Theme.ink))
+        if error, let hint = RowView.hint(for: item) { text.append(plain("\n" + hint, size: 12, color: Theme.inkSoft)) }
+        guard error else {
+            pin(selectable(text), in: card, NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14))
+            pin(card, in: self)
+            return
+        }
+        let it = item
+        let done = owner?.reported.contains(it.id) == true
+        let report = ActionButton(done ? "Reported" : "Report Bug", symbol: done ? "checkmark" : "ladybug", size: 11.5, tint: Theme.ink) { [weak self] in
+            self?.owner?.onReport?(it)
+        }
+        report.isEnabled = !done
+        report.toolTip = done ? "This problem was sent to the Mieru developers" : "Send this error and the harness log to the Mieru developers"
+        let message = selectable(text)
+        let row = hstack([message, report], spacing: 10)
+        row.alignment = .top
+        message.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        report.setContentHuggingPriority(.required, for: .horizontal)
+        pin(row, in: card, NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 10))
+        pin(card, in: self)
+    }
+
+    /// A plain-words explanation for failures people hit often.
+    static func hint(for it: Item) -> String? {
+        let code = it.code.uppercased()
+        if code.hasPrefix("TRANSPORT") || it.text.contains("transport failed") {
+            return "The connection to DeepSeek dropped, even after retrying. Check your internet connection or proxy, then send your message again. If it fails again right away in this session only, start a new session and use Report Bug so the cause can be traced."
+        }
+        if code.hasPrefix("TIMEOUT") || it.text.contains("idle timeout") {
+            return "DeepSeek stopped answering partway through. Send your message again; if it keeps happening, report it."
+        }
+        if code.hasPrefix("RATE_LIMIT") { return "DeepSeek is limiting requests right now. Wait a moment and try again." }
+        return nil
+    }
+
+    @objc private func toggle() { expanded.toggle(); rebuild() }
+
+    /// When a live group was first shown, for turns whose message has no time.
+    private static var seen: [String: Date] = [:]
+    static func firstSeen(_ id: String) -> Date {
+        if let d = seen[id] { return d }
+        let d = Date()
+        seen[id] = d
+        return d
+    }
+}
+
+func todoText(_ todos: [J]) -> NSAttributedString {
+    let s = NSMutableAttributedString()
+    for t in todos {
+        let status = t.str("status") ?? "pending"
+        let mark = status == "completed" ? "✓" : status == "in_progress" ? "▸" : "○"
+        let color = status == "completed" ? Theme.inkSoft : Theme.ink
+        let text = t.str("content") ?? t.str("title") ?? t.str("text") ?? ""
+        let a = NSMutableAttributedString(attributedString: plain("\(mark)  \(text)\n", size: 13, color: color, weight: status == "in_progress" ? .semibold : .regular))
+        if status == "completed" { a.addAttribute(.strikethroughStyle, value: 1, range: NSRange(location: 3, length: a.length - 4)) }
+        s.append(a)
+    }
+    return s
+}
+
+// ---------------------------------------------------------------------------
+// Trajectory: every event of the session log, for inspection.
+// ---------------------------------------------------------------------------
+
+final class TrajectoryView: NSView, NSTableViewDataSource, NSTableViewDelegate {
+    private let table = NSTableView()
+    private var events: [J] = []
+    private let detail: NSTextView
+    private let detailScroll: NSScrollView
+    private let filter = NSSearchField()
+    private var shown: [J] = []
+
+    override init(frame: NSRect) {
+        (detailScroll, detail) = textArea(NSAttributedString())
+        super.init(frame: frame)
+        for (id, title, w) in [("seq", "#", 50.0), ("type", "Event", 200.0), ("summary", "Summary", 400.0)] {
+            let c = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
+            c.title = title
+            c.width = CGFloat(w)
+            table.addTableColumn(c)
+        }
+        table.dataSource = self
+        table.delegate = self
+        table.usesAlternatingRowBackgroundColors = false
+        table.backgroundColor = .clear
+        table.rowHeight = 20
+        let tableScroll = NSScrollView()
+        tableScroll.documentView = table
+        tableScroll.hasVerticalScroller = true
+        tableScroll.drawsBackground = false
+        tableScroll.translatesAutoresizingMaskIntoConstraints = false
+        filter.placeholderString = "Filter events"
+        filter.target = self
+        filter.action = #selector(refilter)
+        filter.translatesAutoresizingMaskIntoConstraints = false
+        let split = NSSplitView()
+        split.isVertical = false
+        split.dividerStyle = .thin
+        split.addArrangedSubview(tableScroll)
+        split.addArrangedSubview(detailScroll)
+        split.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(filter)
+        addSubview(split)
+        NSLayoutConstraint.activate([
+            filter.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            filter.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            filter.widthAnchor.constraint(equalToConstant: 260),
+            split.topAnchor.constraint(equalTo: filter.bottomAnchor, constant: 8),
+            split.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            split.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            split.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            tableScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 160),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func show(_ events: [J]) {
+        self.events = events
+        refilter()
+    }
+    @objc private func refilter() {
+        let q = filter.stringValue.lowercased()
+        shown = q.isEmpty ? events : events.filter { ($0.str("type") ?? "").lowercased().contains(q) || jsonText($0["data"]).lowercased().contains(q) }
+        table.reloadData()
+    }
+    func numberOfRows(in tableView: NSTableView) -> Int { shown.count }
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let e = shown[row]
+        let text: String
+        switch tableColumn?.identifier.rawValue {
+        case "seq": text = "\(e.int("seq") ?? 0)"
+        case "type": text = e.str("type") ?? ""
+        default: text = String(jsonText(e["data"]).prefix(300))
+        }
+        let l = makeLabel(text, size: 11.5, color: tableColumn?.identifier.rawValue == "summary" ? Theme.inkSoft : Theme.ink)
+        if tableColumn?.identifier.rawValue != "summary" { l.font = .monospacedSystemFont(ofSize: 11, weight: .regular) }
+        return l
+    }
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        guard shown.indices.contains(table.selectedRow) else { return }
+        detail.textStorage?.setAttributedString(plain(jsonText(shown[table.selectedRow], pretty: true), size: 11.5, mono: true))
+    }
+}
+
+/// A picture attached to a message, read from the harness's attachment store.
+final class AttachmentThumb: NSView {
+    init(_ a: J) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 12
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+        layer?.borderWidth = 1
+        let image = NSImageView()
+        image.imageScaling = .scaleProportionallyUpOrDown
+        image.image = AttachmentThumb.load(a)
+        let w = CGFloat(a.num("width") ?? Double(image.image?.size.width ?? 240))
+        let h = CGFloat(a.num("height") ?? Double(image.image?.size.height ?? 160))
+        // At most 260 wide and 200 tall, keeping the shape.
+        let scale = min(1, 260 / max(w, 1), 200 / max(h, 1))
+        let size = NSSize(width: max(60, (w * scale).rounded()), height: max(44, (h * scale).rounded()))
+        pin(image, in: self)
+        widthAnchor.constraint(equalToConstant: size.width).isActive = true
+        heightAnchor.constraint(equalToConstant: size.height).isActive = true
+        toolTip = a.str("name")
+        setAccessibilityElement(true)
+        setAccessibilityRole(.image)
+        setAccessibilityLabel(a.str("name") ?? "Image")
+        if image.image == nil {
+            let icon = NSImageView(image: symbol("photo", "Image", size: 22))
+            icon.contentTintColor = Theme.inkSoft
+            icon.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(icon)
+            icon.centerXAnchor.constraint(equalTo: centerXAnchor).isActive = true
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor).isActive = true
+        }
+        viewDidChangeEffectiveAppearance()
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func viewDidChangeEffectiveAppearance() {
+        let saved = NSAppearance.current
+        NSAppearance.current = effectiveAppearance
+        layer?.borderColor = Theme.hairline.cgColor
+        layer?.backgroundColor = Theme.bubble.cgColor
+        NSAppearance.current = saved
+    }
+
+    private static var cache = NSCache<NSString, NSImage>()
+    /// `sha256:ab12…` lives at attachments/v1/objects/ab/ab12….
+    static func load(_ a: J) -> NSImage? {
+        guard let id = a.str("attachmentId") else { return nil }
+        if let hit = cache.object(forKey: id as NSString) { return hit }
+        let hex = id.components(separatedBy: ":").last ?? id
+        guard hex.count > 2 else { return nil }
+        let base = dshHome() + "/attachments/v1/"
+        for dir in ["objects", "file-objects"] {
+            let path = base + dir + "/" + hex.prefix(2) + "/" + hex
+            if let img = NSImage(contentsOfFile: path) { cache.setObject(img, forKey: id as NSString); return img }
+        }
+        return nil
+    }
+}
+
+/// One presented file: icon, name, what it is, and Download with a menu of other ways
+/// to open it.
+final class DeliverableCard: NSView {
+    private let path: String
+    private let open: (String) -> Void
+    private var hovering = false { didSet { refresh() } }
+    private var area: NSTrackingArea?
+
+    init(path: String, description: String, open: @escaping (String) -> Void) {
+        self.path = path
+        self.open = open
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 12
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = 1
+        let name = (path as NSString).lastPathComponent
+        let exists = FileManager.default.fileExists(atPath: path)
+        let icon = NSImageView(image: exists ? NSWorkspace.shared.icon(forFile: path) : fileIcon(name, isDir: false))
+        icon.image?.size = NSSize(width: 32, height: 32)
+        icon.widthAnchor.constraint(equalToConstant: 32).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 32).isActive = true
+        let title = makeLabel(name, size: 13, weight: .medium)
+        title.lineBreakMode = .byTruncatingMiddle
+        let sub = makeLabel(exists ? (description.isEmpty ? (path as NSString).deletingLastPathComponent : description) : "File no longer exists", size: 11.5, color: Theme.inkSoft)
+        sub.lineBreakMode = .byTruncatingTail
+        for l in [title, sub] { l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
+        let text = vstack([title, sub], spacing: 2)
+        let download = ActionButton("", symbol: "arrow.down.to.line", size: 12) { [weak self] in self?.download() }
+        download.toolTip = "Download to your Downloads folder"
+        download.isEnabled = exists
+        let more = ActionButton("", symbol: "chevron.down", size: 9) {}
+        more.toolTip = "More"
+        more.setHandler { [weak self, weak more] in
+            guard let self = self, let b = more else { return }
+            self.actionsMenu(exists).popUp(positioning: nil, at: NSPoint(x: 0, y: b.bounds.height + 4), in: b)
+        }
+        let control = FillView(Theme.fill, radius: 7, border: Theme.hairline)
+        pin(hstack([download, more], spacing: 2), in: control, NSEdgeInsets(top: 4, left: 7, bottom: 4, right: 6))
+        let row = hstack([icon, text, NSView(), control], spacing: 10)
+        pin(row, in: self, NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 10))
+        toolTip = path
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(name + (description.isEmpty ? "" : ", " + description))
+        refresh()
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    private func actionsMenu(_ exists: Bool) -> NSMenu {
+        let p = path
+        let items: [NSMenuItem?] = [
+            ClosureMenuItem("Preview", symbol: "eye") { [weak self] in self?.open(p) },
+            ClosureMenuItem("Open with Default App", symbol: "arrow.up.forward.app") { NSWorkspace.shared.open(URL(fileURLWithPath: p)) },
+            ClosureMenuItem("Show in Finder", symbol: "folder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)]) },
+            nil,
+            ClosureMenuItem("Download", symbol: "arrow.down.to.line") { [weak self] in self?.download() },
+            ClosureMenuItem("Save As…", symbol: "square.and.arrow.down") { [weak self] in self?.saveAs() },
+            ClosureMenuItem("Copy Path", symbol: "doc.on.doc") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(p, forType: .string) },
+        ]
+        let m = makeMenu(items)
+        if !exists { for i in m.items where i.title != "Copy Path" { i.isEnabled = false } }
+        return m
+    }
+
+    /// A copy in ~/Downloads (numbered when the name is taken), then shown in Finder.
+    private func download() {
+        let fm = FileManager.default
+        guard let dir = fm.urls(for: .downloadsDirectory, in: .userDomainMask).first else { return }
+        let src = URL(fileURLWithPath: path)
+        let ext = src.pathExtension, stem = src.deletingPathExtension().lastPathComponent
+        var dest = dir.appendingPathComponent(src.lastPathComponent)
+        var n = 2
+        while fm.fileExists(atPath: dest.path) {
+            dest = dir.appendingPathComponent(ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)")
+            n += 1
+        }
+        do {
+            try fm.copyItem(at: src, to: dest)
+            NSWorkspace.shared.activateFileViewerSelecting([dest])
+        } catch { showError("Could not download \(src.lastPathComponent): \(error.localizedDescription)", in: window) }
+    }
+
+    private func saveAs() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = (path as NSString).lastPathComponent
+        panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        let done: (NSApplication.ModalResponse) -> Void = { [weak self] r in
+            guard r == .OK, let url = panel.url, let self = self else { return }
+            do {
+                if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+                try FileManager.default.copyItem(at: URL(fileURLWithPath: self.path), to: url)
+            } catch { showError("Could not save: \(error.localizedDescription)", in: self.window) }
+        }
+        if let w = window { panel.beginSheetModal(for: w, completionHandler: done) } else { done(panel.runModal()) }
+    }
+
+    private func refresh() {
+        let saved = NSAppearance.current
+        NSAppearance.current = effectiveAppearance
+        layer?.backgroundColor = (hovering ? Theme.fillStrong : Theme.fill).cgColor
+        layer?.borderColor = Theme.hairline.cgColor
+        NSAppearance.current = saved
+    }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refresh() }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let a = area { removeTrackingArea(a) }
+        let a = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(a)
+        area = a
+    }
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { open(path) }
+    }
+    override func accessibilityPerformPress() -> Bool { open(path); return true }
+}

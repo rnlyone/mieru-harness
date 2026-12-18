@@ -1,0 +1,20 @@
+DirectoryIndex index.html
+Options -Indexes
+
+<IfModule mod_mime.c>
+  AddType application/json .json
+  AddType application/x-apple-diskimage .dmg
+</IfModule>
+
+<IfModule mod_headers.c>
+  # A cached feed would hide new releases.
+  <Files "update.json">
+    Header set Cache-Control "no-cache, must-revalidate"
+    # The download page on harness.mieru.or.id reads the feed.
+    Header set Access-Control-Allow-Origin "*"
+  </Files>
+  # A released DMG never changes.
+  <FilesMatch "\.dmg$">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </FilesMatch>
+</IfModule>

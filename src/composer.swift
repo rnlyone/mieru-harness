@@ -1,0 +1,342 @@
+// The message box: text with `/` commands and `@` references, attachments, access mode,
+// agent preset, model and effort, send and stop, and the queue of waiting prompts.
+
+import AppKit
+import UniformTypeIdentifiers
+
+struct Suggestion { let title: String; let detail: String; let insert: String; let replaceFrom: Int }
+
+final class ComposerText: NSTextView {
+    var onSend: (() -> Void)?
+    var onChange: (() -> Void)?
+    var onPasteFiles: (([URL]) -> Void)?
+    var onPasteImage: ((Data) -> Void)?
+    var placeholder = "Describe what you want to build, / commands, @ files or sessions"
+    /// While suggestions show, arrows and Return/Tab drive them.
+    var suggestionKeys: ((UInt16) -> Bool)?
+
+    override func keyDown(with e: NSEvent) {
+        if !hasMarkedText(), let handle = suggestionKeys, [125, 126, 36, 48, 53].contains(e.keyCode), handle(e.keyCode) { return }
+        if e.keyCode == 36, !e.modifierFlags.contains(.shift), !e.modifierFlags.contains(.option), !hasMarkedText() { onSend?() } else { super.keyDown(with: e) }
+    }
+    override func didChangeText() { super.didChangeText(); needsDisplay = true; onChange?() }
+    override func draw(_ r: NSRect) {
+        super.draw(r)
+        guard string.isEmpty else { return }
+        (placeholder as NSString).draw(at: NSPoint(x: textContainerInset.width + 5, y: textContainerInset.height),
+                                       withAttributes: [.font: font ?? .systemFont(ofSize: 14), .foregroundColor: Theme.inkSoft.withAlphaComponent(0.6)])
+    }
+    override func paste(_ sender: Any?) {
+        let pb = NSPasteboard.general
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty { onPasteFiles?(urls); return }
+        if let img = pb.data(forType: .png) ?? pb.data(forType: .tiff).flatMap({ NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }) {
+            onPasteImage?(img); return
+        }
+        pasteAsPlainText(sender)
+    }
+    override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        if let urls = pboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty { onPasteFiles?(urls); return true }
+        return super.readSelection(from: pboard, type: type)
+    }
+}
+
+final class ComposerView: NSView {
+    let text = ComposerText()
+    private let textScroll = NSScrollView()
+    private var textHeight: NSLayoutConstraint!
+    let send = InkButton()
+    let plus = NSPopUpButton(frame: .zero, pullsDown: true)
+    let access = NSPopUpButton(frame: .zero, pullsDown: false)
+    let preset = NSPopUpButton(frame: .zero, pullsDown: false)
+    let model = NSPopUpButton(frame: .zero, pullsDown: true)
+    private let chips = hstack([], spacing: 6)
+    private let suggestionCard = FillView(Theme.solid, radius: 12, border: Theme.hairline)
+    private let suggestionStack = vstack([], spacing: 0)
+    private var suggestions: [Suggestion] = []
+    private var selected = 0
+    let queueStack = vstack([], spacing: 6)
+
+    /// Attachments waiting to be sent.
+    struct Attachment { let name: String; let image: Data?; let mediaType: String; var receipt: String?; var uploading: Bool }
+    private(set) var attachments: [Attachment] = []
+
+    var running = false { didSet { refreshSend() } }
+    var onSend: ((String, [Attachment]) -> Void)?
+    var onStop: (() -> Void)?
+    var onUpload: ((URL, @escaping (String?) -> Void) -> Void)?
+    var suggest: ((String, Int, @escaping ([Suggestion]) -> Void) -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        let glass = GlassPanel(radius: 20)
+        glass.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glass)
+
+        text.font = .systemFont(ofSize: 14)
+        text.textColor = Theme.ink
+        text.insertionPointColor = Theme.ink
+        text.drawsBackground = false
+        text.isRichText = false
+        text.allowsUndo = true
+        text.isAutomaticQuoteSubstitutionEnabled = false
+        text.isAutomaticDashSubstitutionEnabled = false
+        text.textContainerInset = NSSize(width: 4, height: 4)
+        text.isVerticallyResizable = true
+        text.autoresizingMask = [.width]
+        text.textContainer?.widthTracksTextView = true
+        text.registerForDraggedTypes([.fileURL])
+        text.setAccessibilityLabel("Message")
+        text.onSend = { [weak self] in self?.sendOrStop() }
+        text.onChange = { [weak self] in self?.textChanged() }
+        text.onPasteFiles = { [weak self] urls in urls.forEach { self?.attach($0) } }
+        text.onPasteImage = { [weak self] data in self?.attachImage(data, name: "Pasted image.png", type: "image/png") }
+        text.suggestionKeys = { [weak self] key in self?.suggestionKey(key) ?? false }
+        textScroll.documentView = text
+        textScroll.drawsBackground = false
+        textScroll.hasVerticalScroller = true
+        textScroll.autohidesScrollers = true
+        textScroll.translatesAutoresizingMaskIntoConstraints = false
+
+        send.image = symbol("arrow.up", "Send", size: 14, weight: .bold)
+        send.target = self
+        send.action = #selector(sendOrStop)
+        send.translatesAutoresizingMaskIntoConstraints = false
+
+        plus.isBordered = false
+        plus.addItem(withTitle: "")
+        plus.item(at: 0)?.image = symbol("plus", "Add files or run commands", size: 13)
+        (plus.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
+        plus.setAccessibilityLabel("Add files or run commands")
+        for p in [access, preset, model] {
+            p.isBordered = false
+            p.font = .systemFont(ofSize: 12, weight: .medium)
+            p.contentTintColor = Theme.inkSoft
+        }
+        access.setAccessibilityLabel("Access mode")
+        preset.setAccessibilityLabel("Agent preset")
+        model.setAccessibilityLabel("Model")
+        access.toolTip = "Access mode: what Mieru may do without asking"
+        preset.toolTip = "Agent preset for this session"
+
+        let bar = hstack([plus, access, preset, NSView(), model, send], spacing: 6)
+        // In a narrow column the pickers shorten their titles instead of widening the window.
+        for (v, p) in [(model, 300), (preset, 290), (access, 280)] as [(NSView, Float)] {
+            v.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(p), for: .horizontal)
+        }
+        let column = vstack([chips, textScroll, bar], spacing: 6)
+        chips.isHidden = true
+        pin(column, in: glass.content, NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 10))
+
+        suggestionCard.translatesAutoresizingMaskIntoConstraints = false
+        suggestionCard.isHidden = true
+        pin(suggestionStack, in: suggestionCard, NSEdgeInsets(top: 6, left: 6, bottom: 6, right: 6))
+        addSubview(suggestionCard)
+        queueStack.isHidden = true
+        addSubview(queueStack)
+
+        textHeight = textScroll.heightAnchor.constraint(equalToConstant: 24)
+        NSLayoutConstraint.activate([
+            queueStack.topAnchor.constraint(equalTo: topAnchor),
+            queueStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            queueStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            glass.topAnchor.constraint(equalTo: queueStack.bottomAnchor, constant: 6),
+            glass.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glass.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glass.bottomAnchor.constraint(equalTo: bottomAnchor),
+            textHeight,
+            column.widthAnchor.constraint(equalTo: glass.content.widthAnchor, constant: -22),
+            textScroll.widthAnchor.constraint(equalTo: column.widthAnchor),
+            bar.widthAnchor.constraint(equalTo: column.widthAnchor),
+            send.widthAnchor.constraint(equalToConstant: 32),
+            send.heightAnchor.constraint(equalToConstant: 32),
+            suggestionCard.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            suggestionCard.widthAnchor.constraint(lessThanOrEqualToConstant: 520),
+            suggestionCard.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
+            suggestionCard.bottomAnchor.constraint(equalTo: glass.topAnchor, constant: -6),
+        ])
+        refreshSend()
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    // -- sending ------------------------------------------------------------------
+
+    @objc func sendOrStop() {
+        let value = text.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        if running && value.isEmpty && attachments.isEmpty { onStop?(); return }
+        guard !value.isEmpty || !attachments.isEmpty else { return }
+        guard !attachments.contains(where: { $0.uploading }) else { NSSound.beep(); return }
+        onSend?(value, attachments)
+        text.string = ""
+        attachments = []
+        refreshChips()
+        textChanged()
+    }
+
+    private func refreshSend() {
+        let hasText = !text.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
+        let stop = running && !hasText
+        send.image = symbol(stop ? "stop.fill" : "arrow.up", stop ? "Stop" : "Send", size: stop ? 11 : 14, weight: .bold)
+        send.toolTip = stop ? "Stop" : running ? "Queue this message" : "Send"
+        send.setAccessibilityLabel(send.toolTip)
+        send.isEnabled = stop || hasText
+    }
+
+    private func textChanged() {
+        refreshSend()
+        let lm = text.layoutManager!, tc = text.textContainer!
+        lm.ensureLayout(for: tc)
+        textHeight.constant = min(200, max(24, lm.usedRect(for: tc).height + 10))
+        updateSuggestions()
+    }
+
+    // -- attachments --------------------------------------------------------------
+
+    func attach(_ url: URL) {
+        let ext = url.pathExtension.lowercased()
+        let images = ["png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"]
+        if let type = images[ext], let data = try? Data(contentsOf: url) { attachImage(data, name: url.lastPathComponent, type: type); return }
+        attachments.append(Attachment(name: url.lastPathComponent, image: nil, mediaType: "", receipt: nil, uploading: true))
+        let index = attachments.count - 1
+        refreshChips()
+        onUpload?(url) { [weak self] receipt in
+            guard let self = self, index < self.attachments.count else { return }
+            if let r = receipt { self.attachments[index].receipt = r; self.attachments[index].uploading = false }
+            else { self.attachments.remove(at: index) }
+            self.refreshChips()
+        }
+    }
+
+    func attachImage(_ data: Data, name: String, type: String) {
+        attachments.append(Attachment(name: name, image: data, mediaType: type, receipt: nil, uploading: false))
+        refreshChips()
+    }
+
+    private func refreshChips() {
+        chips.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for (i, a) in attachments.enumerated() {
+            let chip = FillView(Theme.fillStrong, radius: 8, border: Theme.hairline)
+            let icon = NSImageView(image: a.image.flatMap { NSImage(data: $0) } ?? symbol("doc", "file", size: 12))
+            icon.imageScaling = .scaleProportionallyUpOrDown
+            icon.widthAnchor.constraint(equalToConstant: 18).isActive = true
+            icon.heightAnchor.constraint(equalToConstant: 18).isActive = true
+            let name = makeLabel(a.uploading ? a.name + " (uploading…)" : a.name, size: 11.5)
+            name.widthAnchor.constraint(lessThanOrEqualToConstant: 180).isActive = true
+            let remove = ActionButton("", symbol: "xmark", size: 9) { [weak self] in
+                guard let self = self, i < self.attachments.count else { return }
+                self.attachments.remove(at: i)
+                self.refreshChips()
+            }
+            remove.toolTip = "Remove \(a.name)"
+            pin(hstack([icon, name, remove], spacing: 4), in: chip, NSEdgeInsets(top: 3, left: 6, bottom: 3, right: 6))
+            chips.addArrangedSubview(chip)
+        }
+        chips.isHidden = attachments.isEmpty
+        refreshSend()
+    }
+
+    // -- suggestions --------------------------------------------------------------
+
+    /// The `/command` or `@reference` being typed at the cursor, if any.
+    private func currentToken() -> (String, Int)? {
+        let s = text.string as NSString
+        let cursor = text.selectedRange().location
+        guard cursor <= s.length else { return nil }
+        var start = cursor
+        while start > 0 {
+            let c = s.substring(with: NSRange(location: start - 1, length: 1))
+            if c == " " || c == "\n" || c == "\t" { break }
+            start -= 1
+        }
+        let token = s.substring(with: NSRange(location: start, length: cursor - start))
+        if token.hasPrefix("@") { return (token, start) }
+        if token.hasPrefix("/") && start == 0 { return (token, start) }
+        return nil
+    }
+
+    private func updateSuggestions() {
+        guard let (token, start) = currentToken(), let suggest = suggest else { hideSuggestions(); return }
+        suggest(token, start) { [weak self] list in
+            guard let self = self, let now = self.currentToken(), now.0 == token else { return }
+            self.showSuggestions(list)
+        }
+    }
+
+    private func showSuggestions(_ list: [Suggestion]) {
+        suggestions = Array(list.prefix(9))
+        selected = 0
+        suggestionStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        guard !suggestions.isEmpty else { hideSuggestions(); return }
+        for (i, s) in suggestions.enumerated() {
+            let row = ClosureButton(title: "") { [weak self] in self?.choose(i) }
+            row.isBordered = false
+            row.alignment = .left
+            let t = NSMutableAttributedString(attributedString: plain(s.title, size: 13, weight: .medium))
+            if !s.detail.isEmpty { t.append(plain("   " + s.detail, size: 12, color: Theme.inkSoft)) }
+            row.attributedTitle = t
+            row.lineBreakMode = .byTruncatingTail
+            row.wantsLayer = true
+            row.layer?.cornerRadius = 7
+            row.layer?.backgroundColor = i == selected ? Theme.fillStrong.cgColor : nil
+            row.translatesAutoresizingMaskIntoConstraints = false
+            row.heightAnchor.constraint(equalToConstant: 26).isActive = true
+            addFull(row, to: suggestionStack)
+        }
+        suggestionCard.isHidden = false
+    }
+
+    private func hideSuggestions() {
+        suggestions = []
+        suggestionCard.isHidden = true
+    }
+
+    private func highlight() {
+        for (i, v) in suggestionStack.arrangedSubviews.enumerated() { v.layer?.backgroundColor = i == selected ? Theme.fillStrong.cgColor : nil }
+    }
+
+    private func suggestionKey(_ key: UInt16) -> Bool {
+        guard !suggestions.isEmpty else { return false }
+        switch key {
+        case 125: selected = (selected + 1) % suggestions.count; highlight()
+        case 126: selected = (selected - 1 + suggestions.count) % suggestions.count; highlight()
+        case 36, 48: choose(selected)
+        case 53: hideSuggestions()
+        default: return false
+        }
+        return true
+    }
+
+    private func choose(_ i: Int) {
+        guard suggestions.indices.contains(i) else { return }
+        let s = suggestions[i]
+        let cursor = text.selectedRange().location
+        text.insertText(s.insert, replacementRange: NSRange(location: s.replaceFrom, length: cursor - s.replaceFrom))
+        hideSuggestions()
+        window?.makeFirstResponder(text)
+    }
+
+    // -- queue ----------------------------------------------------------------------
+
+    /// Prompts waiting for the agent, with edit, remove and steer.
+    func showQueue(_ items: [J], edit: @escaping (J, String) -> Void, remove: @escaping (J) -> Void, steer: @escaping (J) -> Void) {
+        queueStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for it in items {
+            let t = SessionModel.content(it.objs("content")).text
+            let card = FillView(Theme.fill, radius: 10, border: Theme.hairline)
+            let label = makeLabel(t.replacingOccurrences(of: "\n", with: " "), size: 12.5)
+            let e = ActionButton("", symbol: "pencil", size: 11) { [weak self] in
+                prompt("Edit queued message", value: t, in: self?.window) { edit(it, $0) }
+            }
+            e.toolTip = "Edit"
+            let s = ActionButton("", symbol: "arrow.turn.down.right", size: 11) { steer(it) }
+            s.toolTip = "Send now, without waiting for the current step"
+            let r = ActionButton("", symbol: "trash", size: 11) { remove(it) }
+            r.toolTip = "Remove"
+            let icon = NSImageView(image: symbol("clock", "Queued", size: 11))
+            icon.contentTintColor = Theme.inkSoft
+            pin(hstack([icon, label, NSView(), s, e, r], spacing: 8), in: card, NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10))
+            addFull(card, to: queueStack)
+        }
+        queueStack.isHidden = items.isEmpty
+    }
+}
