@@ -131,6 +131,30 @@ The harness keeps settings, keys and sessions in `~/.dsh`, under its own profile
 "/Applications/Mieru.app/Contents/MacOS/Mieru" --self-test
 ```
 
+## Ante engine (experimental)
+
+**Mieru > Try Ante Engine (Experimental)…** opens a session run by
+[Ante](https://github.com/AntigmaLabs/ante), an agent harness in one Rust binary with no
+Node.js, in its own window beside the DSH harness. Mieru starts `ante serve --stdio` and
+shows its events in the same transcript. Ante keeps its data in
+`~/Library/Application Support/DeepSeek/ante` and its DeepSeek key in the login keychain
+(the window's **API Key…** button); telemetry is turned off.
+
+The binary is only bundled when asked for, pinned to a release and checked by SHA-256:
+
+```sh
+WITH_ANTE=1 ./build.sh
+```
+
+Ante's core binary is distributed under its "Binary Preview Terms" (unmodified
+redistribution allowed; the terms may change), not an open-source licence.
+Not covered yet: attachments, earlier sessions, slash commands and the right panel.
+
+```sh
+Mieru --ante-test "List the files"   # one headless turn (MIERU_ANTE=path/to/ante, MIERU_ANTE_CWD=folder)
+Mieru --ante-window                  # only the Ante window, without DSH
+```
+
 ## Updates
 
 The app checks for updates on launch and from **Mieru > Check for Updates…**.

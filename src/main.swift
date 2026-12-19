@@ -258,7 +258,10 @@ func installDSH(node: String, _ log: @escaping (String) -> Void) -> Bool {
     let fm = FileManager.default
     let runtime = appSupportDir() + "/runtime", staging = runtime + ".new", marker = "/.installed"
     let installed = try? String(contentsOfFile: runtime + marker, encoding: .utf8)
-    if installed == kDSHTag && exists(dshBinPath()) { return true }
+    if installed == kDSHTag && exists(dshBinPath()) {
+        dedupeZod(runtime: runtime)
+        return true
+    }
     guard let npm = npmCli(node) else {
         log("npm was not found next to Node.js (\(node)).")
         return false
@@ -285,6 +288,7 @@ func installDSH(node: String, _ log: @escaping (String) -> Void) -> Bool {
         return false
     }
     do {
+        dedupeZod(runtime: staging)
         try kDSHTag.write(toFile: staging + marker, atomically: true, encoding: .utf8)
         try? fm.removeItem(atPath: runtime)
         try fm.moveItem(atPath: staging, toPath: runtime)
@@ -306,8 +310,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var starting = false
     var restarting = false
     let updates = UpdateController()
+    var ante: AnteWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if CommandLine.arguments.contains("--ante-window") { startAnteOnly(); return }
         Reporter.installHandlers()
         Reporter.harnessLog = { [weak self] in self?.server?.log ?? "" }
         DSHServer.stopLeftover()
@@ -326,6 +332,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         installProcess?.terminate()
+        ante?.terminate()
         let pid = server.flatMap { $0.process.isRunning ? $0.process.processIdentifier : nil }
         api?.close()
         server?.stop()
@@ -353,6 +360,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ("Settings…", #selector(MainWindow.openSettings(_:)), ",", main),
             ("Set API Key…", #selector(setAPIKey(_:)), "", self),
             ("Restart Harness", #selector(restartHarness(_:)), "", self),
+            ("Try Ante Engine (Experimental)…", #selector(openAnte(_:)), "", self),
             nil,
             ("Hide Mieru", #selector(NSApplication.hide(_:)), "h", nil),
             ("Quit Mieru", #selector(NSApplication.terminate(_:)), "q", nil),
@@ -503,6 +511,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func reportProblem(_ sender: Any?) { main.reportProblem(nil) }
 
+    @objc func openAnte(_ sender: Any?) {
+        if ante == nil {
+            let path = MainWindow.defaultWorkspacePath
+            try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+            ante = AnteWindow(cwd: path)
+        }
+        ante?.show()
+    }
+
+    /// `--ante-window`: only the Ante preview, no DSH. For trying Ante and for tests:
+    /// MIERU_ANTE_CWD picks the folder, MIERU_ANTE_PROMPT sends a first message, and
+    /// MIERU_ANTE_SNAPSHOT names a folder for a PNG of the window at every pause and turn end.
+    func startAnteOnly() {
+        InterfaceFont.install()
+        let env = ProcessInfo.processInfo.environment
+        let a = AnteWindow(cwd: env["MIERU_ANTE_CWD"] ?? MainWindow.defaultWorkspacePath)
+        ante = a
+        let mainMenu = NSMenu(), holder = NSMenuItem(), m = NSMenu(title: "Mieru")
+        m.addItem(withTitle: "Quit Mieru", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        holder.submenu = m
+        mainMenu.addItem(holder)
+        let edit = NSMenuItem(), em = NSMenu(title: "Edit")
+        for (t, sel, k) in [("Copy", #selector(NSText.copy(_:)), "c"), ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a")] {
+            em.addItem(withTitle: t, action: sel, keyEquivalent: k)
+        }
+        edit.submenu = em
+        mainMenu.addItem(edit)
+        NSApp.mainMenu = mainMenu
+        if let dir = env["MIERU_ANTE_SNAPSHOT"] {
+            var n = 0
+            a.onSettled = { [weak a] why in
+                n += 1
+                a?.snapshot(to: dir + "/ante-\(n)-\(why).png")
+            }
+        }
+        a.show()
+        NSApp.activate(ignoringOtherApps: true)
+        if let prompt = env["MIERU_ANTE_PROMPT"] { a.send(prompt, []) }
+    }
+
     @objc func checkForUpdates(_ sender: Any?) {
         updates.check(userInitiated: true)
     }
@@ -514,6 +562,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 if CommandLine.arguments.contains("--self-test") {
     exit(runSelfTest())
+}
+
+if let i = CommandLine.arguments.firstIndex(of: "--ante-test") {
+    let rest = CommandLine.arguments.dropFirst(i + 1)
+    exit(runAnteTest(rest.first ?? "List the files in this folder."))
 }
 
 if CommandLine.arguments.contains("--version") {

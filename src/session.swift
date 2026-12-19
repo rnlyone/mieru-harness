@@ -210,7 +210,8 @@ final class SessionModel {
     var onLive: (() -> Void)?
     var onFailure: ((APIError) -> Void)?
 
-    init(api: DSHAPI, sessionId: String, address: J? = nil) {
+    /// `api` is nil for a session fed by another engine (see ante.swift) through `feed`.
+    init(api: DSHAPI?, sessionId: String, address: J? = nil) {
         self.api = api
         self.id = sessionId
         self.address = address ?? ["kind": "session", "sessionId": sessionId]
@@ -226,6 +227,9 @@ final class SessionModel {
         stream = s
     }
     func stop() { stream?.cancel(); stream = nil }
+
+    /// Takes a frame shaped like session/follow's, from an engine that is not DSH.
+    func feed(_ f: J) { frame(f) }
 
     private func frame(_ f: J) {
         switch f.str("type") {

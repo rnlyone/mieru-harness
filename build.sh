@@ -56,6 +56,26 @@ for ARCH in arm64 x64; do
     fi
 done
 
+# Optional: the Ante engine preview (Mieru > Try Ante Engine). WITH_ANTE=1 ./build.sh
+# A pinned release; each archive is checked against its SHA-256 before use.
+ANTE_VER="v0.4.11"
+ANTE_SHA_arm64="4afc8f8d891c6e0042e331a027df87bce6cff1546e5a67280333e2e255f3774f"
+ANTE_SHA_x86_64="3b178fe3d0ec498d0fea18ce11d4ce9c749894774cb198f4a4fc7a74514b1a1f"
+if [ "${WITH_ANTE:-0}" = "1" ]; then
+    echo "== bundling Ante $ANTE_VER (arm64 + x86_64) =="
+    for ARCH in arm64 x86_64; do
+        TGZ="build/ante-$ARCH.tgz"
+        curl -fsSL "https://github.com/AntigmaLabs/ante/releases/download/$ANTE_VER/ante-$ANTE_VER-darwin-$ARCH.tar.gz" -o "$TGZ"
+        WANT="ANTE_SHA_$ARCH"
+        GOT=$(shasum -a 256 "$TGZ" | cut -d' ' -f1)
+        [ "$GOT" = "${!WANT}" ] || { echo "Ante $ARCH archive does not match its SHA-256 ($GOT)"; exit 1; }
+        mkdir -p "build/ante-$ARCH" && tar -xzf "$TGZ" -C "build/ante-$ARCH"
+    done
+    mkdir -p "$APP/Contents/Resources/ante"
+    lipo -create -output "$APP/Contents/Resources/ante/ante" build/ante-arm64/ante build/ante-x86_64/ante
+    echo "  bundled $("$APP/Contents/Resources/ante/ante" --version)"
+fi
+
 echo "== ad-hoc signing =="
 codesign --force --deep --sign - "$APP"
 
