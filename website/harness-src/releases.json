@@ -1,14 +1,86 @@
 [
   {
+    "version": "1.5.0-preview.0.1",
+    "date": "2026-12-19T19:22:41Z",
+    "size": 37363664,
+    "sha256": "5b5b5ca2ee5c0dc7a8b6d5a965a5a26de4e002e89c77033abc4852c03b78f5c1",
+    "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.1-macos.dmg",
+    "notes": {
+      "en": [
+        "Mieru now runs on Ante, an open-source agent engine written in Rust, in place of the Node.js engine that 1.4 used. Nothing is downloaded at first launch any more.",
+        "Sessions are ready in about 0.03 s instead of 1.3 s, and an idle engine uses about 19 MB instead of about 167 MB. The Performance section on the home page has the full comparison.",
+        "Everything from 1.4 stays: the same Settings, Plugins and Add Provider windows, the Read Only, Workspace Write and Full Access modes, Plan mode, approvals, forks and the terminal.",
+        "The model menu has thinking levels again: Off, High and Max for DeepSeek, with DeepSeek-V4-Pro next to V4.1-Flash.",
+        "Skills and MCP servers install from the Plugins window, from a folder, a git repository, an npm package or MCP JSON.",
+        "API keys are kept in a file only your user account can read, so macOS no longer asks for your Keychain password.",
+        "Coming from 1.4: enter your DeepSeek API key once more in Settings. Chats from 1.4 do not appear in 1.5.",
+        "This is a preview. If something goes wrong, Mieru > Report a Problem sends us the log without your conversation or keys."
+      ],
+      "id": [
+        "Mieru kini berjalan di Ante, engine agen open source yang ditulis dengan Rust, menggantikan engine Node.js yang dipakai 1.4. Tidak ada lagi unduhan saat pertama dibuka.",
+        "Sesi siap dalam sekitar 0,03 detik, bukan 1,3 detik, dan engine yang diam memakai sekitar 19 MB, bukan sekitar 167 MB. Perbandingan lengkapnya ada di bagian Performa di halaman utama.",
+        "Semua yang ada di 1.4 tetap ada: jendela Settings, Plugins dan Add Provider yang sama, mode Read Only, Workspace Write dan Full Access, Plan mode, persetujuan, fork dan terminal.",
+        "Menu model kembali punya tingkat thinking: Off, High dan Max untuk DeepSeek, dengan DeepSeek-V4-Pro di samping V4.1-Flash.",
+        "Skill dan server MCP bisa dipasang dari jendela Plugins, dari folder, repositori git, paket npm atau JSON MCP.",
+        "API key disimpan di berkas yang hanya bisa dibaca akun pengguna Anda, jadi macOS tidak lagi meminta kata sandi Keychain.",
+        "Kalau datang dari 1.4: masukkan API key DeepSeek sekali lagi di Settings. Chat dari 1.4 tidak tampil di 1.5.",
+        "Ini versi preview. Kalau ada masalah, Mieru > Report a Problem mengirim lognya tanpa percakapan atau key Anda."
+      ],
+      "jp": [
+        "Mieru は、1.4 で使っていた Node.js のエンジンに代わり、Rust で書かれたオープンソースのエージェントエンジン Ante で動くようになりました。初回起動時の追加ダウンロードはなくなりました。",
+        "セッションの準備は 1.3 秒から約 0.03 秒に、待機中のエンジンのメモリは約 167 MB から約 19 MB になりました。詳しい比較はホームページの「性能」にあります。",
+        "1.4 の機能はすべて残っています。同じ Settings、Plugins、Add Provider ウインドウ、Read Only・Workspace Write・Full Access の各モード、Plan モード、承認、フォーク、ターミナル。",
+        "モデルメニューに思考レベルが戻りました。DeepSeek は Off・High・Max で、V4.1-Flash に加えて DeepSeek-V4-Pro も選べます。",
+        "スキルと MCP サーバーは Plugins ウインドウから、フォルダ、git リポジトリ、npm パッケージ、MCP JSON のいずれからでもインストールできます。",
+        "API キーは自分のユーザーアカウントだけが読めるファイルに保存されるため、macOS がキーチェーンのパスワードを求めることはなくなりました。",
+        "1.4 から移る場合は、Settings で DeepSeek の API キーをもう一度入力してください。1.4 のチャットは 1.5 には表示されません。",
+        "これはプレビュー版です。問題が起きたら Mieru > Report a Problem で、会話やキーを含まないログを送れます。"
+      ]
+    }
+  },
+  {
     "version": "1.4.1",
     "date": "2026-12-19T12:43:26Z",
     "size": 108583510,
     "sha256": "af683403ef44763a31e1dd36f2b90834f8416404e8f5bb51ea8f8ad307ab276c",
     "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.4.1-macos.dmg",
     "notes": {
-      "en": ["The interface is now set in Lexend, a typeface made for easy reading. Settings > General switches back to the system font.", "Shell code blocks in the chat have Run in Terminal: the command runs in a new terminal in the right panel, and its output follows under the block.", "Markdown tables show as tables, numbered lists keep their indent, and links to files in a reply (relative paths too) open in the right panel.", "Pictures the steps made show as small thumbnails at the end of the step line.", "MP4 videos and audio files play in a Browser tab; the Browser always opens with a tab.", "The model menu shows provider names as headings, reloads by itself after you add a provider, and Choose Models… in Settings hides the models you do not use.", "Installing a plugin accepts a pasted npm install command and shows a card of what it found first.", "Skills now appear in the / menu.", "Fixed: macOS no longer asks for Music or Photos access while unrelated commands run, when the home folder is itself a git repository.", "Automation Tasks shows examples when you have none; the Settings sidebar is cleaner, and the logo sits symmetrically in full screen."],
-      "id": ["Tampilan kini memakai font Lexend yang lebih mudah dibaca. Settings > General bisa mengembalikannya ke font System.", "Snippet bash di chat punya tombol Run in Terminal: perintah jalan di terminal baru di panel kanan, dan output-nya tampil langsung di bawah snippet.", "Tabel Markdown tampil sebagai tabel, daftar bernomor tetap rapi, dan link ke file di balasan (termasuk path relatif) terbuka di panel kanan.", "Gambar hasil langkah tampil sebagai thumbnail kecil di ujung baris langkah.", "Video MP4 dan audio diputar di tab Browser; Browser selalu terbuka dengan satu tab.", "Menu model menampilkan nama provider sebagai judul, dimuat ulang sendiri setelah provider ditambah, dan Choose Models… di Settings menyembunyikan model yang tidak dipakai.", "Install plugin menerima perintah npm install yang ditempel dan menampilkan kartu pratinjau dulu.", "Skill kini muncul di menu /.", "Perbaikan: macOS tidak lagi meminta izin Music atau Photos saat perintah lain berjalan, jika folder home adalah repo git.", "Automation Tasks menampilkan contoh saat masih kosong; sidebar Settings lebih bersih, dan logo simetris saat fullscreen."],
-      "jp": ["インターフェースのフォントを、読みやすさを重視した Lexend に変更しました。Settings > General でシステムフォントに戻せます。", "チャット内のシェルのコードブロックに Run in Terminal を追加しました。右パネルの新しいターミナルでコマンドを実行し、その出力をブロックの下に表示します。", "Markdown の表が表として表示され、番号付きリストのインデントが保たれ、返信内のファイルへのリンク（相対パスを含む）が右パネルで開きます。", "ステップで作成された画像が、ステップ行の末尾に小さなサムネイルで表示されます。", "MP4 動画や音声ファイルは Browser タブで再生されます。Browser は常にタブを 1 つ開いた状態で表示されます。", "モデルメニューにプロバイダ名が見出しとして表示され、プロバイダを追加すると自動で再読み込みされます。Settings の Choose Models… で使わないモデルを非表示にできます。", "プラグインのインストールで npm install コマンドを貼り付けても受け付け、先に内容のカードを表示します。", "/ メニューにスキルが表示されるようになりました。", "修正：ホームフォルダ自体が git リポジトリの場合に、関係のないコマンドの実行中に macOS が Music や Photos へのアクセスを求める問題を修正しました。", "Automation Tasks にタスクがないときの例を表示し、Settings のサイドバーを整理し、フルスクリーン時のロゴを左右対称にしました。"]
+      "en": [
+        "The interface is now set in Lexend, a typeface made for easy reading. Settings > General switches back to the system font.",
+        "Shell code blocks in the chat have Run in Terminal: the command runs in a new terminal in the right panel, and its output follows under the block.",
+        "Markdown tables show as tables, numbered lists keep their indent, and links to files in a reply (relative paths too) open in the right panel.",
+        "Pictures the steps made show as small thumbnails at the end of the step line.",
+        "MP4 videos and audio files play in a Browser tab; the Browser always opens with a tab.",
+        "The model menu shows provider names as headings, reloads by itself after you add a provider, and Choose Models… in Settings hides the models you do not use.",
+        "Installing a plugin accepts a pasted npm install command and shows a card of what it found first.",
+        "Skills now appear in the / menu.",
+        "Fixed: macOS no longer asks for Music or Photos access while unrelated commands run, when the home folder is itself a git repository.",
+        "Automation Tasks shows examples when you have none; the Settings sidebar is cleaner, and the logo sits symmetrically in full screen."
+      ],
+      "id": [
+        "Tampilan kini memakai font Lexend yang lebih mudah dibaca. Settings > General bisa mengembalikannya ke font System.",
+        "Snippet bash di chat punya tombol Run in Terminal: perintah jalan di terminal baru di panel kanan, dan output-nya tampil langsung di bawah snippet.",
+        "Tabel Markdown tampil sebagai tabel, daftar bernomor tetap rapi, dan link ke file di balasan (termasuk path relatif) terbuka di panel kanan.",
+        "Gambar hasil langkah tampil sebagai thumbnail kecil di ujung baris langkah.",
+        "Video MP4 dan audio diputar di tab Browser; Browser selalu terbuka dengan satu tab.",
+        "Menu model menampilkan nama provider sebagai judul, dimuat ulang sendiri setelah provider ditambah, dan Choose Models… di Settings menyembunyikan model yang tidak dipakai.",
+        "Install plugin menerima perintah npm install yang ditempel dan menampilkan kartu pratinjau dulu.",
+        "Skill kini muncul di menu /.",
+        "Perbaikan: macOS tidak lagi meminta izin Music atau Photos saat perintah lain berjalan, jika folder home adalah repo git.",
+        "Automation Tasks menampilkan contoh saat masih kosong; sidebar Settings lebih bersih, dan logo simetris saat fullscreen."
+      ],
+      "jp": [
+        "インターフェースのフォントを、読みやすさを重視した Lexend に変更しました。Settings > General でシステムフォントに戻せます。",
+        "チャット内のシェルのコードブロックに Run in Terminal を追加しました。右パネルの新しいターミナルでコマンドを実行し、その出力をブロックの下に表示します。",
+        "Markdown の表が表として表示され、番号付きリストのインデントが保たれ、返信内のファイルへのリンク（相対パスを含む）が右パネルで開きます。",
+        "ステップで作成された画像が、ステップ行の末尾に小さなサムネイルで表示されます。",
+        "MP4 動画や音声ファイルは Browser タブで再生されます。Browser は常にタブを 1 つ開いた状態で表示されます。",
+        "モデルメニューにプロバイダ名が見出しとして表示され、プロバイダを追加すると自動で再読み込みされます。Settings の Choose Models… で使わないモデルを非表示にできます。",
+        "プラグインのインストールで npm install コマンドを貼り付けても受け付け、先に内容のカードを表示します。",
+        "/ メニューにスキルが表示されるようになりました。",
+        "修正：ホームフォルダ自体が git リポジトリの場合に、関係のないコマンドの実行中に macOS が Music や Photos へのアクセスを求める問題を修正しました。",
+        "Automation Tasks にタスクがないときの例を表示し、Settings のサイドバーを整理し、フルスクリーン時のロゴを左右対称にしました。"
+      ]
     }
   },
   {
@@ -18,9 +90,36 @@
     "sha256": "fbb1f72294c4ab59ceb43ff75e4907d23b37ce5f0324679de18bcd6e40ddf6b4",
     "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.4.0-macos.dmg",
     "notes": {
-      "en": ["Right-panel tabs are now even, like Finder tabs: the same width with the whole title showing.", "The Files panel is roomier, with Finder icons.", "Add API keys and models from other providers (OpenRouter, OpenAI, Anthropic, Gemini, or any OpenAI- or Anthropic-compatible address) in Settings > Models & Providers.", "Advanced settings are gathered on one Advanced page.", "A new sidebar search, and a folder picker under the New Session title.", "Right-click a folder > Archive Folder. The Archive button above Settings lists archived folders and restores them.", "Images you send show as a preview above your message, and files Mieru makes show as cards with a Download button.", "Fixed: Thinking no longer spins forever after the connection to the harness drops, and Stop no longer fails with 'unauthorized'. Mieru signs in again by itself and reloads the session."],
-      "id": ["Tab panel kanan kini simetris seperti tab Finder: lebar sama dan judul utuh.", "Panel Files lebih lega dengan ikon Finder.", "Tambah API key dan model dari provider lain (OpenRouter, OpenAI, Anthropic, Gemini, atau alamat yang kompatibel OpenAI/Anthropic) di Settings > Models & Providers.", "Settingan lanjutan dirangkum di satu halaman Advanced.", "Pencarian sidebar baru, dan pemilih folder di bawah judul New Session.", "Klik kanan folder > Archive Folder. Tombol Archive di atas Settings menampilkan folder yang diarsipkan dan bisa memulihkannya.", "Gambar yang dikirim tampil sebagai pratinjau di atas pesan, dan file yang dihasilkan Mieru tampil sebagai kartu dengan tombol Download.", "Perbaikan: Thinking tidak lagi berputar tanpa henti setelah koneksi ke harness putus, dan Stop tidak lagi gagal dengan 'unauthorized'. Mieru kini masuk ulang sendiri dan memuat ulang sesi."],
-      "jp": ["右パネルのタブが Finder のように均等になりました。すべて同じ幅で、タイトルが省略されずに表示されます。", "Files パネルがゆったりし、Finder のアイコンが表示されるようになりました。", "Settings > Models & Providers で、他のプロバイダ（OpenRouter、OpenAI、Anthropic、Gemini、または OpenAI／Anthropic 互換のアドレス）の API キーとモデルを追加できます。", "詳細設定を 1 つの Advanced ページにまとめました。", "サイドバーの検索を一新し、New Session のタイトルの下にフォルダの選択を追加しました。", "フォルダを右クリック > Archive Folder でアーカイブできます。Settings の上の Archive ボタンからアーカイブしたフォルダを一覧・復元できます。", "送信した画像はメッセージの上にプレビュー表示され、Mieru が作成したファイルは Download ボタン付きのカードで表示されます。", "修正：ハーネスとの接続が切れた後に Thinking が止まらなくなる問題と、Stop が「unauthorized」で失敗する問題を修正しました。Mieru が自動で再サインインし、セッションを読み込み直します。"]
+      "en": [
+        "Right-panel tabs are now even, like Finder tabs: the same width with the whole title showing.",
+        "The Files panel is roomier, with Finder icons.",
+        "Add API keys and models from other providers (OpenRouter, OpenAI, Anthropic, Gemini, or any OpenAI- or Anthropic-compatible address) in Settings > Models & Providers.",
+        "Advanced settings are gathered on one Advanced page.",
+        "A new sidebar search, and a folder picker under the New Session title.",
+        "Right-click a folder > Archive Folder. The Archive button above Settings lists archived folders and restores them.",
+        "Images you send show as a preview above your message, and files Mieru makes show as cards with a Download button.",
+        "Fixed: Thinking no longer spins forever after the connection to the harness drops, and Stop no longer fails with 'unauthorized'. Mieru signs in again by itself and reloads the session."
+      ],
+      "id": [
+        "Tab panel kanan kini simetris seperti tab Finder: lebar sama dan judul utuh.",
+        "Panel Files lebih lega dengan ikon Finder.",
+        "Tambah API key dan model dari provider lain (OpenRouter, OpenAI, Anthropic, Gemini, atau alamat yang kompatibel OpenAI/Anthropic) di Settings > Models & Providers.",
+        "Settingan lanjutan dirangkum di satu halaman Advanced.",
+        "Pencarian sidebar baru, dan pemilih folder di bawah judul New Session.",
+        "Klik kanan folder > Archive Folder. Tombol Archive di atas Settings menampilkan folder yang diarsipkan dan bisa memulihkannya.",
+        "Gambar yang dikirim tampil sebagai pratinjau di atas pesan, dan file yang dihasilkan Mieru tampil sebagai kartu dengan tombol Download.",
+        "Perbaikan: Thinking tidak lagi berputar tanpa henti setelah koneksi ke harness putus, dan Stop tidak lagi gagal dengan 'unauthorized'. Mieru kini masuk ulang sendiri dan memuat ulang sesi."
+      ],
+      "jp": [
+        "右パネルのタブが Finder のように均等になりました。すべて同じ幅で、タイトルが省略されずに表示されます。",
+        "Files パネルがゆったりし、Finder のアイコンが表示されるようになりました。",
+        "Settings > Models & Providers で、他のプロバイダ（OpenRouter、OpenAI、Anthropic、Gemini、または OpenAI／Anthropic 互換のアドレス）の API キーとモデルを追加できます。",
+        "詳細設定を 1 つの Advanced ページにまとめました。",
+        "サイドバーの検索を一新し、New Session のタイトルの下にフォルダの選択を追加しました。",
+        "フォルダを右クリック > Archive Folder でアーカイブできます。Settings の上の Archive ボタンからアーカイブしたフォルダを一覧・復元できます。",
+        "送信した画像はメッセージの上にプレビュー表示され、Mieru が作成したファイルは Download ボタン付きのカードで表示されます。",
+        "修正：ハーネスとの接続が切れた後に Thinking が止まらなくなる問題と、Stop が「unauthorized」で失敗する問題を修正しました。Mieru が自動で再サインインし、セッションを読み込み直します。"
+      ]
     }
   },
   {
@@ -30,9 +129,30 @@
     "sha256": "02ce5b1436ada2a802463ae61f6f0edaf14dff98ab396eeb7c8c00f6298350a8",
     "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.3.2-macos.dmg",
     "notes": {
-      "en": ["The right panel is now tabs: open Files, Terminal, Jobs, Info or Browser from the + menu, and links, jobs and files from the chat open their own tab. Every previewed file, PDFs included, gets a new tab.", "While Mieru works, the step row shows an animated Mieru mark, a sheen on the title and the time running.", "Finder-style sidebar with the window buttons and the Mieru mark inside it.", "New installs start in a Mieru Workspace folder, and every session now runs in a workspace.", "Fixed a crash when opening Settings before Mieru finished starting. API Key Set is now Settings.", "Connection failures now log their cause for bug reports."],
-      "id": ["Panel kanan kini berupa tab: buka Files, Terminal, Jobs, Info atau Browser lewat tombol +, dan link, job serta file dari chat membuka tabnya sendiri. Setiap preview file, termasuk PDF, mendapat tab baru.", "Saat Mieru bekerja, baris langkah menampilkan logo Mieru beranimasi, teks berkilau dan waktu berjalan.", "Sidebar kiri bergaya Finder dengan tombol jendela dan logo Mieru di dalamnya.", "Pengguna baru mulai di folder Mieru Workspace, dan setiap sesi kini selalu berjalan di workspace.", "Crash saat membuka Settings sebelum Mieru selesai dimuat sudah diperbaiki. API Key Set kini Settings.", "Penyebab gagal koneksi kini dicatat untuk laporan bug."],
-      "jp": ["右パネルがタブ式になりました。+ メニューから Files、Terminal、Jobs、Info、Browser を開けます。チャット内のリンク、ジョブ、ファイルはそれぞれ専用のタブで開き、プレビューしたファイル（PDF を含む）も新しいタブになります。", "Mieru の作業中は、ステップ行にアニメーションする Mieru マーク、タイトルの光沢、経過時間が表示されます。", "Finder 風のサイドバー。ウインドウボタンと Mieru マークがサイドバーの中に収まりました。", "新規インストールでは Mieru Workspace フォルダから始まり、すべてのセッションがワークスペース内で動くようになりました。", "Mieru の起動完了前に Settings を開くとクラッシュする問題を修正。API Key Set は Settings になりました。", "接続失敗の原因が記録され、バグ報告に含まれるようになりました。"]
+      "en": [
+        "The right panel is now tabs: open Files, Terminal, Jobs, Info or Browser from the + menu, and links, jobs and files from the chat open their own tab. Every previewed file, PDFs included, gets a new tab.",
+        "While Mieru works, the step row shows an animated Mieru mark, a sheen on the title and the time running.",
+        "Finder-style sidebar with the window buttons and the Mieru mark inside it.",
+        "New installs start in a Mieru Workspace folder, and every session now runs in a workspace.",
+        "Fixed a crash when opening Settings before Mieru finished starting. API Key Set is now Settings.",
+        "Connection failures now log their cause for bug reports."
+      ],
+      "id": [
+        "Panel kanan kini berupa tab: buka Files, Terminal, Jobs, Info atau Browser lewat tombol +, dan link, job serta file dari chat membuka tabnya sendiri. Setiap preview file, termasuk PDF, mendapat tab baru.",
+        "Saat Mieru bekerja, baris langkah menampilkan logo Mieru beranimasi, teks berkilau dan waktu berjalan.",
+        "Sidebar kiri bergaya Finder dengan tombol jendela dan logo Mieru di dalamnya.",
+        "Pengguna baru mulai di folder Mieru Workspace, dan setiap sesi kini selalu berjalan di workspace.",
+        "Crash saat membuka Settings sebelum Mieru selesai dimuat sudah diperbaiki. API Key Set kini Settings.",
+        "Penyebab gagal koneksi kini dicatat untuk laporan bug."
+      ],
+      "jp": [
+        "右パネルがタブ式になりました。+ メニューから Files、Terminal、Jobs、Info、Browser を開けます。チャット内のリンク、ジョブ、ファイルはそれぞれ専用のタブで開き、プレビューしたファイル（PDF を含む）も新しいタブになります。",
+        "Mieru の作業中は、ステップ行にアニメーションする Mieru マーク、タイトルの光沢、経過時間が表示されます。",
+        "Finder 風のサイドバー。ウインドウボタンと Mieru マークがサイドバーの中に収まりました。",
+        "新規インストールでは Mieru Workspace フォルダから始まり、すべてのセッションがワークスペース内で動くようになりました。",
+        "Mieru の起動完了前に Settings を開くとクラッシュする問題を修正。API Key Set は Settings になりました。",
+        "接続失敗の原因が記録され、バグ報告に含まれるようになりました。"
+      ]
     }
   },
   {
@@ -42,9 +162,21 @@
     "sha256": "757b36e75925e661801df21b7c53652314e7923a9663c0fdc88f1e3c3c7b80ff",
     "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.3.1-macos.dmg",
     "notes": {
-      "en": ["The update window shows the progress of every stage: download, open the disk image, copy, check the signature.", "Cancel stays clickable until the update finishes, and every stage has a time limit.", "A failed update can be sent with Report Bug."],
-      "id": ["Jendela update menunjukkan progres setiap tahap: unduh, buka DMG, salin, cek tanda tangan.", "Tombol Cancel tetap bisa ditekan sampai selesai, dan setiap tahap punya batas waktu.", "Kegagalan update bisa dilaporkan lewat Report Bug."],
-      "jp": ["アップデート画面に各段階（ダウンロード、ディスクイメージを開く、コピー、署名の確認）の進行状況が表示されます。", "完了するまで Cancel を押せるようになり、各段階に制限時間が付きました。", "アップデートの失敗を Report Bug で報告できます。"]
+      "en": [
+        "The update window shows the progress of every stage: download, open the disk image, copy, check the signature.",
+        "Cancel stays clickable until the update finishes, and every stage has a time limit.",
+        "A failed update can be sent with Report Bug."
+      ],
+      "id": [
+        "Jendela update menunjukkan progres setiap tahap: unduh, buka DMG, salin, cek tanda tangan.",
+        "Tombol Cancel tetap bisa ditekan sampai selesai, dan setiap tahap punya batas waktu.",
+        "Kegagalan update bisa dilaporkan lewat Report Bug."
+      ],
+      "jp": [
+        "アップデート画面に各段階（ダウンロード、ディスクイメージを開く、コピー、署名の確認）の進行状況が表示されます。",
+        "完了するまで Cancel を押せるようになり、各段階に制限時間が付きました。",
+        "アップデートの失敗を Report Bug で報告できます。"
+      ]
     }
   },
   {
@@ -54,9 +186,21 @@
     "sha256": "eec5fbadf9dd17c016b54edf67a304dd5c616728763fab83789670ba52097d7c",
     "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.3.0-macos.dmg",
     "notes": {
-      "en": ["Thinking and tool steps fold into one summary line (\u201cRan 3 commands\u201d) that opens step by step.", "Connection errors no longer show twice and come with an explanation.", "Report Bug on errors, automatic crash reports, and Mieru \u203a Report a Problem."],
-      "id": ["Langkah thinking dan tool dilipat jadi satu baris ringkasan (\u201cRan 3 commands\u201d) yang bisa dibuka per langkah.", "Error koneksi tidak lagi muncul dua kali dan diberi penjelasan.", "Tombol Report Bug pada error, laporan crash otomatis, dan menu Mieru \u203a Report a Problem."],
-      "jp": ["思考とツールのステップが 1 行の要約（\u201cRan 3 commands\u201d）にまとまり、ステップごとに開けます。", "接続エラーが二重に表示されなくなり、説明が付きました。", "エラーに Report Bug ボタン、自動クラッシュレポート、Mieru \u203a Report a Problem メニューを追加。"]
+      "en": [
+        "Thinking and tool steps fold into one summary line (“Ran 3 commands”) that opens step by step.",
+        "Connection errors no longer show twice and come with an explanation.",
+        "Report Bug on errors, automatic crash reports, and Mieru › Report a Problem."
+      ],
+      "id": [
+        "Langkah thinking dan tool dilipat jadi satu baris ringkasan (“Ran 3 commands”) yang bisa dibuka per langkah.",
+        "Error koneksi tidak lagi muncul dua kali dan diberi penjelasan.",
+        "Tombol Report Bug pada error, laporan crash otomatis, dan menu Mieru › Report a Problem."
+      ],
+      "jp": [
+        "思考とツールのステップが 1 行の要約（“Ran 3 commands”）にまとまり、ステップごとに開けます。",
+        "接続エラーが二重に表示されなくなり、説明が付きました。",
+        "エラーに Report Bug ボタン、自動クラッシュレポート、Mieru › Report a Problem メニューを追加。"
+      ]
     }
   },
   {
@@ -64,9 +208,21 @@
     "date": "2026-12-18T05:00:00Z",
     "size": 106676053,
     "notes": {
-      "en": ["New name and icon: DeepSeek becomes Mieru.", "A native Swift interface with every Mieru Harness feature: sessions, workspaces, terminal, files, jobs, browser, plugins, scheduled tasks and settings.", "Colored code blocks; sidebars that animate and can be resized."],
-      "id": ["Nama dan ikon baru: DeepSeek menjadi Mieru.", "Antarmuka Swift native dengan semua fitur Mieru Harness: sesi, workspace, terminal, berkas, jobs, browser, plugin, tugas terjadwal dan pengaturan.", "Blok kode berwarna; sidebar beranimasi dan bisa diubah lebarnya."],
-      "jp": ["名前とアイコンを一新。DeepSeek は Mieru になりました。", "Mieru Harness の全機能（セッション、ワークスペース、ターミナル、ファイル、ジョブ、ブラウザ、プラグイン、スケジュールタスク、設定）を備えたネイティブ Swift インターフェース。", "コードブロックの色分け。アニメーションしサイズ変更できるサイドバー。"]
+      "en": [
+        "New name and icon: DeepSeek becomes Mieru.",
+        "A native Swift interface with every Mieru Harness feature: sessions, workspaces, terminal, files, jobs, browser, plugins, scheduled tasks and settings.",
+        "Colored code blocks; sidebars that animate and can be resized."
+      ],
+      "id": [
+        "Nama dan ikon baru: DeepSeek menjadi Mieru.",
+        "Antarmuka Swift native dengan semua fitur Mieru Harness: sesi, workspace, terminal, berkas, jobs, browser, plugin, tugas terjadwal dan pengaturan.",
+        "Blok kode berwarna; sidebar beranimasi dan bisa diubah lebarnya."
+      ],
+      "jp": [
+        "名前とアイコンを一新。DeepSeek は Mieru になりました。",
+        "Mieru Harness の全機能（セッション、ワークスペース、ターミナル、ファイル、ジョブ、ブラウザ、プラグイン、スケジュールタスク、設定）を備えたネイティブ Swift インターフェース。",
+        "コードブロックの色分け。アニメーションしサイズ変更できるサイドバー。"
+      ]
     }
   },
   {
@@ -75,9 +231,18 @@
     "size": 105181829,
     "name": "DeepSeek",
     "notes": {
-      "en": ["A fully native look, with no browser inside.", "The app no longer quits by itself when opened, and updates install from inside the app."],
-      "id": ["Tampilan baru yang sepenuhnya native, tanpa browser.", "Aplikasi tidak lagi menutup sendiri saat dibuka, dan pembaruan dipasang langsung dari dalam aplikasi."],
-      "jp": ["ブラウザを使わない、完全にネイティブな外観になりました。", "起動直後に終了してしまう問題を修正し、アップデートをアプリ内から入れられるようになりました。"]
+      "en": [
+        "A fully native look, with no browser inside.",
+        "The app no longer quits by itself when opened, and updates install from inside the app."
+      ],
+      "id": [
+        "Tampilan baru yang sepenuhnya native, tanpa browser.",
+        "Aplikasi tidak lagi menutup sendiri saat dibuka, dan pembaruan dipasang langsung dari dalam aplikasi."
+      ],
+      "jp": [
+        "ブラウザを使わない、完全にネイティブな外観になりました。",
+        "起動直後に終了してしまう問題を修正し、アップデートをアプリ内から入れられるようになりました。"
+      ]
     }
   }
 ]

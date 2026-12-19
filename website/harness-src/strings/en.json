@@ -1,81 +1,109 @@
 {
   "title": "Mieru Harness for macOS",
-  "desc": "Mieru is a native Mac app for DeepSeek Harness: sessions, workspaces, terminal, files and browser in one window. Swift and AppKit, Node.js included, runs on macOS 11 and later.",
+  "desc": "Mieru is a native Mac app for AI coding agents, made with Swift and an engine written in Rust. Sessions start in 0.03 seconds, an idle engine takes about 19 MB, and one universal app runs on macOS 11 Big Sur and later, Intel and Apple silicon.",
   "nav_label": "Page sections",
   "lang_label": "Language",
   "nav_features": "Features",
-  "nav_principles": "Principles",
   "nav_start": "Install",
   "nav_releases": "Releases",
   "get": "Download",
-
   "hero_label": "01 / Mieru Harness",
-  "h1": "Your harness, made visible.",
-  "lede": "<strong>Mieru</strong> is a native Mac app for DeepSeek Harness: sessions, workspaces, terminal, files and a browser in one window. Written in Swift and AppKit, with no Chromium inside and Node.js already bundled.",
+  "h1": "Light enough for any Mac.",
+  "lede": "<strong>Mieru</strong> is a native Mac app for AI coding agents, made with Swift and an engine written in Rust. Sessions start in 0.03 seconds, an idle engine takes about 19 MB, and one {dmg_mb} download runs on macOS 11 Big Sur and later, on Intel and Apple silicon.",
   "btn_install": "How to install",
   "note": "<b>Download once, and you’re done.</b> Later versions install from inside the app with Check for Updates, after a SHA-256 and signature check.",
   "cap": "見える · mieru · to be seen",
   "lens_hint": "Move your pointer",
-
-  "feat_label": "02 / Inside the window",
+  "feat_label": "04 / Inside the window",
   "feat_meta": "Eight parts, one app",
-  "feat_h2": "Every harness feature, drawn natively.",
-  "feat_intro": "Mieru runs the official <b>@deepseek-ai/dsh</b> core on 127.0.0.1 and talks to it through the same API as its web interface. The difference: every screen below is real AppKit.",
+  "feat_h2": "Everything 1.4 had, drawn natively.",
+  "feat_intro": "Mieru 1.5 runs the open-source <b>Ante</b> engine for every session and keeps everything 1.4 had: the same sessions, approvals, plans, settings and plugins. Every screen below is real AppKit.",
   "cards_data": [
-    {"top": "Sessions &amp; workspaces", "key": "⌘N",
-     "pre": "<b>▾ Mieru Workspace</b>               <i>+</i>\n    Fix the update window     2m\n  <span class=\"k\">  Sidebar like Finder      40m</span>\n    Crash on Settings          3h\n<b>▸ dsh-native</b>\n<b>▸ website</b>\n<i>  Search sessions…</i>",
-     "h3": "Sessions and workspaces", "p": "Create, rename, pin, fork, archive and search sessions. Each one runs in its own workspace folder.",
-     "tags": "<span>Pin</span><span>Fork</span><span>Archive</span>"},
-    {"top": "Folded steps", "key": "▸",
-     "pre": "<b>▾ Ran 3 commands, read 2 files</b>\n  ├ $ swift build           0.8s\n  ├ $ ./build.sh             41s\n  ├ read src/app.swift\n  ├ read src/panels.swift\n  └ <i>thinking  12 lines</i>\n<b>▸ Ran 1 command</b>",
-     "h3": "Steps that fold away", "p": "Thinking and tool calls in a turn show as one line. Open it to see each step, open a step to see its output.",
-     "tags": "<span>Thinking</span><span>Tool calls</span><span>Diff</span>"},
-    {"top": "Approvals", "key": "⏎",
-     "pre": "<i>Mieru wants to run:</i>\n\n  <b>$ rm -rf .build</b>\n\n<span class=\"k\"> Allow Once ⏎ </span>   Reject ⎋\n\n<i>Plan: 4 steps  ·  Review</i>",
-     "h3": "Permission before action", "p": "Allow Once with Return, Reject with Esc. Review a plan before it runs, and answer multiple-choice questions in place.",
-     "tags": "<span>Approval</span><span>Plan review</span>"},
-    {"top": "Composer", "key": "/",
-     "pre": "<b>fix @src/updater.swift</b>\n<b>then run /test</b>▍\n\n\n\n<i>+  Access: Ask   Agent   Model ▾</i>   <span class=\"k\"> ↑ </span>",
-     "h3": "The prompt box", "p": "Attach images and files, run commands with <b>/</b>, reference files with <b>@</b>, then pick the access mode, model and reasoning effort.",
-     "tags": "<span>@ files</span><span>/ commands</span><span>Images</span>"},
-    {"top": "Right panel", "key": "⌘B",
-     "pre": "<span class=\"k\"> Files </span> Terminal  Info  <span class=\"k\"> spec.pdf × </span>  <b>+</b>\n\n<b>▾ src</b>\n    app.swift\n    <b>panels.swift</b>\n    updater.swift\n<b>▸ assets</b>\n  README.md",
-     "h3": "Tabs for everything", "p": "Open Files, Terminal, Jobs, Info or Browser as tabs from the + menu. Every file you preview, PDF and Office included, gets its own tab.",
-     "tags": "<span>Tabs</span><span>PDF</span><span>Office</span>"},
-    {"top": "Terminal", "key": "$",
-     "pre": "<i>~/Documents/Mieru Workspace</i>\n<b>$ npm test</b>\n\n  ✓ 42 passed   (1.9s)\n\n<b>$ git status --short</b>\n M src/app.swift\n<b>$</b> ▍",
-     "h3": "A terminal beside the chat", "p": "A real terminal in the same workspace as the session, so you can try the agent’s work without switching apps.",
-     "tags": "<span>Shell</span><span>Workspace</span>"},
-    {"top": "Browser", "key": "⌘T",
-     "pre": "<span class=\"k\"> localhost:5173 </span>  docs   <i>+</i>\n<i>‹  ›  ⟳</i>   <b>http://localhost:5173/</b>\n┌──────────────────────────────┐\n│                              │\n│   links from the chat open   │\n│   here, not in Safari        │\n└──────────────────────────────┘",
-     "h3": "A browser with tabs", "p": "Links from the chat open in the right panel with tabs, Back, Forward and Reload. One click sends a page to your main browser.",
-     "tags": "<span>Tabs</span><span>Preview</span>"},
-    {"top": "Updates &amp; reports", "key": "↻",
-     "pre": "<b>A new Mieru is available</b>\n\nDownloading <b>███████████</b><i>░░░░</i>  75%\n<i>80 MB of 107 MB · 14 s</i>\n                        <span class=\"k\"> Cancel </span>\n\n<i>Failed? </i><b>Report Bug</b><i> sends the log</i>",
-     "h3": "Updates and Report Bug", "p": "Every stage of an update shows its progress and can be cancelled. Failures in the chat have a Report Bug button that never sends your conversation, user name or API keys.",
-     "tags": "<span>SHA-256</span><span>codesign</span><span>Crash reports</span>"}
+    {
+      "top": "Sessions &amp; workspaces",
+      "key": "⌘N",
+      "pre": "<b>▾ Mieru Workspace</b>               <i>+</i>\n    Fix the update window     2m\n  <span class=\"k\">  Sidebar like Finder      40m</span>\n    Crash on Settings          3h\n<b>▸ my-app</b>\n<b>▸ website</b>\n<i>  Search sessions…</i>",
+      "h3": "Sessions and workspaces",
+      "p": "Create, rename, pin, fork, archive and search sessions. Each one runs in its own workspace folder.",
+      "tags": "<span>Pin</span><span>Fork</span><span>Archive</span>"
+    },
+    {
+      "top": "Folded steps",
+      "key": "▸",
+      "pre": "<b>▾ Ran 3 commands, read 2 files</b>\n  ├ $ swift build           0.8s\n  ├ $ ./build.sh             41s\n  ├ read src/app.swift\n  ├ read src/panels.swift\n  └ <i>thinking  12 lines</i>\n<b>▸ Ran 1 command</b>",
+      "h3": "Steps that fold away",
+      "p": "Thinking and tool calls in a turn show as one line. Open it to see each step, open a step to see its output.",
+      "tags": "<span>Thinking</span><span>Tool calls</span><span>Diff</span>"
+    },
+    {
+      "top": "Approvals",
+      "key": "⏎",
+      "pre": "<i>Mieru wants to run:</i>\n\n  <b>$ rm -rf .build</b>\n\n<span class=\"k\"> Allow Once ⏎ </span>   Reject ⎋\n\n<i>Plan: 4 steps  ·  Review</i>",
+      "h3": "Permission before action",
+      "p": "Allow Once with Return, Reject with Esc. Review a plan before it runs, and answer multiple-choice questions in place.",
+      "tags": "<span>Approval</span><span>Plan review</span>"
+    },
+    {
+      "top": "Composer",
+      "key": "/",
+      "pre": "<b>fix @src/updater.swift</b>\n<b>then run /test</b>▍\n\n\n\n<i>+  Access: Ask   Agent   Model ▾</i>   <span class=\"k\"> ↑ </span>",
+      "h3": "The prompt box",
+      "p": "Attach images and files, run commands with <b>/</b>, reference files with <b>@</b>, then pick the access mode, model and reasoning effort.",
+      "tags": "<span>@ files</span><span>/ commands</span><span>Images</span>"
+    },
+    {
+      "top": "Right panel",
+      "key": "⌘B",
+      "pre": "<span class=\"k\"> Files </span> Terminal  Info  <span class=\"k\"> spec.pdf × </span>  <b>+</b>\n\n<b>▾ src</b>\n    app.swift\n    <b>panels.swift</b>\n    updater.swift\n<b>▸ assets</b>\n  README.md",
+      "h3": "Tabs for everything",
+      "p": "Open Files, Terminal, Jobs, Info or Browser as tabs from the + menu. Every file you preview, PDF and Office included, gets its own tab.",
+      "tags": "<span>Tabs</span><span>PDF</span><span>Office</span>"
+    },
+    {
+      "top": "Terminal",
+      "key": "$",
+      "pre": "<i>~/Documents/Mieru Workspace</i>\n<b>$ npm test</b>\n\n  ✓ 42 passed   (1.9s)\n\n<b>$ git status --short</b>\n M src/app.swift\n<b>$</b> ▍",
+      "h3": "A terminal beside the chat",
+      "p": "A real terminal in the same workspace as the session, so you can try the agent’s work without switching apps.",
+      "tags": "<span>Shell</span><span>Workspace</span>"
+    },
+    {
+      "top": "Browser",
+      "key": "⌘T",
+      "pre": "<span class=\"k\"> localhost:5173 </span>  docs   <i>+</i>\n<i>‹  ›  ⟳</i>   <b>http://localhost:5173/</b>\n┌──────────────────────────────┐\n│                              │\n│   links from the chat open   │\n│   here, not in Safari        │\n└──────────────────────────────┘",
+      "h3": "A browser with tabs",
+      "p": "Links from the chat open in the right panel with tabs, Back, Forward and Reload. One click sends a page to your main browser.",
+      "tags": "<span>Tabs</span><span>Preview</span>"
+    },
+    {
+      "top": "Updates &amp; reports",
+      "key": "↻",
+      "pre": "<b>A new Mieru is available</b>\n\nDownloading <b>███████████</b><i>░░░░</i>  75%\n<i>80 MB of {dmg_mb} · 14 s</i>\n                        <span class=\"k\"> Cancel </span>\n\n<i>Failed? </i><b>Report Bug</b><i> sends the log</i>",
+      "h3": "Updates and Report Bug",
+      "p": "Every stage of an update shows its progress and can be cancelled. Failures in the chat have a Report Bug button that never sends your conversation, user name or API keys.",
+      "tags": "<span>SHA-256</span><span>codesign</span><span>Crash reports</span>"
+    }
   ],
-
-  "pr_label": "03 / Principles",
-  "pr_meta": "In every release",
-  "pr_h2": "Built like an ordinary Mac app.",
-  "pr_p": "Not a web page in a wrapper. Mieru opens fast, follows the system’s light and dark appearance, and keeps running on Macs that no longer get the newest macOS.",
-  "principles_data": [
-    ["Native, not web", "Swift, AppKit, WebKit and PDFKit. No Electron, and no Chromium installed alongside."],
-    ["The official core, unchanged", "Mieru runs <code>@deepseek-ai/dsh</code> as it ships and talks to it over the same RPC, WebSocket streams and events as its web interface."],
-    ["Node.js inside", "Node 22 comes bundled for Apple silicon and Intel. No Homebrew, nvm or terminal needed to install."],
-    ["Runs on older Macs", "macOS 11 Big Sur and later, Monterey on Intel MacBook Pros included. One universal disk image for both."],
-    ["Updates you can check", "Every release has a SHA-256 in the feed. The app refuses a disk image that does not match and checks its signature before installing."]
-  ],
-
   "st_label": "05 / Install",
   "st_meta": "About two minutes",
   "st_h2": "How to install Mieru",
   "steps_data": [
-    ["Download the disk image", "One file for Apple silicon and Intel, about <span data-size>107 MB</span>."],
-    ["Drag it to Applications", "Open the disk image and drag Mieru into Applications. Node.js and the harness are already inside."],
-    ["Allow it once", "Mieru is not notarized by Apple yet, so macOS blocks the first launch. Open System Settings, Privacy &amp; Security, and choose Open Anyway."],
-    ["Sign in or add an API key", "Sign in with your DeepSeek account or paste an API key in Settings. Your first session runs in <code>~/Documents/Mieru Workspace</code>."]
+    [
+      "Download the disk image",
+      "One file for Apple silicon and Intel, about <span data-size>{dmg_mb}</span>."
+    ],
+    [
+      "Drag it to Applications",
+      "Open the disk image and drag Mieru into Applications. The Ante engine is already inside."
+    ],
+    [
+      "Allow it once",
+      "Mieru is not notarized by Apple yet, so macOS blocks the first launch. Open System Settings, Privacy &amp; Security, and choose Open Anyway."
+    ],
+    [
+      "Add your API key",
+      "Paste your DeepSeek API key in Settings, or sign in to Antix. Coming from 1.4, enter the key once more. Your first session runs in <code>~/Documents/Mieru Workspace</code>."
+    ]
   ],
   "rel_h3": "What’s new in {v}",
   "f_system": "System",
@@ -83,10 +111,8 @@
   "f_arch": "Architecture",
   "gh_view": "View on GitHub",
   "rel_all": "All releases",
-
   "credit": "Made by <a href=\"https://ruzman.my.id\">Ruzman</a>. Find more on <a href=\"https://github.com/rnlyone\">GitHub</a>.",
-  "disclaimer": "An unofficial project, not affiliated with DeepSeek. Mieru runs the official <code>@deepseek-ai/dsh</code> core (MIT).",
-
+  "disclaimer": "An unofficial project, not affiliated with DeepSeek or Antigma Labs. Mieru 1.5 runs the open-source <a href=\"https://github.com/AntigmaLabs/ante\">Ante</a> engine (Apache 2.0).",
   "r_title": "Mieru releases",
   "r_desc": "Every Mieru for macOS release: what changed, when, the download and its SHA-256.",
   "r_label": "Releases",
@@ -97,7 +123,6 @@
   "r_dl": "Download",
   "r_gone": "No longer on the server",
   "r_as": "released as {name}",
-
   "download": "Download Mieru {v}",
   "version": "Version {v}",
   "min": "macOS {m} or later",
@@ -107,13 +132,50 @@
   "copy": "Copy",
   "copied": "Copied",
   "touch": "Touch and drag",
-  "nav_old": "Older Macs",
+  "nav_old": "Compatibility",
   "nav_ent": "Enterprise",
-  "old_label": "04 / Older Macs",
+  "old_label": "03 / Compatibility",
   "old_meta": "macOS 11 Big Sur and later",
-  "old_h2": "Keep your Mac. Keep its protections on.",
-  "old_p": "Mieru is light: a native app, not a web page in a bundled browser. It brings a current AI coding agent to the macOS your Mac already runs, so there is no reason to force a newer macOS onto it.",
-  "old_data": [["Light and native", "AppKit draws the interface, the way macOS draws its own apps. No Electron and no Chromium, so it stays quick on a dual-core Intel MacBook."], ["Big Sur, Monterey and up", "macOS 11 and later, Intel and Apple silicon, from one universal DMG. Tested on an Intel MacBook Pro with Monterey."], ["No OpenCore Legacy Patcher needed", "Patching a newer macOS onto an unsupported Mac means turning off parts of System Integrity Protection and library validation, loading drivers Apple never signed for it, and waiting on volunteers after every update. Staying on the last macOS Apple made for your Mac keeps those protections switched on."], ["A whole fleet of older Macs?", "Schools and offices with Macs that stopped getting upgrades can run Mieru across all of them. <a href=\"{{ent_url}}\">Tell us about your setup</a>."]],
+  "old_h2": "Keep your Mac. Keep your setup.",
+  "old_p": "Mieru brings a current AI coding agent to the macOS your Mac already runs, on Intel and Apple silicon alike, with the models, skills and tools you already use.",
+  "old_data": [
+    [
+      "macOS 11 Big Sur and later",
+      "Big Sur, Monterey, Ventura and newer. Tested on an Intel MacBook Pro running Monterey."
+    ],
+    [
+      "Intel and Apple silicon",
+      "One universal app and one {dmg_mb} disk image for both, with Ante running natively on each."
+    ],
+    [
+      "Nothing else to install",
+      "No Node.js, Homebrew or terminal setup, and no Electron or Chromium. AppKit draws every screen, so it stays quick on a dual-core Intel MacBook."
+    ],
+    [
+      "Many model providers",
+      "DeepSeek V4.1 Flash and V4 Pro with Off, High and Max thinking, plus Anthropic, OpenAI, Gemini, OpenRouter, Qwen, xAI, Z.ai, MiniMax and any OpenAI-compatible endpoint."
+    ],
+    [
+      "Skills and MCP servers",
+      "Install skills from a folder, git or npm, and MCP servers from JSON. Skills you already keep for Claude Code are found as well."
+    ],
+    [
+      "Everything from 1.4",
+      "The same windows, access modes, Plan mode, approvals and shortcuts. After updating from 1.4, enter your API key once more."
+    ],
+    [
+      "No OpenCore Legacy Patcher needed",
+      "Patching a newer macOS onto an unsupported Mac means turning off parts of System Integrity Protection and library validation, and loading drivers Apple never signed for it. Staying on the last macOS Apple made for your Mac keeps those protections on."
+    ],
+    [
+      "Updates you can check",
+      "Every release has a SHA-256 in the feed. The app refuses a disk image that does not match and checks its signature before installing."
+    ],
+    [
+      "A whole fleet of older Macs?",
+      "Schools and offices with Macs that stopped getting upgrades can run Mieru across all of them. <a href=\"{{ent_url}}\">Tell us about your setup</a>."
+    ]
+  ],
   "ent_title": "Mieru for teams and organisations",
   "ent_desc": "Ask about Mieru for your organisation: fleet deployment, older Macs, preset providers and models, custom plugins and support.",
   "ent_label": "Enterprise",
@@ -121,21 +183,110 @@
   "ent_h1": "Mieru for your whole organisation.",
   "ent_lede": "Roll Mieru out to many Macs, including older ones that no longer get macOS upgrades. Tell us what you need and we will reply by e-mail.",
   "ent_offer_h": "What we can help with",
-  "ent_offer": [["Fleet deployment", "One universal DMG for Intel and Apple silicon, ready for MDM or a script."], ["Older Macs", "macOS 11 and later, without OpenCore Legacy Patcher and without turning protections off."], ["Providers and models", "Your own model providers, keys and default models, set up the same on every Mac."], ["Plugins and support", "Plugins for your tools and workflows, and help getting your team started."]],
+  "ent_offer": [
+    [
+      "Fleet deployment",
+      "One universal DMG for Intel and Apple silicon, ready for MDM or a script."
+    ],
+    [
+      "Older Macs",
+      "macOS 11 and later, without OpenCore Legacy Patcher and without turning protections off."
+    ],
+    [
+      "Providers and models",
+      "Your own model providers, keys and default models, set up the same on every Mac."
+    ],
+    [
+      "Plugins and support",
+      "Plugins for your tools and workflows, and help getting your team started."
+    ]
+  ],
   "f_org": "Organisation",
   "f_name": "Your name",
   "f_email": "Work e-mail",
   "f_macs": "Number of Macs",
-  "f_macs_opts": ["1–10", "11–50", "51–200", "More than 200"],
+  "f_macs_opts": [
+    "1–10",
+    "11–50",
+    "51–200",
+    "More than 200"
+  ],
   "f_os": "Oldest macOS in use",
-  "f_os_opts": ["macOS 11 Big Sur", "macOS 12 Monterey", "macOS 13 Ventura", "macOS 14 or later", "Not sure"],
+  "f_os_opts": [
+    "macOS 11 Big Sur",
+    "macOS 12 Monterey",
+    "macOS 13 Ventura",
+    "macOS 14 or later",
+    "Not sure"
+  ],
   "f_needs": "What you need",
-  "f_needs_opts": ["Fleet deployment", "Older Macs", "Providers and models", "Custom plugins", "Support and training"],
+  "f_needs_opts": [
+    "Fleet deployment",
+    "Older Macs",
+    "Providers and models",
+    "Custom plugins",
+    "Support and training"
+  ],
   "f_msg": "Anything else",
   "f_msg_ph": "Your setup, timeline, questions…",
   "f_send": "Send request",
   "f_sending": "Sending…",
   "f_ok": "Thank you. Your request has arrived; we will reply by e-mail.",
   "f_err": "It could not be sent. Check your connection and try again.",
-  "f_privacy": "We use what you send only to answer this request. It is not shared and not used for marketing."
+  "f_privacy": "We use what you send only to answer this request. It is not shared and not used for marketing.",
+  "nav_perf": "Performance",
+  "pf_gain_x": "{n}× smaller",
+  "hero_head": "Swift · AppKit · Ante",
+  "hero_new": "See the numbers: Mieru 1.4.1 against 1.5",
+  "pf_label": "02 / Performance",
+  "pf_meta": "Mieru 1.4.1 against 1.5 Preview",
+  "pf_h2": "The same app, on a lighter engine.",
+  "pf_intro": "Mieru 1.5 moves to <b>Ante</b>, an open-source agent engine written in Rust, in place of the Node.js engine 1.4 used. The windows, settings and shortcuts stay the same; what changed is how quickly it starts and how little it takes.",
+  "pf_old": "1.4.1",
+  "pf_new": "1.5",
+  "pf_data": [
+    [
+      "Engine ready",
+      "52× faster",
+      "1.30 s",
+      "0.025 s",
+      "From starting the engine to the first session being ready."
+    ],
+    [
+      "Engine memory at rest",
+      "9× less",
+      "167 MB",
+      "19 MB",
+      "Each session runs its own engine and stops when idle. Five sessions open at once used 71 MB together."
+    ],
+    [
+      "On disk after first launch",
+      "{disk_gain}",
+      "792 MB",
+      "{app_mb}",
+      "1.4.1 is 258 MB and downloads another 534 MB of engine packages the first time it opens. 1.5 downloads nothing more."
+    ],
+    [
+      "Download",
+      "{dmg_gain}",
+      "109 MB",
+      "{dmg_mb}",
+      "The disk image, one file for Apple silicon and Intel."
+    ],
+    [
+      "A turn that runs a command",
+      "28% quicker",
+      "335 ms",
+      "240 ms",
+      "Time spent by the engine, with the model's own time the same for both. With the real DeepSeek a reply takes seconds, so you will notice this less."
+    ],
+    [
+      "Sent to the model each turn",
+      "2.2× less",
+      "86.7 KB",
+      "38.8 KB",
+      "The instructions and tool list sent at the start of a turn. Less to send means fewer tokens to pay for."
+    ]
+  ],
+  "pf_method": "Measured in December 2026 on an Apple M1 Mac with 8 GB of memory, macOS 26.2. Both engines answered the same local stand-in for DeepSeek, with the same replies and pauses, so network and model speed are left out. Each figure is the median of five runs."
 }

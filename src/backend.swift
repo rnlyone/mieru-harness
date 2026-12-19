@@ -1,0 +1,1462 @@
+// The backend: answers every call and stream the windows make (dshapi.swift), inside the app.
+//
+//   Workspaces, pins, archive, feedback, titles   Mieru's own JSON files (mieruDataDir)
+//   Sessions                                       Ante: ANTE_HOME/sessions/<id>/{meta.json,events.jsonl}
+//   A session's log                                read from events.jsonl, then live from its Ante process
+//   Files, terminals, jobs, office previews        services.swift
+//   Automation tasks                               schedules.swift (and the Mieru MCP server Ante calls)
+
+import AppKit
+
+/// Mieru's own data: workspaces, feedback, schedules, uploads.
+func mieruDataDir() -> String { ProcessInfo.processInfo.environment["MIERU_DATA"] ?? appSupportDir() + "/data" }
+
+enum JSONFile {
+    static func read(_ path: String) -> Any? {
+        (try? Data(contentsOf: URL(fileURLWithPath: path))).flatMap { try? JSONSerialization.jsonObject(with: $0, options: [.fragmentsAllowed]) }
+    }
+    static func write(_ path: String, _ v: Any) {
+        try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        guard let d = try? JSONSerialization.data(withJSONObject: v, options: [.prettyPrinted, .sortedKeys]) else { return }
+        try? d.write(to: URL(fileURLWithPath: path), options: .atomic)
+    }
+}
+
+/// The backend's preferences: the app's own, or a throwaway set in --backend-test.
+var mieruDefaults = UserDefaults.standard
+
+func nowMs() -> Double { Date().timeIntervalSince1970 * 1000 }
+
+/// Access values are Ante's permission modes.
+enum Access {
+    static let ask = "strict", auto = "auto", full = "yolo"
+    static let all = [ask, auto, full]
+    /// The names dsh 1.4 used, which the window shows: Read Only, Workspace Write, Full Access.
+    static let dshValues = ["read-only", "workspace-write", "danger-full-access"]
+    static func dsh(_ v: String) -> String {
+        switch normalize(v) {
+        case ask: return "read-only"
+        case full: return "danger-full-access"
+        default: return "workspace-write"
+        }
+    }
+    static func normalize(_ v: String?) -> String? {
+        switch v {
+        case "read-only", "strict": return ask
+        case "workspace-write", "auto": return auto
+        case "danger-full-access", "yolo", "full": return full
+        default: return nil
+        }
+    }
+}
+
+final class Backend {
+    let data = mieruDataDir()
+    private(set) var hosts: [String: SessionHost] = [:]
+    let services: Services
+    private(set) var schedules: Schedules!
+
+    private var eventStreams: [RemoteStream] = []
+    private var workspaceStreams: [RemoteStream] = []
+    private var controlStreams: [RemoteStream] = []
+    private var accountStreams: [RemoteStream] = []
+    private var waterfalls: [(id: String, frame: J, reply: (Any?) -> Void)] = []
+
+    // Workspaces
+    private var workspaces: [J] = []          // {workspaceId, path, title}
+    private var archived: [String] = []
+    private var pinned: [String] = []
+    private var sessionWorkspace: [String: String] = [:]
+    private var titles: [String: String] = [:]
+    private var chapters: [String: [J]] = [:]
+    /// Saved sessions, from their meta.json.
+    private var disk: [String: J] = [:]
+    private var uploads: [String: (path: String, name: String)] = [:]
+    /// Provider sign-ins Ante holds ("antix").
+    private(set) var signedIn = Set<String>()
+    private var signIn: Process?
+    private(set) var signInState = "idle"
+    private var signInProvider = "antix"
+    lazy var compat = Compat(self)
+    private(set) var lastSkills: [J] = []
+    var defaultAccess: String {
+        get { Access.normalize(mieruDefaults.string(forKey: "defaultAccess")) ?? Access.auto }
+        set { mieruDefaults.set(newValue, forKey: "defaultAccess") }
+    }
+    var defaultModel: (provider: String, model: String, effort: String?) {
+        get {
+            let d = mieruDefaults
+            return (d.string(forKey: "defaultProvider") ?? "deepseek", d.string(forKey: "defaultModel") ?? "deepseek-flash", d.string(forKey: "defaultEffort"))
+        }
+        set {
+            let d = mieruDefaults
+            d.set(newValue.provider, forKey: "defaultProvider")
+            d.set(newValue.model, forKey: "defaultModel")
+            d.set(newValue.effort, forKey: "defaultEffort")
+        }
+    }
+
+    init() {
+        services = Services()
+        try? FileManager.default.createDirectory(atPath: data, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(atPath: AnteEngine.home(), withIntermediateDirectories: true)
+        let w = JSONFile.read(data + "/workspaces.json") as? J ?? [:]
+        workspaces = w.objs("items")
+        archived = w.strs("archived")
+        pinned = w.strs("pinned")
+        sessionWorkspace = w["sessionWorkspace"] as? [String: String] ?? [:]
+        titles = w["titles"] as? [String: String] ?? [:]
+        chapters = w["chapters"] as? [String: [J]] ?? [:]
+        services.backend = self
+        schedules = Schedules(backend: self)
+        scanDisk()
+        writeMCPConfig()
+        _ = compat   // catalog.json before anything reads the catalog
+        refreshSignIns()
+    }
+
+    private func save() {
+        JSONFile.write(data + "/workspaces.json", ["items": workspaces, "archived": archived, "pinned": pinned,
+                                                   "sessionWorkspace": sessionWorkspace, "titles": titles, "chapters": chapters] as J)
+    }
+
+    // -- saved sessions ---------------------------------------------------------------
+
+    var sessionsDir: String { AnteEngine.home() + "/sessions" }
+
+    func scanDisk() {
+        var found: [String: J] = [:]
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: sessionsDir)) ?? [] where name.hasPrefix("ses_") {
+            if let m = JSONFile.read(sessionsDir + "/" + name + "/meta.json") as? J { found[name] = m }
+        }
+        disk = found
+        // Every saved session belongs to a workspace: its own, or the one for its folder.
+        var changed = false
+        for (id, m) in disk where sessionWorkspace[id] == nil {
+            guard let dir = m.str("dir") else { continue }
+            sessionWorkspace[id] = workspaceId(forPath: dir, create: true)
+            changed = true
+        }
+        if changed { save() }
+    }
+
+    func cwd(of session: String) -> String? {
+        if let h = hosts[session] { return h.cwd }
+        if let d = disk[session]?.str("dir") { return d }
+        if let w = sessionWorkspace[session], let p = workspaces.first(where: { $0.str("workspaceId") == w })?.str("path") { return p }
+        return nil
+    }
+
+    /// A session or workspace id, as the file panel names its scope.
+    func scopePath(_ scope: String?) -> String? {
+        guard let s = scope else { return nil }
+        if let c = cwd(of: s) { return c }
+        return workspaces.first { $0.str("workspaceId") == s }?.str("path")
+    }
+
+    func host(_ id: String) -> SessionHost? {
+        if let h = hosts[id] { return h }
+        guard let m = disk[id] else { return nil }
+        let h = SessionHost(backend: self, id: id, cwd: m.str("dir") ?? NSHomeDirectory(), meta: m)
+        hosts[id] = h
+        return h
+    }
+
+    func title(_ id: String) -> String {
+        if let t = titles[id], !t.isEmpty { return t }
+        if let h = hosts[id], let t = h.title, !t.isEmpty { return t }
+        if let m = disk[id] {
+            if let t = m.str("title"), !t.isEmpty { return t }
+            if let f = m.str("first_user_message"), !f.isEmpty { return String(f.prefix(80)) }
+        }
+        return ""
+    }
+
+    private func summary(_ id: String) -> J {
+        let h = hosts[id]
+        let m = disk[id] ?? [:]
+        let updated = h?.updatedAt ?? AnteEngine.time(m.str("last_active_time") ?? m.str("started_time"))
+        var s: J = ["sessionId": id, "updatedAt": updated, "running": h?.running ?? false,
+                    "blank": h?.blank ?? (disk[id] == nil), "cwd": cwd(of: id) ?? "", "origin": "user"]
+        s["projections"] = ["values": projections(id)] as J
+        return s
+    }
+
+    func projections(_ id: String) -> J {
+        var v: J = hosts[id]?.projections ?? [:]
+        let m = disk[id] ?? [:]
+        let t = title(id)
+        if !t.isEmpty { v["title"] = t }
+        if v["workingDirectory"] == nil, let c = cwd(of: id) { v["workingDirectory"] = c }
+        if v["modelSelection"] == nil, let p = m.str("provider"), let mo = m.str("model") {
+            v["modelSelection"] = ["lastUsed": ["provider": p, "model": mo] as J] as J
+        }
+        if v["tokenUsage"] == nil, let u = m.obj("usage") {
+            let input = u.num("input_tokens") ?? 0, read = u.num("cache_read_tokens") ?? 0
+            v["tokenUsage"] = ["uncachedInputTokens": max(0, input - read), "cacheReadTokens": read,
+                               "cacheWriteTokens": u.num("cache_write_tokens") ?? 0, "outputTokens": u.num("output_tokens") ?? 0] as J
+        }
+        if v["permissions"] == nil { v["permissions"] = ["currentValue": Access.dsh(hosts[id]?.access ?? defaultAccess)] as J }
+        if v["agentPreset"] == nil { v["agentPreset"] = hosts[id]?.inPlanMode == true ? "plan" : "standard" }
+        if let c = chapters[id], !c.isEmpty { v["chapters"] = c }
+        return v
+    }
+
+    // -- broadcasting -----------------------------------------------------------------
+
+    func emit(_ event: String, _ args: Any) {
+        for s in eventStreams { s.push(["type": "emit", "event": event, "args": args] as J) }
+    }
+
+    /// A question the window must answer (approval/request); kept until it is answered.
+    func ask(_ event: String, agent: String, request: J, reply: @escaping (Any?) -> Void) -> String {
+        let id = "ev_" + ULID.make()
+        let frame: J = ["type": "waterfall", "eventId": id, "event": event, "agentId": agent, "request": request]
+        waterfalls.append((id, frame, reply))
+        for s in eventStreams { s.push(frame) }
+        return id
+    }
+
+    func dropAsks(agent: String) {
+        waterfalls.removeAll { $0.frame.str("agentId") == agent }
+        emit("approval/withdrawn", [agent])
+    }
+
+    func projection(_ session: String, _ key: String, _ value: Any?) {
+        for s in controlStreams { s.push(["type": "projection", "sessionId": session, "key": key, "value": value ?? NSNull()] as J) }
+    }
+
+    func sessionChanged(_ id: String, running: Bool) {
+        emit("api-session/status", [id, running])
+    }
+
+    private func workspaceFrame() -> J {
+        let known = Set(disk.keys).union(hosts.filter { !$0.value.isDraft }.keys)
+        let items: [J] = workspaces.map { w in
+            var x = w
+            let wid = w.str("workspaceId") ?? ""
+            x["sessionIds"] = known.filter { sessionWorkspace[$0] == wid }.sorted()
+            return x
+        }
+        return ["type": "baseline", "value": ["items": items, "archivedSessionIds": archived, "pinnedSessionIds": pinned] as J]
+    }
+
+    func workspacesChanged() {
+        save()
+        let f = workspaceFrame()
+        for s in workspaceStreams { s.push(f) }
+    }
+
+    private func accountFrame() -> J {
+        let anyKey = !Keys.all().isEmpty
+        var status = signedIn.isEmpty && !anyKey ? "signed-out" : "credential-stored"
+        if signInState == "pending" { status = "pending" }
+        var f: J = ["status": status, "signedIn": Array(signedIn).sorted(), "keys": Array(Keys.all().keys).sorted(),
+                    // The Account page: the Antix sign-in alone.
+                    "accountStatus": signedIn.contains("antix") ? "credential-stored" : "signed-out"]
+        if signInState == "pending" { f["attempt"] = ["id": signInProvider, "phase": "waiting-browser"] as J }
+        if Keys.get("DEEPSEEK_API_KEY") != nil {
+            f["links"] = ["usageUrl": "https://platform.deepseek.com/usage", "topUpUrl": "https://platform.deepseek.com/top_up"] as J
+        }
+        return f
+    }
+
+    func accountChanged() {
+        let f = accountFrame()
+        for s in accountStreams { s.push(f) }
+        emit("credentials/record-updated", [])
+    }
+
+    // -- workspaces ------------------------------------------------------------------
+
+    @discardableResult
+    func workspaceId(forPath path: String, create: Bool) -> String? {
+        let std = (path as NSString).standardizingPath
+        if let w = workspaces.first(where: { ($0.str("path").map { ($0 as NSString).standardizingPath }) == std }) { return w.str("workspaceId") }
+        guard create else { return nil }
+        let id = "wsp_" + ULID.make()
+        workspaces.append(["workspaceId": id, "path": std, "title": (std as NSString).lastPathComponent])
+        return id
+    }
+
+    // -- calls ------------------------------------------------------------------------
+
+    func call(_ method: String, _ args: J, _ done: @escaping (Result<Any, APIError>) -> Void) {
+        let req = args.obj("request") ?? args
+        let ok: (Any) -> Void = { done(.success($0)) }
+        let fail: (String, String) -> Void = { done(.failure(APIError(code: $0, message: $1))) }
+        func needHost(_ id: String?) -> SessionHost? {
+            guard let id = id, let h = host(id) else { fail("session-not-found", "This session no longer exists."); return nil }
+            return h
+        }
+
+        switch method {
+        // Events
+        case "$events/result":
+            let eid = args.str("eventId") ?? ""
+            guard let i = waterfalls.firstIndex(where: { $0.id == eid }) else { ok([:] as J); return }
+            let outcome = args.obj("outcome") ?? [:]
+            if outcome.str("kind") == "result" {
+                let w = waterfalls.remove(at: i)
+                w.reply(outcome["value"])
+            }
+            ok([:] as J)
+
+        // Workspaces
+        case "workspace/create":
+            guard let path = req.str("path") else { fail("bad-request", "No folder given."); return }
+            try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+            let id = workspaceId(forPath: path, create: true)
+            workspacesChanged()
+            ok(["workspaceId": id ?? ""] as J)
+        case "workspace/rename":
+            if let i = workspaces.firstIndex(where: { $0.str("workspaceId") == req.str("workspaceId") }) { workspaces[i]["title"] = req.str("title") ?? "" }
+            workspacesChanged(); ok([:] as J)
+        case "workspace/insertBefore":
+            guard let i = workspaces.firstIndex(where: { $0.str("workspaceId") == req.str("workspaceId") }) else { ok([:] as J); return }
+            let w = workspaces.remove(at: i)
+            if let b = req.str("beforeWorkspaceId"), let j = workspaces.firstIndex(where: { $0.str("workspaceId") == b }) { workspaces.insert(w, at: j) } else { workspaces.append(w) }
+            workspacesChanged(); ok([:] as J)
+        case "workspace/delete":
+            let wid = req.str("workspaceId") ?? ""
+            workspaces.removeAll { $0.str("workspaceId") == wid }
+            for (sid, w) in sessionWorkspace where w == wid { sessionWorkspace[sid] = "-" }
+            workspacesChanged(); ok([:] as J)
+        case "workspace/pinSession", "workspace/unpinSession":
+            let sid = req.str("sessionId") ?? ""
+            pinned.removeAll { $0 == sid }
+            if method == "workspace/pinSession" { pinned.insert(sid, at: 0) }
+            workspacesChanged(); ok([:] as J)
+        case "workspace/archiveSession", "workspace/unarchiveSession":
+            let sid = req.str("sessionId") ?? ""
+            archived.removeAll { $0 == sid }
+            if method == "workspace/archiveSession" { archived.append(sid); hosts[sid]?.idleStop() }
+            workspacesChanged(); ok([:] as J)
+
+        // Sessions
+        case "session/list":
+            scanDisk()
+            let ids = Set(disk.keys).union(hosts.filter { !$0.value.isDraft }.keys)
+            ok(["items": ids.map { summary($0) }] as J)
+        case "session/create":
+            let wid = req.str("workspaceId") ?? ""
+            guard let path = workspaces.first(where: { $0.str("workspaceId") == wid })?.str("path") else { fail("not-found", "The workspace is gone."); return }
+            try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+            let plan = req.str("agentPreset") == "plan"
+            createSession(cwd: path, workspace: wid) { [weak self] r in
+                if plan, case .success(let v) = r, let id = (v as? J)?.str("sessionId") { self?.hosts[id]?.command("/plan on") { _ in } }
+                done(r)
+            }
+        case "session/prompt":
+            guard let h = needHost(req.str("sessionId")) else { return }
+            h.prompt(req.objs("content"), done)
+        case "session/cancel":
+            hosts[req.str("sessionId") ?? ""]?.cancel()
+            ok([:] as J)
+        case "session/selectModel":
+            guard let h = needHost(req.str("sessionId")) else { return }
+            h.selectModel(provider: req.str("provider") ?? "deepseek", model: req.str("model") ?? "", effort: req.str("reasoningEffort"))
+            ok([:] as J)
+        case "session/fork":
+            guard let h = needHost(req.str("sessionId")) else { return }
+            h.fork(atSeq: req.int("atSeq"), done)
+        case "session/rename":
+            let sid = req.str("sessionId") ?? ""
+            titles[sid] = req.str("title") ?? ""
+            save()
+            hosts[sid]?.rename(titles[sid] ?? "")
+            projection(sid, "title", title(sid))
+            ok([:] as J)
+        case "session/updateQueue":
+            guard let h = needHost(req.str("sessionId")) else { return }
+            h.updateQueue(req.str("itemId") ?? "", req.obj("action") ?? [:])
+            ok([:] as J)
+        case "session/page":
+            ok(["records": [] as [J], "hasMore": false] as J)
+        case "session/modelCatalog":
+            ok(modelCatalog())
+        case "session/pinChapter":
+            let sid = req.str("sessionId") ?? ""
+            var list = chapters[sid] ?? []
+            if let seq = req.int("seq") {
+                if list.contains(where: { $0.int("seq") == seq }) { list.removeAll { $0.int("seq") == seq } }
+                else { list.append(["seq": seq, "title": req.str("title") ?? "Chapter"]); list.sort { ($0.int("seq") ?? 0) < ($1.int("seq") ?? 0) } }
+            }
+            chapters[sid] = list
+            save()
+            projection(sid, "chapters", list)
+            ok(["chapters": list] as J)
+        case "agentPresets/list":
+            ok(["presets": [["id": "standard", "isDefault": true, "order": 0] as J, ["id": "plan", "order": 1] as J]] as J)
+        case "agentPresets/select":
+            guard let h = needHost(args.str("agentId")) else { return }
+            h.command("/plan " + (args.str("agentPreset") == "plan" ? "on" : "off"), done)
+        case "permissionPresets/catalog":
+            ok(["options": Access.dshValues.map { ["value": $0] as J }, "defaultPreset": Access.dsh(defaultAccess)] as J)
+
+        // Commands, skills, references
+        case "commands/list":
+            ok(commandList(args.str("agentId")))
+        case "commands/execute":
+            guard let h = needHost(args.str("agentId")) else { return }
+            h.command(args.str("line") ?? "", done)
+        case "skills/list":
+            ok(["skills": skills(for: req.str("sessionId"))] as J)
+        case "fileReferences/list":
+            ok(services.fileReferences(root: cwd(of: args.str("agentId") ?? "") ?? NSHomeDirectory(), query: args.str("query") ?? ""))
+        case "sessionReferenceResolver/candidates":
+            ok([] as [J])
+        case "fileUploads/upload":
+            let name = (req.str("name") ?? "file").replacingOccurrences(of: "/", with: "_")
+            guard let d = req.str("data").flatMap({ Data(base64Encoded: $0) }) else { fail("bad-request", "The file could not be read."); return }
+            let id = "up_" + ULID.make()
+            let dir = data + "/uploads/" + id
+            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            let path = dir + "/" + name
+            do { try d.write(to: URL(fileURLWithPath: path)) } catch { fail("write-failed", error.localizedDescription); return }
+            uploads[id] = (path, name)
+            ok(["receiptId": id] as J)
+        case "userQuestions/answer":
+            guard let h = needHost(args.str("agentId")) else { return }
+            h.answerQuestion(callId: args.str("callId") ?? "", answers: args.obj("answer")?.objs("answers") ?? [])
+            ok([:] as J)
+        case "goals/create", "goals/edit", "goals/pause", "goals/resume", "goals/complete", "goals/clear":
+            guard let h = needHost(args.str("agentId")) else { return }
+            h.goal(String(method.dropFirst(6)), objective: req.str("objective"))
+            ok([:] as J)
+
+        // Feedback
+        case "messageFeedback/list":
+            let all = JSONFile.read(data + "/feedback.json") as? J ?? [:]
+            let mine = all.obj(req.str("sessionId") ?? "") ?? [:]
+            ok(["items": mine.map { k, v -> J in var x = v as? J ?? [:]; x["messageId"] = k; return x }] as J)
+        case "messageFeedback/put", "messageFeedback/delete":
+            var all = JSONFile.read(data + "/feedback.json") as? J ?? [:]
+            let sid = req.str("sessionId") ?? "", mid = req.str("messageId") ?? ""
+            var mine = all.obj(sid) ?? [:]
+            var version = 0
+            if method.hasSuffix("put") {
+                version = ((mine.obj(mid)?.int("version")) ?? 0) + 1
+                var f: J = ["rating": req.str("rating") ?? "", "version": version, "time": nowMs()]
+                if let n = req.str("note") { f["note"] = n }
+                mine[mid] = f
+            } else { mine[mid] = nil }
+            all[sid] = mine
+            JSONFile.write(data + "/feedback.json", all)
+            ok(["version": version] as J)
+
+        // Account and keys
+        case "credentials/describe":
+            var out: J = [:]
+            for r in args.strs("refs") {
+                let k = Compat.keyAlias(r)
+                var d: J = ["configured": Keys.get(k) != nil]
+                if Keys.get(k) != nil { d["source"] = ProcessInfo.processInfo.environment[k] != nil ? "environment" : "Mieru" }
+                out[r] = d
+            }
+            ok(out)
+        case "credentials/set":
+            Keys.set(Compat.keyAlias(args.str("ref") ?? req.str("ref") ?? ""), args.str("value") ?? req.str("value"))
+            keysChanged(); ok([:] as J)
+        case "credentials/unset":
+            Keys.set(Compat.keyAlias(args.str("ref") ?? req.str("ref") ?? ""), nil)
+            keysChanged(); ok([:] as J)
+        case "account/startSignIn":
+            startSignIn(args.str("provider") ?? "antix")
+            ok([:] as J)
+        case "account/cancelSignIn":
+            signIn?.terminate()
+            ok([:] as J)
+        case "account/signOut":
+            signOut(args.str("provider") ?? "antix")
+            ok([:] as J)
+        case "account/getBalance":
+            deepSeekBalance(done)
+
+        // Files, previews, terminals, jobs
+        case let m where m.hasPrefix("workspaceFiles/") || m.hasPrefix("officeToPdf/") || m.hasPrefix("terminal/") || m.hasPrefix("job/"):
+            services.call(m, args, done)
+
+        // Automation
+        case let m where m.hasPrefix("schedule/"):
+            schedules.call(m, req, done)
+
+        // Settings or MCP servers changed: idle engines restart with them.
+        case "engine/reload":
+            engineSettingsChanged()
+            ok([:] as J)
+
+        // Session log export
+        case let m where m.hasPrefix("$export/"):
+            let q = args.obj("query") ?? [:]
+            let sid = q.str("sessionId") ?? ""
+            let to = args.str("to") ?? ""
+            let dir = sessionsDir + "/" + sid
+            guard exists(dir) else { fail("not-found", "This session has not been saved yet."); return }
+            DispatchQueue.global().async {
+                try? FileManager.default.removeItem(atPath: to)
+                let r = runSync("/usr/bin/ditto", ["-c", "-k", "--keepParent", dir, to])
+                DispatchQueue.main.async { r.status == 0 ? ok([:] as J) : fail("export-failed", r.stderr) }
+            }
+
+        default:
+            if compat.call(method, args, done) { return }
+            fail("unsupported", "\(method) is not available in this version of Mieru.")
+        }
+    }
+
+    // -- streams ------------------------------------------------------------------------
+
+    func open(_ s: RemoteStream) {
+        let req = s.args.obj("request") ?? s.args
+        switch s.endpoint {
+        case "$events":
+            eventStreams.append(s)
+            s.onCancel = { [weak self, weak s] in self?.eventStreams.removeAll { $0 === s } }
+            s.push(["type": "ready", "clientId": "mieru"] as J)
+            for w in waterfalls { s.push(w.frame) }
+        case "workspace/follow":
+            workspaceStreams.append(s)
+            s.onCancel = { [weak self, weak s] in self?.workspaceStreams.removeAll { $0 === s } }
+            s.push(workspaceFrame())
+        case "session/control":
+            controlStreams.append(s)
+            s.onCancel = { [weak self, weak s] in self?.controlStreams.removeAll { $0 === s } }
+            var all: J = [:]
+            for id in Set(disk.keys).union(hosts.keys) { all[id] = ["values": projections(id)] as J }
+            s.push(["type": "baseline", "value": ["projections": all] as J] as J)
+        case "account/watch":
+            accountStreams.append(s)
+            s.onCancel = { [weak self, weak s] in self?.accountStreams.removeAll { $0 === s } }
+            s.push(accountFrame())
+        case "session/follow":
+            let sid = req.obj("address")?.str("sessionId") ?? req.str("sessionId") ?? ""
+            guard let h = host(sid) else { s.finish(APIError(code: "session-not-found", message: "This session no longer exists.")); return }
+            h.follow(s)
+        default:
+            services.open(s)
+        }
+    }
+
+    // -- sessions -------------------------------------------------------------------------
+
+    private func createSession(cwd: String, workspace: String, _ done: @escaping (Result<Any, APIError>) -> Void) {
+        let h = SessionHost(backend: self, cwd: cwd)
+        h.startNew { [weak self] r in
+            guard let self = self else { return }
+            switch r {
+            case .failure(let e): done(.failure(e))
+            case .success(let id):
+                self.hosts[id] = h
+                self.sessionWorkspace[id] = workspace
+                self.save()
+                self.emit("api-session/added", [self.summary(id)])
+                self.workspacesChanged()
+                done(.success(["sessionId": id] as J))
+            }
+        }
+    }
+
+    /// A session Ante saved under a new id (a fork): it joins the same workspace.
+    func adopt(_ id: String, from parent: String, cwd: String) {
+        scanDisk()
+        let h = hosts[id] ?? SessionHost(backend: self, id: id, cwd: cwd, meta: disk[id] ?? [:])
+        hosts[id] = h
+        if let w = sessionWorkspace[parent] { sessionWorkspace[id] = w }
+        let base = title(parent)
+        if !base.isEmpty { titles[id] = "Fork of " + base }
+        save()
+        emit("api-session/added", [summary(id)])
+        workspacesChanged()
+    }
+
+    /// Ante wrote or updated a session on disk (after a turn): read its meta again.
+    func refreshMeta(_ id: String) {
+        if let m = JSONFile.read(sessionsDir + "/" + id + "/meta.json") as? J {
+            let isNew = disk[id] == nil
+            disk[id] = m
+            if isNew { workspacesChanged() }
+        }
+    }
+
+    func upload(_ receipt: String) -> (path: String, name: String)? { uploads[receipt] }
+
+    /// The end of every Ante process's stderr, for bug reports.
+    func engineLog() -> String {
+        hosts.values.map { $0.log }.filter { !$0.isEmpty }.joined(separator: "\n----\n")
+    }
+
+    func shutdown() {
+        for h in hosts.values { h.terminate() }
+        services.shutdown()
+        signIn?.terminate()
+    }
+
+    // -- models ---------------------------------------------------------------------------
+
+    func providerConfigured(_ p: J) -> Bool {
+        if let k = AnteCatalog.keyName(p), Keys.get(k) != nil { return true }
+        if let o = AnteCatalog.oauthProfile(p), signedIn.contains(o) { return true }
+        return false
+    }
+
+    func modelCatalog() -> J {
+        var groups: [J] = []
+        for p in AnteCatalog.providers {
+            let id = p.str("id") ?? ""
+            guard id == "deepseek" || providerConfigured(p) else { continue }
+            let overrides = AnteSettings.read().obj("model_effort") ?? [:]
+            let models: [J] = p.objs("preferred_models").map { m in
+                let mid = m.str("id") ?? ""
+                var x: J = ["id": mid, "name": DeepSeekModels.names[mid] ?? mid, "description": m.str("description") ?? ""]
+                // Thinking levels: DeepSeek's as dsh named them; others as the catalog lists them.
+                var efforts: [J]
+                if id == "deepseek" { efforts = DeepSeekModels.efforts }
+                else {
+                    let ids = (m["supported_efforts"] as? [String]) ?? (m["effort"] != nil ? DeepSeekModels.generic : [])
+                    efforts = ids.map { ["id": $0, "name": DeepSeekModels.effortName($0)] as J }
+                }
+                if !efforts.isEmpty {
+                    var def = overrides.str(mid) ?? m.str("effort") ?? efforts[0].str("id") ?? ""
+                    if id == "deepseek" { def = def == "min" || def == "low" ? "min" : def == "max" ? "max" : "high" }
+                    x["reasoning"] = ["efforts": efforts, "defaultEffort": def] as J
+                }
+                return x
+            }
+            guard !models.isEmpty else { continue }
+            groups.append(["id": id, "name": p.str("display_name") ?? id, "models": models])
+        }
+        let d = defaultModel
+        return ["groups": groups, "default": ["provider": d.provider, "model": d.model] as J, "failures": [] as [J]]
+    }
+
+    // -- commands and skills ----------------------------------------------------------------
+
+    func noteSkills(_ list: [J]) { if !list.isEmpty { lastSkills = list } }
+
+    func skills(for session: String?) -> [J] {
+        var list = session.flatMap { hosts[$0]?.skills } ?? []
+        if list.isEmpty { list = lastSkills }
+        var names = Set(list.compactMap { $0.str("name") })
+        // Skills on disk that no session has listed yet.
+        var dirs = [AnteEngine.home() + "/skills", NSHomeDirectory() + "/.claude/skills", NSHomeDirectory() + "/.agents/skills"]
+        if let c = session.flatMap({ cwd(of: $0) }) { dirs += [c + "/.ante/skills", c + "/.claude/skills", c + "/.agents/skills"] }
+        for d in dirs {
+            for n in (try? FileManager.default.contentsOfDirectory(atPath: d)) ?? [] where !names.contains(n) {
+                guard let text = try? String(contentsOfFile: d + "/" + n + "/SKILL.md", encoding: .utf8) else { continue }
+                names.insert(n)
+                list.append(["name": n, "description": Skills.frontMatter(text)["description"] ?? "", "scope": d])
+            }
+        }
+        return list
+    }
+
+    func commandList(_ session: String?) -> [J] {
+        var out: [J] = [
+            ["name": "compact", "description": "Compact older conversation history"],
+            ["name": "context", "description": "Show what fills the context window"],
+            ["name": "goal", "description": "Set a goal to work toward, or clear it", "input": ["hint": "condition | clear"] as J],
+            ["name": "plan", "description": "Enter or leave plan mode"],
+            ["name": "permission", "description": "Switch the permission preset", "input": ["hint": "read-only | workspace-write | danger-full-access"] as J],
+            ["name": "rewind", "description": "Remove the last exchange from the conversation"],
+            ["name": "export", "description": "Download this session log"],
+            ["name": "feedback", "description": "Record feedback about this session"],
+        ]
+        let builtIn = Set(out.compactMap { $0.str("name") })
+        for s in skills(for: session) where !builtIn.contains(s.str("name") ?? "") {
+            var c: J = ["name": s.str("name") ?? "", "description": s.str("description") ?? "", "skill": true]
+            if let h = s.str("argument_hint") { c["input"] = ["hint": h] as J }
+            out.append(c)
+        }
+        return out
+    }
+
+    // -- keys, sign-in, balance --------------------------------------------------------------
+
+    func keysChanged() {
+        accountChanged()
+        // Running sessions keep the keys they started with; idle ones restart with the new ones.
+        for h in hosts.values { h.idleStop() }
+    }
+
+    func refreshSignIns() {
+        guard let bin = AnteEngine.binaryPath() else { return }
+        DispatchQueue.global().async { [weak self] in
+            let r = runSync(bin, ["auth", "list", "--json"], env: AnteEngine.environment())
+            var found = Set<String>()
+            for c in (parseJSON(r.stdout) as? J)?.objs("credentials") ?? [] {
+                let text = jsonText(c)
+                for p in ["antix", "anthropic", "openai"] where text.contains("oauth:\(p)") || (text.contains("oauth") && text.contains("\"\(p)")) { found.insert(p) }
+            }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if found != self.signedIn { self.signedIn = found; self.accountChanged() }
+            }
+        }
+    }
+
+    func startSignIn(_ provider: String) {
+        guard signIn == nil, let bin = AnteEngine.binaryPath() else { return }
+        signInProvider = provider
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: bin)
+        p.arguments = ["auth", "login", provider]
+        var env = ProcessInfo.processInfo.environment
+        for (k, v) in AnteEngine.environment() { env[k] = v }
+        p.environment = env
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        p.terminationHandler = { [weak self] _ in
+            DispatchQueue.main.async {
+                self?.signIn = nil
+                self?.signInState = "idle"
+                self?.refreshSignIns()
+                self?.accountChanged()
+            }
+        }
+        do { try p.run(); signIn = p; signInState = "pending"; accountChanged() } catch { signInState = "idle" }
+    }
+
+    func signOut(_ provider: String) {
+        guard let bin = AnteEngine.binaryPath() else { return }
+        DispatchQueue.global().async { [weak self] in
+            _ = runSync(bin, ["auth", "logout", provider], env: AnteEngine.environment())
+            DispatchQueue.main.async { self?.signedIn.remove(provider); self?.accountChanged(); self?.refreshSignIns() }
+        }
+    }
+
+    /// DeepSeek's own balance endpoint, with the stored key.
+    func deepSeekBalance(_ done: @escaping (Result<Any, APIError>) -> Void) {
+        guard let key = Keys.get("DEEPSEEK_API_KEY") else { done(.failure(APIError(code: "credentials-missing", message: "No DeepSeek API key."))); return }
+        let base = ProcessInfo.processInfo.environment["DEEPSEEK_BASE_URL"] ?? "https://api.deepseek.com"
+        guard let url = URL(string: base.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/user/balance") else { return }
+        var r = URLRequest(url: url, timeoutInterval: 15)
+        r.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        URLSession.shared.dataTask(with: r) { d, resp, err in
+            DispatchQueue.main.async {
+                guard let d = d, (resp as? HTTPURLResponse)?.statusCode == 200, let j = try? JSONSerialization.jsonObject(with: d) as? J else {
+                    done(.failure(APIError(code: "balance-failed", message: err?.localizedDescription ?? "DeepSeek did not return a balance.")))
+                    return
+                }
+                var out: J = [:]
+                for b in j.objs("balance_infos") {
+                    out["DeepSeek " + (b.str("currency") ?? "")] = (b.str("total_balance") ?? "\(b["total_balance"] ?? "")")
+                }
+                done(.success(out.isEmpty ? j : out))
+            }
+        }.resume()
+    }
+
+    // -- the Mieru MCP server Ante starts for every session --------------------------------------
+
+    /// ANTE_HOME/mcp.json names Mieru itself as an MCP server (present_files, schedules).
+    /// Settings, skills or MCP servers changed: idle engines restart with them.
+    func engineSettingsChanged() {
+        for h in hosts.values { h.idleStop() }
+        writeMCPConfig()
+    }
+
+    func writeMCPConfig() {
+        guard let exe = Bundle.main.executablePath else { return }
+        let path = AnteEngine.home() + "/mcp.json"
+        var cfg = JSONFile.read(path) as? J ?? [:]
+        var servers = cfg.obj("mcpServers") ?? [:]
+        servers["mieru"] = ["command": exe, "args": ["--mcp-server", "--session", "${session_id}"],
+                            "env": ["MIERU_DATA": data]] as J
+        cfg["mcpServers"] = servers
+        JSONFile.write(path, cfg)
+    }
+}
+
+enum Skills {
+    /// name/description from a SKILL.md front matter.
+    static func frontMatter(_ text: String) -> [String: String] {
+        var out: [String: String] = [:]
+        let lines = text.components(separatedBy: "\n")
+        guard lines.first?.trimmingCharacters(in: .whitespaces) == "---" else { return out }
+        for l in lines.dropFirst() {
+            if l.trimmingCharacters(in: .whitespaces) == "---" { break }
+            guard let c = l.firstIndex(of: ":") else { continue }
+            let k = l[..<c].trimmingCharacters(in: .whitespaces)
+            var v = l[l.index(after: c)...].trimmingCharacters(in: .whitespaces)
+            if v.hasPrefix("\""), v.hasSuffix("\""), v.count >= 2 { v = String(v.dropFirst().dropLast()) }
+            out[k] = v
+        }
+        return out
+    }
+}
+
+// ---------------------------------------------------------------------------
+// One session: its log, and its Ante process while it is in use.
+// ---------------------------------------------------------------------------
+
+final class SessionHost {
+    private(set) var id: String
+    let cwd: String
+    private unowned let backend: Backend
+    private var records: [J] = []
+    private var seq = 0
+    private var historyLoaded = false
+    private var engine: AnteEngine?
+    private var ready = false
+    private var waiting: [() -> Void] = []
+    private var skipping = false
+    private var skipUntil: String?
+    private var translator = AnteTranslator()
+    private var followers: [RemoteStream] = []
+    private var attempt: (id: String, chunks: [J])?
+    private var idleTimer: Timer?
+    private var isNew = false
+    var isDraft: Bool { isNew && id.isEmpty }
+
+    var projections: J = [:]
+    private var queue: [J] = []
+    private var approvals: (turn: String, ids: [String], answers: [String: String])?
+    private var question: (turn: String, callId: String)?
+    private(set) var access: String
+    private var model: (provider: String, model: String, effort: String?)?
+    private var pendingModel = false
+    private var planMode = false
+    var inPlanMode: Bool { planMode }
+    private var goalText: String?
+    private(set) var blank = false
+    private(set) var updatedAt: Double
+    private(set) var title: String?
+    private(set) var skills: [J] = []
+    private var turns = 0
+    private var outline: [J] = []
+
+    var running: Bool { translator.running }
+
+    /// A new session: its id comes from Ante.
+    init(backend: Backend, cwd: String) {
+        self.backend = backend
+        self.cwd = cwd
+        id = ""
+        isNew = true
+        blank = true
+        access = backend.defaultAccess
+        updatedAt = nowMs()
+        historyLoaded = true
+        model = backend.defaultModel
+        wire()
+    }
+
+    /// A saved session.
+    init(backend: Backend, id: String, cwd: String, meta: J) {
+        self.backend = backend
+        self.id = id
+        self.cwd = cwd
+        access = backend.defaultAccess
+        updatedAt = AnteEngine.time(meta.str("last_active_time") ?? meta.str("started_time"))
+        title = meta.str("title")
+        if let p = meta.str("provider"), let m = meta.str("model") { model = (p, m, nil) }
+        wire()
+    }
+
+    // -- the log -------------------------------------------------------------------------
+
+    private func append(_ type: String, _ data: J, _ time: Double, broadcast: Bool = true) {
+        seq += 1
+        let rec: J = ["type": type, "seq": seq, "time": time, "data": data]
+        records.append(rec)
+        if type == "user/message" {
+            turns += 1
+            let text = (data.objs("content").first { $0.str("type") == "text" }?.str("text") ?? "")
+            outline.append(["seq": seq, "prompt": String(text.prefix(200))])
+        }
+        guard broadcast else { return }
+        for f in followers { f.push(["type": "event", "event": rec] as J) }
+        if type == "user/message" { set("turnOutline", outline) }
+    }
+
+    private func loadHistory() {
+        guard !historyLoaded else { return }
+        historyLoaded = true
+        let path = backend.sessionsDir + "/" + id + "/events.jsonl"
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return }
+        let t = AnteTranslator()
+        t.record = { [weak self] type, data, time in self?.append(type, data, time, broadcast: false) }
+        t.onTodos = { [weak self] todos in self?.projections["todos"] = todos }
+        for line in text.split(separator: "\n") {
+            guard let msg = parseJSON(String(line)) as? J, let ev = msg["event"] else { continue }
+            if let rw = (ev as? J)?.obj("SessionRewound"), let to = rw.str("to") { rewound(to); continue }
+            t.handle(ev, parent: msg["parent"] as? String, time: AnteEngine.time(msg["timestamp"] as? String), live: false)
+        }
+        // A turn cut off by a quit has no end in the log.
+        t.abandon("This turn was interrupted when Mieru or Ante quit.")
+        projections["turnOutline"] = outline
+        projections["sessionStats"] = ["turns": turns, "toolCalls": t.toolCalls] as J
+        if let c = t.sessionInfo.str("title") { title = c }
+    }
+
+    /// Drops the input `to` and everything after it.
+    private func rewound(_ to: String) {
+        guard let i = records.firstIndex(where: { $0.str("type") == "user/message" && $0.obj("data")?.str("turnId") == to }) else { return }
+        records.removeSubrange(i...)
+        outline.removeAll { ($0.int("seq") ?? 0) >= (records.last?.int("seq") ?? 0) + 1 }
+        turns = records.filter { $0.str("type") == "user/message" }.count
+    }
+
+    func follow(_ s: RemoteStream) {
+        loadHistory()
+        followers.append(s)
+        s.onCancel = { [weak self, weak s] in self?.followers.removeAll { $0 === s } }
+        var attempts: [J] = []
+        if let a = attempt { attempts.append(["attemptId": a.id, "chunks": a.chunks]) }
+        s.push(["type": "snapshot", "header": ["sessionId": id, "cwd": cwd] as J, "cursor": seq, "hasMore": false,
+                "records": records.map { ["event": $0] as J }, "assistantStream": ["attempts": attempts] as J] as J)
+    }
+
+    private func set(_ key: String, _ value: Any?) {
+        projections[key] = value ?? NSNull()
+        guard !id.isEmpty else { return }
+        backend.projection(id, key, value)
+    }
+
+    // -- the process --------------------------------------------------------------------------
+
+    private func wire() {
+        translator.record = { [weak self] type, data, time in self?.append(type, data, time) }
+        translator.stream = { [weak self] frame in self?.liveFrame(frame) }
+        translator.onChange = { [weak self] in self?.infoChanged() }
+        translator.onPause = { [weak self] turn, reason in self?.paused(turn, reason) }
+        translator.onResume = { [weak self] in self?.clearQuestion() }
+        translator.onNotice = { [weak self] text, error in self?.notice(text, error: error) }
+        translator.onTodos = { [weak self] todos in self?.set("todos", todos) }
+        translator.beforeTurnEnd = { [weak self] in self?.presentFallback() }
+        translator.onTurnEnd = { [weak self] reason in self?.turnEnded(reason) }
+        translator.onToolEnd = { [weak self] name, _, _ in
+            if name.hasPrefix("mcp__mieru__schedule") { self?.backend.schedules.reload() }
+        }
+        translator.onContextReport = { [weak self] r in
+            var b: J = [:]
+            for (k, label) in [("system_prompt_tokens", "systemPrompt"), ("system_tools_tokens", "tools"), ("mcp_tools_tokens", "mcpTools"),
+                               ("memory_tokens", "memory"), ("skills_tokens", "skills"), ("messages_tokens", "messages")] {
+                if let n = r.num(k) { b[label] = n }
+            }
+            self?.set("contextBreakdown", b)
+            let used = r.num("used_tokens") ?? 0, limit = r.num("limit_tokens") ?? 0
+            self?.notice("Context: \(formatTokens(used)) of \(formatTokens(limit)) used. " +
+                         b.sorted { $0.key < $1.key }.map { "\(humanize($0.key)) \(formatTokens(($0.value as? NSNumber)?.doubleValue ?? 0))" }.joined(separator: ", "), error: false)
+        }
+    }
+
+    private func liveFrame(_ f: J) {
+        switch f.str("type") {
+        case "start": attempt = (f.str("attemptId") ?? "", [])
+        case "chunk": if let c = f.obj("chunk") { attempt?.chunks.append(c) }
+        default: attempt = nil
+        }
+        for s in followers { s.push(["type": "assistant-stream", "frame": f] as J) }
+    }
+
+    private func infoChanged() {
+        let info = translator.sessionInfo
+        if let t = info.str("title"), !t.isEmpty, t != title {
+            title = t
+            set("title", backend.title(id))
+        }
+        let sk = translator.extensions.objs("skills")
+        if !sk.isEmpty { skills = sk; backend.noteSkills(sk) }
+        if let m = info.obj("model")?.str("id"), let p = info.obj("provider")?.str("id") {
+            set("modelSelection", ["lastUsed": ["provider": p, "model": m, "reasoningEffort": model?.effort ?? NSNull()] as J,
+                                   "next": pendingModel ? ["provider": model?.provider ?? p, "model": model?.model ?? m] as J : NSNull()] as J)
+        }
+        let u = translator.usage
+        if !u.isEmpty {
+            let input = u["input_tokens"] ?? 0, read = u["cache_read_tokens"] ?? 0
+            set("tokenUsage", ["uncachedInputTokens": max(0, input - read), "cacheReadTokens": read,
+                               "cacheWriteTokens": u["cache_write_tokens"] ?? 0, "outputTokens": u["output_tokens"] ?? 0] as J)
+        }
+        let c = translator.context
+        if let limit = c.num("limit_tokens") { set("contextPressure", ["contextWindow": limit, "pressureTokens": c.num("used_tokens") ?? 0] as J) }
+        if !id.isEmpty { backend.sessionChanged(id, running: running) }
+    }
+
+    private func notice(_ text: String, error: Bool) {
+        append(error ? "llm/error" : "notice", error ? ["error": ["message": text] as J] : ["message": text], nowMs())
+    }
+
+    private func startEngine() throws -> AnteEngine {
+        let e = AnteEngine()
+        e.onEvent = { [weak self, weak e] ev, parent, time in
+            guard let self = self, self.engine === e else { return }
+            self.event(ev, parent, time)
+        }
+        e.onExit = { [weak self, weak e] code in
+            guard let self = self, self.engine === e else { return }
+            self.engine = nil
+            self.ready = false
+            self.lastLog = e?.log ?? ""
+            let tail = (e?.log ?? "").split(separator: "\n").suffix(6).joined(separator: "\n")
+            if self.translator.running {
+                self.translator.abandon("Ante stopped (exit \(code)).\n" + tail)
+            }
+            if !self.waiting.isEmpty {
+                self.waiting = []
+                self.notice("Ante could not start this session (exit \(code)).\n" + tail, error: true)
+            }
+            if !self.id.isEmpty { self.backend.sessionChanged(self.id, running: false) }
+        }
+        try e.start(cwd: cwd)
+        engine = e
+        return e
+    }
+
+    /// Sends one operation; the first one after a resume marks where its replay ends.
+    @discardableResult
+    private func send(_ op: Any) -> String? {
+        guard let e = engine else { return nil }
+        let opId = e.send(op)
+        if skipping && skipUntil == nil { skipUntil = opId }
+        idleTimer?.invalidate()
+        return opId
+    }
+
+    private var planTools: [String] { ["Read", "Glob", "Grep", "WebFetch", "WebSearch", "AskUser", "Agent", "TodoWrite"] }
+
+    private func sessionRequest() -> J {
+        var r: J = ["cwd": cwd, "permission_mode": access, "save_session": true, "include_tools": ["TodoWrite"],
+                    "append_system_prompt": SessionHost.mieruPrompt]
+        if let m = model {
+            r["provider"] = m.provider
+            r["model"] = m.model
+            if let e = m.effort { r["effort"] = e }
+        }
+        if planMode { r["tools"] = planTools }
+        return r
+    }
+
+    static let mieruPrompt = """
+    You are running inside Mieru, a macOS app. When you create or change files the user should look at \
+    (documents, PDFs, images, spreadsheets, slides, reports, archives), call mcp__mieru__present_files \
+    with their absolute paths at the end of your turn, so they appear as cards the user can open. \
+    To run something later or on a schedule, use mcp__mieru__schedule_create.
+    """
+
+    /// A new session: StartSession, then the id Ante gives it.
+    func startNew(_ done: @escaping (Result<String, APIError>) -> Void) {
+        do { _ = try startEngine() } catch { done(.failure(error as? APIError ?? APIError(code: "ante-start", message: error.localizedDescription))); return }
+        var answered = false
+        waiting.append { [weak self] in
+            guard let self = self, !answered else { return }
+            answered = true
+            done(.success(self.id))
+        }
+        send(["StartSession": sessionRequest()])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+            guard !answered else { return }
+            answered = true
+            self?.terminate()
+            done(.failure(APIError(code: "ante-timeout", message: "Ante did not start a session.")))
+        }
+    }
+
+    /// Runs `then` once this session's Ante process is ready, resuming it if needed.
+    private func ensureEngine(_ then: @escaping () -> Void) {
+        if engine != nil && ready { then(); return }
+        waiting.append(then)
+        guard engine == nil else { return }
+        loadHistory()
+        do { _ = try startEngine() } catch {
+            waiting = []
+            notice((error as? APIError)?.message ?? error.localizedDescription, error: true)
+            return
+        }
+        skipping = true
+        skipUntil = nil
+        var r: J = ["session_id": id, "permission_mode": access]
+        if planMode { r["tools"] = planTools }
+        engine?.send(["ResumeSession": r])
+    }
+
+    private func event(_ ev: Any, _ parent: String?, _ time: Double) {
+        let name = (ev as? J)?.keys.first ?? (ev as? String ?? "")
+        if name == "SessionStart" {
+            let info = (ev as? J)?.obj("SessionStart") ?? [:]
+            if id.isEmpty, let sid = info.str("session_id") { id = sid }
+            translator.handle(ev, parent: parent, time: time)
+            ready = true
+            if pendingModel || (isNew == false && model != nil && info.obj("model")?.str("id") != model?.model) { applyModel() }
+            let run = waiting
+            waiting = []
+            run.forEach { $0() }
+            return
+        }
+        if name == "SessionForked" { forked((ev as? J)?.obj("SessionForked") ?? [:]); return }
+        if name == "SessionRewound" { reloadAfterRewind(); return }
+        if skipping {
+            if let p = parent, p == skipUntil { skipping = false }
+            else {
+                if ["SessionUpdated", "ExtensionRefreshed"].contains(name) { translator.handle(ev, parent: parent, time: time) }
+                return
+            }
+        }
+        translator.handle(ev, parent: parent, time: time)
+    }
+
+    func terminate() { engine?.terminate(); engine = nil; ready = false }
+
+    private var lastLog = ""
+    var log: String { engine?.log ?? lastLog }
+
+    /// Lets an idle process go (keys changed, archived, or unused for a while).
+    func idleStop() {
+        guard !running, approvals == nil, question == nil, let e = engine else { return }
+        e.stop()
+        engine = nil
+        ready = false
+    }
+
+    private func scheduleIdleStop() {
+        idleTimer?.invalidate()
+        idleTimer = Timer.scheduledTimer(withTimeInterval: 15 * 60, repeats: false) { [weak self] _ in self?.idleStop() }
+    }
+
+    // -- prompts and the queue ------------------------------------------------------------------
+
+    private func compose(_ content: [J]) -> String {
+        var text: [String] = []
+        var files: [(kind: String, path: String, name: String)] = []
+        for b in content {
+            switch b.str("type") {
+            case "text": text.append(b.str("text") ?? "")
+            case "image":
+                guard let d = b.str("data").flatMap({ Data(base64Encoded: $0) }) else { continue }
+                let name = (b.str("name") ?? "image.png").replacingOccurrences(of: "/", with: "_")
+                let dir = backend.data + "/uploads/" + "img_" + ULID.make()
+                try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+                let path = dir + "/" + name
+                if (try? d.write(to: URL(fileURLWithPath: path))) != nil { files.append(("image", path, name)) }
+            case "file":
+                if let u = b.str("receiptId").flatMap({ backend.upload($0) }) {
+                    let ext = (u.name as NSString).pathExtension.lowercased()
+                    files.append((RowView.imageExtensions.contains(ext) ? "image" : "file", u.path, u.name))
+                }
+            default: break
+            }
+        }
+        var s = UserText.compose(text.joined(separator: "\n"), files)
+        if planMode { s = UserText.planLine + "\n" + s }
+        return s
+    }
+
+    func prompt(_ content: [J], _ done: @escaping (Result<Any, APIError>) -> Void) {
+        let text = compose(content)
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { done(.success([:] as J)); return }
+        blank = false
+        updatedAt = nowMs()
+        if running || approvals != nil || question != nil || !waiting.isEmpty {
+            queue.append(["itemId": "q_" + ULID.make(), "text": text, "content": [["type": "text", "text": text]]])
+            publishQueue()
+            done(.success(["queued": true] as J))
+            return
+        }
+        run(text)
+        done(.success([:] as J))
+    }
+
+    private func run(_ text: String) {
+        ensureEngine { [weak self] in self?.send(["UserInput": text]) }
+    }
+
+    private func publishQueue() {
+        set("inbox", ["next-turn": queue.map { q -> J in
+            ["itemId": q.str("itemId") ?? "", "content": [["type": "text", "text": UserText.content(q.str("text") ?? "").first?.str("text") ?? ""]]]
+        }] as J)
+    }
+
+    func updateQueue(_ itemId: String, _ action: J) {
+        guard let i = queue.firstIndex(where: { $0.str("itemId") == itemId }) else { return }
+        switch action.str("kind") {
+        case "remove": queue.remove(at: i)
+        case "edit":
+            let t = action.objs("content").compactMap { $0.str("text") }.joined(separator: "\n")
+            queue[i]["text"] = t
+        case "steer":
+            let q = queue.remove(at: i)
+            if running { send(["Steer": q.str("text") ?? ""]) } else { run(q.str("text") ?? "") }
+        default: break
+        }
+        publishQueue()
+    }
+
+    func cancel() {
+        guard engine != nil else { return }
+        if running || approvals != nil || question != nil { send("Interrupt") }
+    }
+
+    private func turnEnded(_ reason: J) {
+        approvals = nil
+        clearQuestion()
+        backend.dropAsks(agent: id)
+        updatedAt = nowMs()
+        backend.refreshMeta(id)
+        set("sessionStats", ["turns": turns, "toolCalls": translator.toolCalls] as J)
+        if pendingModel { applyModel() }
+        if planMode && reason.str("kind") == "completed" && !translator.lastReply.isEmpty {
+            askPlanApproval(translator.lastReply)
+        } else if !queue.isEmpty, reason.str("kind") == "completed" {
+            let next = queue.removeFirst()
+            publishQueue()
+            run(next.str("text") ?? "")
+        }
+        scheduleIdleStop()
+    }
+
+    /// No present_files this turn: files the reply names, made or changed during the turn, become cards.
+    private func presentFallback() {
+        guard !translator.presented else { return }
+        let reply = translator.lastReply
+        guard !reply.isEmpty else { return }
+        var paths: [String] = []
+        let pattern = "(?:/|~/)[^\\s`'\"()<>\\[\\]]+\\.[A-Za-z0-9]{1,6}|[A-Za-z0-9_][A-Za-z0-9_./-]*\\.(?:pdf|docx?|xlsx?|pptx?|csv|png|jpe?g|gif|svg|html?|md|txt|zip|key|pages|numbers|mp4|mov|mp3|wav|json)"
+        if let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
+            for m in re.matches(in: reply, range: NSRange(reply.startIndex..., in: reply)) {
+                guard let r = Range(m.range, in: reply) else { continue }
+                var p = String(reply[r]).trimmingCharacters(in: CharacterSet(charactersIn: ".,;:"))
+                if p.hasPrefix("~/") { p = (p as NSString).expandingTildeInPath }
+                if !p.hasPrefix("/") { p = (cwd as NSString).appendingPathComponent(p) }
+                paths.append((p as NSString).standardizingPath)
+            }
+        }
+        let since = translator.turnStarted / 1000 - 2
+        var seen = Set<String>()
+        var files: [J] = []
+        for p in paths where !seen.contains(p) {
+            seen.insert(p)
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: p, isDirectory: &isDir), !isDir.boolValue,
+                  let m = (try? FileManager.default.attributesOfItem(atPath: p))?[.modificationDate] as? Date,
+                  m.timeIntervalSince1970 >= since else { continue }
+            files.append(["path": p, "description": ""])
+        }
+        if !files.isEmpty { append("deliverables/presented", ["files": Array(files.prefix(8))], nowMs()) }
+    }
+
+    // -- approvals and questions ------------------------------------------------------------------
+
+    private func paused(_ turn: String, _ reason: J) {
+        if let a = reason.obj("Approval") {
+            let tools = a.objs("tools")
+            approvals = (turn, tools.compactMap { $0.str("id") }, [:])
+            for t in tools {
+                let tid = t.str("id") ?? ""
+                let name = AnteTranslator.toolName(t.str("name") ?? "tool")
+                _ = backend.ask("approval/request", agent: id, request: ["toolName": name, "reason": a.str("message") ?? "", "callId": tid,
+                                                                        "sessionId": id]) { [weak self] v in
+                    self?.answerApproval(turn, tid, v as? String ?? "rejected")
+                }
+            }
+            backend.sessionChanged(id, running: true)
+        } else if let q = reason.obj("Question") {
+            let callId = q.str("tool_use_id") ?? ""
+            question = (turn, callId)
+            let qs: [J] = q.objs("questions").enumerated().map { i, x in
+                ["id": "q\(i)", "header": x.str("header") ?? "", "question": x.str("question") ?? "", "multiSelect": x.bool("multi_select"),
+                 "options": x.objs("options").map { ["label": $0.str("label") ?? "", "description": $0.str("description") ?? ""] as J }]
+            }
+            set("userQuestions", ["active": [["callId": callId, "state": "pending", "questions": qs] as J]] as J)
+        }
+    }
+
+    private func answerApproval(_ turn: String, _ tool: String, _ outcome: String) {
+        guard var a = approvals, a.turn == turn else { return }
+        a.answers[tool] = outcome
+        approvals = a
+        guard a.answers.count >= a.ids.count else { return }
+        approvals = nil
+        let responses: [J] = a.ids.map { tid in
+            let o = a.answers[tid] ?? "rejected"
+            let d = o == "allowed-once" ? "Accept" : o == "allowed-session" ? "AcceptForSession" : o == "allowed-always" ? "AcceptAlways" : "Deny"
+            return ["tool_use_id": tid, "decision": d]
+        }
+        send(["ApprovalResponse": ["turn_id": turn, "responses": responses] as J])
+        for tid in a.ids { translator.decided([tid], a.answers[tid] ?? "rejected") }
+    }
+
+    func answerQuestion(callId: String, answers: [J]) {
+        guard let q = question, q.callId == callId else { return }
+        let list: [J] = answers.map { x in
+            var a: J = ["selected": x.strs("selected")]
+            if let c = x.str("custom"), !c.isEmpty { a["note"] = c }
+            return a
+        }
+        send(["QuestionResponse": ["turn_id": q.turn, "tool_use_id": q.callId, "reply": ["Answered": list] as J] as J])
+        clearQuestion()
+    }
+
+    private func clearQuestion() {
+        guard question != nil else { return }
+        question = nil
+        set("userQuestions", ["active": [] as [J]] as J)
+    }
+
+    // -- plan mode ------------------------------------------------------------------------------
+
+    private func askPlanApproval(_ plan: String) {
+        set("plan", ["active": true, "pending": ["plan": plan] as J] as J)
+        _ = backend.ask("approval/request", agent: id, request: ["toolName": "exit_plan_mode", "reason": "Approve this plan to start working on it.",
+                                                                "callId": "plan_" + ULID.make(), "sessionId": id]) { [weak self] v in
+            guard let self = self else { return }
+            if (v as? String) == "allowed-once" {
+                self.setPlanMode(false) { self.run("The plan is approved. Carry it out now.") }
+            } else {
+                self.set("plan", ["active": true] as J)
+            }
+        }
+    }
+
+    /// Plan mode limits Ante to reading tools; switching restarts the process (not mid-turn).
+    private func setPlanMode(_ on: Bool, then: (() -> Void)? = nil) {
+        planMode = on
+        set("plan", ["active": on] as J)
+        set("agentPreset", on ? "plan" : "standard")
+        if engine != nil && !running { engine?.stop(); engine = nil; ready = false }
+        then?()
+    }
+
+    // -- model, access, title -------------------------------------------------------------------
+
+    func selectModel(provider: String, model m: String, effort: String?) {
+        model = (provider, m, effort)
+        pendingModel = true
+        backend.defaultModel = (provider, m, effort)
+        set("modelSelection", ["next": ["provider": provider, "model": m, "reasoningEffort": effort ?? NSNull()] as J] as J)
+        if engine != nil && ready && !running { applyModel() }
+    }
+
+    private func applyModel() {
+        guard let m = model, engine != nil, ready, !running else { return }
+        pendingModel = false
+        var spec: J = ["id": m.model]
+        if let e = m.effort { spec["effort"] = e }
+        send(["UpdateSession": ["provider": m.provider, "model": spec] as J])
+    }
+
+    func setAccess(_ v: String) {
+        access = v
+        set("permissions", ["currentValue": Access.dsh(v)] as J)
+        if engine != nil && ready { send(["UpdateSession": ["permission_mode": v] as J]) }
+    }
+
+    func rename(_ t: String) {
+        title = t
+        if engine != nil && ready && !running { send(["UpdateSession": ["title": t] as J]) }
+    }
+
+    // -- fork and rewind --------------------------------------------------------------------------
+
+    private var forkDone: ((Result<Any, APIError>) -> Void)?
+
+    func fork(atSeq: Int?, _ done: @escaping (Result<Any, APIError>) -> Void) {
+        guard !running else { done(.failure(APIError(code: "busy", message: "Wait for the turn to finish, then fork."))); return }
+        guard !blank || !records.isEmpty else { done(.failure(APIError(code: "empty", message: "There is nothing to fork yet."))); return }
+        loadHistory()
+        // Fork after the message at `atSeq`: before the next input, or the whole conversation.
+        var at: String?
+        if let s = atSeq {
+            at = records.first { ($0.int("seq") ?? 0) > s && $0.str("type") == "user/message" }?.obj("data")?.str("turnId")
+        }
+        forkDone = done
+        ensureEngine { [weak self] in
+            var op: J = [:]
+            if let a = at { op["at"] = a }
+            self?.send(["ForkSession": op])
+        }
+    }
+
+    private func forked(_ f: J) {
+        guard let nid = f.str("session_id"), let done = forkDone else { return }
+        forkDone = nil
+        backend.adopt(nid, from: id, cwd: cwd)
+        done(.success(["sessionId": nid] as J))
+    }
+
+    private func rewindLast() -> String? {
+        guard !running else { return "Wait for the turn to finish." }
+        loadHistory()
+        guard let last = records.last(where: { $0.str("type") == "user/message" })?.obj("data")?.str("turnId") else { return "Nothing to rewind." }
+        ensureEngine { [weak self] in self?.send(["RewindSession": ["to": last] as J]) }
+        return nil
+    }
+
+    private func reloadAfterRewind() {
+        records = []
+        seq = 0
+        outline = []
+        turns = 0
+        historyLoaded = false
+        loadHistory()
+        for f in followers {
+            f.push(["type": "snapshot", "header": ["sessionId": id, "cwd": cwd] as J, "cursor": seq, "hasMore": false,
+                    "records": records.map { ["event": $0] as J }, "assistantStream": ["attempts": [] as [J]] as J] as J)
+        }
+        set("turnOutline", outline)
+    }
+
+    // -- goal ---------------------------------------------------------------------------------------
+
+    func goal(_ action: String, objective: String?) {
+        switch action {
+        case "create", "edit", "resume":
+            guard let o = objective ?? goalText, !o.isEmpty else { return }
+            goalText = o
+            set("goal", ["objective": o, "status": "active"] as J)
+            ensureEngine { [weak self] in self?.send(["Goal": ["Set": o] as J]) }
+        case "pause":
+            set("goal", ["objective": goalText ?? "", "status": "paused"] as J)
+            if engine != nil { send(["Goal": "Clear"]) }
+        default:
+            goalText = nil
+            set("goal", nil)
+            if engine != nil { send(["Goal": "Clear"]) }
+        }
+    }
+
+    // -- slash commands --------------------------------------------------------------------------------
+
+    func command(_ line: String, _ done: @escaping (Result<Any, APIError>) -> Void) {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = trimmed.dropFirst().split(separator: " ", maxSplits: 1).map(String.init)
+        let name = parts.first ?? ""
+        let rest = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
+        let text: (String) -> Void = { done(.success(["result": ["kind": "text", "text": $0] as J] as J)) }
+        let error: (String) -> Void = { done(.success(["result": ["kind": "error", "text": $0] as J] as J)) }
+        switch name {
+        case "compact":
+            ensureEngine { [weak self] in self?.send(["Compact": rest.isEmpty ? [:] as J : ["instructions": rest] as J]) }
+            text("")
+        case "context":
+            ensureEngine { [weak self] in self?.send("ContextReport") }
+            text("")
+        case "goal":
+            if rest.isEmpty { text(goalText.map { "Goal: \($0)" } ?? "No goal is set. Type /goal followed by a condition.") }
+            else if rest == "clear" { goal("clear", objective: nil); text("Goal cleared.") }
+            else { goal("create", objective: rest); text("") }
+        case "plan":
+            guard !running else { error("Wait for the turn to finish."); return }
+            let on = rest.isEmpty ? !planMode : !(rest == "off" || rest == "exit")
+            setPlanMode(on)
+            text(on ? "Plan mode is on: Mieru investigates and proposes a plan before changing anything." : "Plan mode is off.")
+        case "permission":
+            guard let v = Access.normalize(rest) else { error("Use /permission read-only, workspace-write or danger-full-access."); return }
+            setAccess(v)
+            text("")
+        case "rewind":
+            if let e = rewindLast() { error(e) } else { text("") }
+        case "feedback":
+            text("Use the thumbs under a reply to rate it.")
+        case "":
+            error("Type a command after the slash.")
+        default:
+            guard skills.isEmpty || skills.contains(where: { $0.str("name") == name }) || backend.skills(for: id).contains(where: { $0.str("name") == name }) else {
+                error("Unknown command /\(name)."); return
+            }
+            blank = false
+            ensureEngine { [weak self] in self?.send(["SlashCommand": ["name": name, "args": rest] as J]) }
+            text("")
+        }
+    }
+}

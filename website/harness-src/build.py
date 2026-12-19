@@ -11,7 +11,7 @@ from datetime import datetime
 
 SRC = pathlib.Path(__file__).resolve().parent
 OUT = SRC.parent / "harness"
-ASSET_V = "7"
+ASSET_V = "8"
 LANGS = {
     "en": {"prefix": "", "html": "en", "label": "EN"},
     "id": {"prefix": "/id", "html": "id", "label": "ID"},
@@ -76,9 +76,9 @@ HEAD = """<!doctype html>
 <header class="bar mono">
   <a class="home" href="{{home}}" aria-label="Mieru">""" + MARK + """<b>Mieru</b></a>
   <nav aria-label="{{nav_label}}">
+    <a href="{{home_anchor}}#performance" data-nav="performance">{{nav_perf}}</a>
+    <a href="{{home_anchor}}#compatibility" data-nav="compatibility">{{nav_old}}</a>
     <a href="{{home_anchor}}#features" data-nav="features">{{nav_features}}</a>
-    <a href="{{home_anchor}}#principles" data-nav="principles">{{nav_principles}}</a>
-    <a href="{{home_anchor}}#older" data-nav="older">{{nav_old}}</a>
     <a href="{{home_anchor}}#start" data-nav="start">{{nav_start}}</a>
     <a href="{{releases_url}}"{{releases_current}}>{{nav_releases}}</a>
     <a href="{{ent_url}}"{{ent_current}}>{{nav_ent}}</a>
@@ -109,7 +109,7 @@ MAIN = """
 <main class="frame" id="top">
 
   <section id="mieru" aria-labelledby="t-hero">
-    <div class="head mono"><span>{{hero_label}}</span><span>Swift · AppKit · Node 22</span></div>
+    <div class="head mono"><span>{{hero_label}}</span><span>{{hero_head}}</span></div>
     <div class="hero">
       <div class="copy">
         <h1 id="t-hero" data-in>{{h1}}</h1>
@@ -120,12 +120,39 @@ MAIN = """
           <a class="btn mono" href="{{repo}}">""" + GH + """{{gh_view}}</a>
         </div>
         <p class="meta mono" data-in style="--d:3"><span data-meta>{{meta}}</span></p>
+        <a class="new" href="#performance" data-in style="--d:3">{{hero_new}}</a>
         <p class="note" data-in style="--d:4">{{note}}</p>
       </div>
       <div class="stage" id="stage" aria-hidden="true">
         <canvas id="ascii"></canvas>
         <div class="cap mono"><span>{{cap}}</span><span data-lens-hint>{{lens_hint}}</span></div>
       </div>
+    </div>
+  </section>
+
+  <section id="performance" aria-labelledby="t-perf">
+    <div class="head mono"><span>{{pf_label}}</span><span>{{pf_meta}}</span></div>
+    <div class="intro">
+      <h2 id="t-perf" data-in>{{pf_h2}}</h2>
+      <p data-in style="--d:1">{{pf_intro}}</p>
+    </div>
+    <div class="perf">
+{{perf}}
+    </div>
+    <p class="perf-method">{{pf_method}}</p>
+  </section>
+
+  <section id="compatibility" aria-labelledby="t-older">
+    <div class="head mono"><span>{{old_label}}</span><span>{{old_meta}}</span></div>
+    <div class="principles older">
+      <div class="lead">
+        <h2 id="t-older" data-in>{{old_h2}}</h2>
+        <p data-in style="--d:1">{{old_p}}</p>
+        <p class="meta mono" data-in style="--d:2">{{min_text}} · {{universal}} · {{size}}</p>
+      </div>
+      <dl>
+{{olds}}
+      </dl>
     </div>
   </section>
 
@@ -137,33 +164,6 @@ MAIN = """
     </div>
     <div class="grid">
 {{cards}}
-    </div>
-  </section>
-
-  <section id="principles" aria-labelledby="t-principles">
-    <div class="head mono"><span>{{pr_label}}</span><span>{{pr_meta}}</span></div>
-    <div class="principles">
-      <div class="lead">
-        <h2 id="t-principles" data-in>{{pr_h2}}</h2>
-        <p data-in style="--d:1">{{pr_p}}</p>
-      </div>
-      <dl>
-{{principles}}
-      </dl>
-    </div>
-  </section>
-
-  <section id="older" aria-labelledby="t-older">
-    <div class="head mono"><span>{{old_label}}</span><span>{{old_meta}}</span></div>
-    <div class="principles older">
-      <div class="lead">
-        <h2 id="t-older" data-in>{{old_h2}}</h2>
-        <p data-in style="--d:1">{{old_p}}</p>
-        <p class="meta mono" data-in style="--d:2">{{min_text}} · {{universal}} · {{size}}</p>
-      </div>
-      <dl>
-{{olds}}
-      </dl>
     </div>
   </section>
 
@@ -204,9 +204,9 @@ MAIN = """
 
 <nav class="index" aria-label="{{nav_label}}">
   <a href="#mieru" data-sec="mieru">Mieru</a>
+  <a href="#performance" data-sec="performance">{{nav_perf}}</a>
+  <a href="#compatibility" data-sec="compatibility">{{nav_old}}</a>
   <a href="#features" data-sec="features">{{nav_features}}</a>
-  <a href="#principles" data-sec="principles">{{nav_principles}}</a>
-  <a href="#older" data-sec="older">{{nav_old}}</a>
   <a href="#start" data-sec="start">{{nav_start}}</a>
 </nav>
 """
@@ -279,7 +279,27 @@ CARD = """      <article class="cell" data-in style="--d:{{d}}">
         </div>
       </article>"""
 
-VERSION = """      <li class="ver-row{{cls}}" id="v{{v}}" data-in>
+METRIC = """      <figure class="metric" data-in style="--d:{{d}}">
+        <figcaption><span class="name">{{name}}</span><b class="gain">{{gain}}</b></figcaption>
+        <div class="bars" role="img" aria-label="{{pf_old}}: {{old}}. {{pf_new}}: {{new}}.">
+          <div class="b old"><span class="mono">{{pf_old}}</span><span class="track"><i style="--w:{{wo}}"></i></span><em>{{old}}</em></div>
+          <div class="b now"><span class="mono">{{pf_new}}</span><span class="track"><i style="--w:{{wn}}"></i></span><em>{{new}}</em></div>
+        </div>
+        <p>{{note}}</p>
+      </figure>"""
+
+# Measured numbers behind the performance charts (1.4.1, 1.5), in the order of pf_data.
+# Bars are drawn to scale; the larger value of each pair fills the track.
+PERF = [(1.303, 0.025), (167, 19), (792, None), (108.58, None), (335, 240), (86.7, 38.8)]
+APP_MB = 70
+
+
+def pretty(v):
+    """1.5.0-preview.0.1 → 1.5.0 Preview 0.1"""
+    return re.sub(r"-preview\.(\d+(?:\.\d+)*)$", r" Preview \1", v)
+
+
+VERSION = """      <li class="ver-row{{cls}}" id="v{{vid}}" data-in>
         <div class="ver-id">
           <h2>{{v}}</h2>
           <p class="mono">{{when}}{{tag}}</p>
@@ -325,18 +345,32 @@ def build(lang):
         "dmg": latest["dmg"], "dmg_file": latest["dmg"].rsplit("/", 1)[1],
         "sha": latest["sha256"], "size": mb(size), "v": latest["version"],
         "rel_date": s["released"].replace("{d}", date(latest["date"], lang)),
-        "dl_text": s["download"].replace("{v}", latest["version"]),
+        "dl_text": s["download"].replace("{v}", pretty(latest["version"])),
         "min_text": s["min"].replace("{m}", "11"),
         "meta": " · ".join([s["min"].replace("{m}", "11"), s["universal"], mb(size)]),
-        "rel_h3": s["rel_h3"].replace("{v}", latest["version"]),
+        "rel_h3": s["rel_h3"].replace("{v}", pretty(latest["version"])),
         "rel_notes": "".join(f"<li>{html.escape(n)}</li>" for n in latest["notes"][lang]),
     })
+    dmg_mb = size / 1e6
+    facts = {"dmg_mb": mb(size), "app_mb": f"{APP_MB} MB",
+             "disk_gain": s["pf_gain_x"].replace("{n}", f"{792 / APP_MB:.0f}"),
+             "dmg_gain": s["pf_gain_x"].replace("{n}", f"{PERF[3][0] / dmg_mb:.1f}".replace(".", "," if lang == "id" else "."))}
+    numbers = [(a, b if b is not None else (APP_MB if i == 2 else dmg_mb)) for i, (a, b) in enumerate(PERF)]
+    rows = []
+    for i, ((name, gain, old, new, note), (a, b)) in enumerate(zip(s.pop("pf_data"), numbers)):
+        top = max(a, b)
+        sub = lambda t: re.sub(r"\{(\w+)\}", lambda m: facts.get(m.group(1), m.group(0)), t)
+        rows.append(fill(METRIC, {"d": str(i % 3), "name": name, "gain": sub(gain), "old": old, "new": sub(new), "note": sub(note),
+                                  "wo": f"{a / top * 100:.2f}%", "wn": f"{b / top * 100:.2f}%", "pf_old": s["pf_old"], "pf_new": s["pf_new"]}))
+    s["perf"] = "\n".join(rows)
+    for k in ("steps_data", "old_data"):
+        s[k] = [[t.replace("{dmg_mb}", mb(size)) for t in row] for row in s[k]]
+    for k in ("lede", "desc"):
+        s[k] = s[k].replace("{dmg_mb}", mb(size))
+    for c in s["cards_data"]: c["pre"] = c["pre"].replace("{dmg_mb}", mb(size))
     s["cards"] = "\n".join(fill(CARD, {**c, "d": str(i % 4)}) for i, c in enumerate(s.pop("cards_data")))
-    s["principles"] = "\n".join(
-        f'        <div class="row" data-in style="--d:{i}"><dt>{dt}</dt><dd>{dd}</dd></div>'
-        for i, (dt, dd) in enumerate(s.pop("principles_data")))
     s["olds"] = "\n".join(
-        f'        <div class="row" data-in style="--d:{i}"><dt>{dt}</dt><dd>{dd}</dd></div>'
+        f'        <div class="row" data-in style="--d:{i % 4}"><dt>{dt}</dt><dd>{dd}</dd></div>'
         for i, (dt, dd) in enumerate(s.pop("old_data")))
     s["offers"] = "\n".join(
         f'          <div class="row"><dt>{dt}</dt><dd>{dd}</dd></div>' for dt, dd in s.pop("ent_offer"))
@@ -351,6 +385,7 @@ def build(lang):
     i18n["feedNotes"] = lang == "id"
     i18n["notes"] = {r["version"]: r["notes"][lang] for r in releases}
     i18n["relH3"] = rel_h3_raw
+    i18n["pretty"] = True
     s["i18n"] = json.dumps(i18n, ensure_ascii=False).replace("</", "<\\/")
 
     for page in ("main", "releases", "enterprise"):
@@ -383,7 +418,7 @@ def build(lang):
                            f'<p class="mono sha-line" title="{r["sha256"]}">SHA-256 {r["sha256"][:16]}…</p>')
                 else:
                     get = f'<p class="mono gone">{s["r_gone"]}</p>'
-                rows.append(fill(VERSION, {"v": r["version"], "when": when, "tag": tag, "notes": notes, "get": get,
+                rows.append(fill(VERSION, {"v": pretty(r["version"]), "vid": r["version"], "when": when, "tag": tag, "notes": notes, "get": get,
                                            "cls": " is-latest" if r is latest else ""}))
             t.update(page_title=s["r_title"], page_desc=s["r_desc"], canonical=f"{SITE}{p}/releases/",
                      home_anchor=f"{p}/" if p else "/?lang=en", releases_current=' aria-current="page"',

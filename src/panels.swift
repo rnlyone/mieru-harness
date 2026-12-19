@@ -1067,6 +1067,16 @@ final class InfoPanel: NSView {
                 return selectable(t)
             })
         }
+        // Chapters the user pinned
+        if let chapters = p.get(s, "chapters") as? [J], !chapters.isEmpty {
+            section("Chapters", chapters.map { c in
+                let seq = c.int("seq") ?? 0
+                let b = ActionButton(String((c.str("title") ?? "Chapter").prefix(80)), symbol: "bookmark.fill", size: 11.5, tint: Theme.ink) { [weak self] in self?.onJumpToSeq?(seq) }
+                b.lineBreakMode = .byTruncatingTail
+                b.alignment = .left
+                return b
+            })
+        }
         // Outline of turns
         if let outline = p.get(s, "turnOutline") as? [J], !outline.isEmpty {
             section("Outline", outline.suffix(40).map { t in
@@ -1166,7 +1176,13 @@ final class FilePreview: NSView {
 
     private func show(_ v: NSView) {
         subviews.forEach { $0.removeFromSuperview() }
-        guard v is NSTextField else { pin(v, in: self, NSEdgeInsets(top: 4, left: 8, bottom: 8, right: 8)); return }
+        guard v is NSTextField else {
+            // PDFs, pictures and documents sit in a card with rounded corners.
+            let card = RoundedClip()
+            pin(v, in: card)
+            pin(card, in: self, NSEdgeInsets(top: 4, left: 8, bottom: 8, right: 8))
+            return
+        }
         // A message sits at the top. Pinned to the bottom as well, its height would hold the
         // whole window to that size.
         v.translatesAutoresizingMaskIntoConstraints = false
@@ -1181,6 +1197,32 @@ final class FilePreview: NSView {
 }
 
 /// The icon Finder shows for a file of this name, or for a folder.
+/// Clips what it holds to rounded corners, with a hairline edge.
+final class RoundedClip: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = 12
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+        layer?.borderWidth = 1
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateLayer()
+    }
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        let saved = NSAppearance.current
+        NSAppearance.current = effectiveAppearance
+        layer?.borderColor = Theme.hairline.cgColor
+        layer?.backgroundColor = Theme.fill.cgColor
+        NSAppearance.current = saved
+    }
+}
+
 func fileIcon(_ name: String, isDir: Bool) -> NSImage {
     let img: NSImage
     if isDir {

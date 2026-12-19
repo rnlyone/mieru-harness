@@ -17,6 +17,9 @@ final class TranscriptView: NSView {
     /// Message actions.
     var onFeedback: ((Item, String) -> Void)?
     var onFork: ((Item) -> Void)?
+    /// Pins the message as a chapter (or unpins it): chapters list in the Info panel.
+    var onPinChapter: ((Item) -> Void)?
+    var chapterSeqs: Set<Int> = []
     var onOpenPath: ((String) -> Void)?
     /// Turns a path the agent gave (maybe relative to the workspace) into a full one.
     var resolvePath: ((String) -> String)?
@@ -205,7 +208,7 @@ final class RowView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     func update(_ it: Item) {
-        var sig = "\(it.kind)|\(it.attachments.count)|\(it.text.count)|\(it.status)|\(it.output.count)|\(it.argsText.count)|\(it.messageId)|\(it.live)|\(owner?.feedback[it.messageId.replacingOccurrences(of: "!", with: "")] ?? "")|\(owner?.reported.contains(it.id) == true)"
+        var sig = "\(it.kind)|\(it.attachments.count)|\(it.text.count)|\(it.status)|\(it.output.count)|\(it.argsText.count)|\(it.messageId)|\(it.live)|\(owner?.feedback[it.messageId.replacingOccurrences(of: "!", with: "")] ?? "")|\(owner?.reported.contains(it.id) == true)|\(owner?.chapterSeqs.contains(it.seq) == true)"
         if it.kind == .group {
             // Collapsed, only the summary matters; open, every step does.
             sig += "|" + RowView.groupTitle(it.children).title + "|\(RowView.groupState(it.children))"
@@ -378,7 +381,11 @@ final class RowView: NSView {
         let images = it.attachments.filter { $0.str("block") == "image" }
         let files = it.attachments.filter { $0.str("block") != "image" }
         if !images.isEmpty {
-            let row = hstack(images.prefix(4).map { AttachmentThumb($0) }, spacing: 6)
+            let row = hstack(images.prefix(4).map { a -> NSView in
+                let t = AttachmentThumb(a)
+                t.onOpenPath = { [weak self] p in self?.owner?.onOpenPath?(p) }
+                return t
+            }, spacing: 6)
             row.alignment = .bottom
             column.addArrangedSubview(row)
             if images.count > 4 { column.addArrangedSubview(makeLabel("+\(images.count - 4) more", size: 11.5, color: Theme.inkSoft)) }
@@ -413,9 +420,12 @@ final class RowView: NSView {
         copy.toolTip = "Copy"
         let fork = ActionButton("", symbol: "arrow.triangle.branch", size: 11) { [weak self] in self?.owner?.onFork?(it) }
         fork.toolTip = "Fork from here"
+        let pinned = owner?.chapterSeqs.contains(it.seq) ?? false
+        let pinButton = ActionButton("", symbol: pinned ? "bookmark.fill" : "bookmark", size: 11) { [weak self] in self?.owner?.onPinChapter?(it) }
+        pinButton.toolTip = pinned ? "Unpin chapter" : "Pin as a chapter"
         var meta: [NSView] = []
         if it.time > 0 { meta.append(makeLabel(relativeTime(it.time) == "now" ? "just now" : relativeTime(it.time) + " ago", size: 11.5, color: Theme.inkSoft)) }
-        meta += [copy, fork]
+        meta += [copy, fork, pinButton]
         column.addArrangedSubview(hstack(meta, spacing: 8))
         column.translatesAutoresizingMaskIntoConstraints = false
         addSubview(column)
@@ -428,6 +438,7 @@ final class RowView: NSView {
         bubble?.menu = makeMenu([
             ClosureMenuItem("Copy", symbol: "doc.on.doc") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(it.text, forType: .string) },
             ClosureMenuItem("Fork from Here", symbol: "arrow.triangle.branch") { [weak self] in self?.owner?.onFork?(it) },
+            ClosureMenuItem(pinned ? "Unpin Chapter" : "Pin as a Chapter", symbol: "bookmark") { [weak self] in self?.owner?.onPinChapter?(it) },
         ])
     }
 
@@ -470,7 +481,12 @@ final class RowView: NSView {
             up.toolTip = "Good response"
             let down = ActionButton("", symbol: rating == "negative" ? "hand.thumbsdown.fill" : "hand.thumbsdown", size: 11) { [weak self] in self?.owner?.onFeedback?(it, "negative") }
             down.toolTip = "Bad response"
-            stack.addArrangedSubview(hstack([copy, up, down], spacing: 12))
+            let fork = ActionButton("", symbol: "arrow.triangle.branch", size: 11) { [weak self] in self?.owner?.onFork?(it) }
+            fork.toolTip = "Fork from here"
+            let pinned = owner?.chapterSeqs.contains(it.seq) ?? false
+            let pinButton = ActionButton("", symbol: pinned ? "bookmark.fill" : "bookmark", size: 11) { [weak self] in self?.owner?.onPinChapter?(it) }
+            pinButton.toolTip = pinned ? "Unpin chapter" : "Pin as a chapter"
+            stack.addArrangedSubview(hstack([copy, up, down, fork, pinButton], spacing: 12))
         }
         pin(stack, in: self)
     }
@@ -609,7 +625,7 @@ final class RowView: NSView {
             self?.owner?.onReport?(it)
         }
         report.isEnabled = !done
-        report.toolTip = done ? "This problem was sent to the Mieru developers" : "Send this error and the harness log to the Mieru developers"
+        report.toolTip = done ? "This problem was sent to the Mieru developers" : "Send this error and the engine log to the Mieru developers"
         let message = selectable(text)
         let row = hstack([message, report], spacing: 10)
         row.alignment = .top
@@ -763,6 +779,7 @@ final class AttachmentThumb: NSView {
         widthAnchor.constraint(equalToConstant: size.width).isActive = true
         heightAnchor.constraint(equalToConstant: size.height).isActive = true
         toolTip = a.str("name")
+        attachment = a
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
         setAccessibilityLabel(a.str("name") ?? "Image")
@@ -778,6 +795,17 @@ final class AttachmentThumb: NSView {
     }
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    private var attachment: J = [:]
+    /// Click: the picture full size, or its file in the side panel's preview.
+    var onOpenPath: ((String) -> Void)?
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+        guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        if let p = AttachmentThumb.path(attachment), let open = onOpenPath { open(p); return }
+        if let img = AttachmentThumb.load(attachment) { ImageViewer.show(img, title: attachment.str("name") ?? "Image") }
+    }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+
     override func viewDidChangeEffectiveAppearance() {
         let saved = NSAppearance.current
         NSAppearance.current = effectiveAppearance
@@ -786,9 +814,21 @@ final class AttachmentThumb: NSView {
         NSAppearance.current = saved
     }
 
+    /// The file an attachment points at, when it has one (Ante attachments do).
+    static func path(_ a: J) -> String? {
+        let p = a.str("path") ?? a.obj("attachment")?.str("path")
+        return p.flatMap { exists($0) ? $0 : nil }
+    }
+
     private static var cache = NSCache<NSString, NSImage>()
     /// `sha256:ab12…` lives at attachments/v1/objects/ab/ab12….
     static func load(_ a: J) -> NSImage? {
+        if let p = path(a) {
+            if let hit = cache.object(forKey: p as NSString) { return hit }
+            guard let img = NSImage(contentsOfFile: p) else { return nil }
+            cache.setObject(img, forKey: p as NSString)
+            return img
+        }
         guard let id = a.str("attachmentId") else { return nil }
         if let hit = cache.object(forKey: id as NSString) { return hit }
         let hex = id.components(separatedBy: ":").last ?? id

@@ -128,6 +128,8 @@ final class StepHeader: NSView {
     private let since: Date?
     private var timer: Timer?
     private let action: () -> Void
+    /// The pictures take their own clicks: each opens its preview.
+    private weak var thumbStrip: NSView?
     private static let sheenPeriod: CFTimeInterval = 2.0
 
     init(title text: String, expanded: Bool, live: Bool, since: Date?, thumbs: [NSImage] = [], onThumb: ((Int) -> Void)? = nil, action: @escaping () -> Void) {
@@ -151,6 +153,7 @@ final class StepHeader: NSView {
         // Pictures the steps made, small, after the chevron (as Claude shows them).
         if !thumbs.isEmpty {
             let strip = hstack([], spacing: 4)
+            thumbStrip = strip
             for (i, img) in thumbs.enumerated() {
                 let b = ClosureButton(title: "") { onThumb?(i) }
                 b.isBordered = false
@@ -237,8 +240,15 @@ final class StepHeader: NSView {
         return "\(s / 3600)h \(String(format: "%02d", s / 60 % 60))m"
     }
 
-    // One button: the labels inside never take the click.
-    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    // One button: the labels inside never take the click; the pictures do.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard frame.contains(point) else { return nil }
+        if let strip = thumbStrip, let sv = superview {
+            let local = strip.convert(point, from: sv)
+            if strip.bounds.contains(local), let hit = strip.hitTest(strip.convert(local, to: strip.superview)), hit !== strip { return hit }
+        }
+        return self
+    }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
         if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }

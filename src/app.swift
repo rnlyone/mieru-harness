@@ -94,6 +94,11 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private func build() {
         let back = SeaBackdrop()
         window.contentView = back
+        back.onDropFiles = { [weak self] urls in
+            guard let self = self, self.api != nil else { return }
+            urls.forEach { self.composer.attach($0) }
+            self.window.makeFirstResponder(self.composer.text)
+        }
 
         backdrop = back
         let side = SolidPanel(radius: 16)
@@ -163,6 +168,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         transcript.empty.addArrangedSubview(helloSub)
         transcript.onFeedback = { [weak self] it, rating in self?.giveFeedback(it, rating) }
         transcript.onFork = { [weak self] it in self?.fork(atSeq: it.seq) }
+        transcript.onPinChapter = { [weak self] it in self?.pinChapter(it) }
         transcript.onOpenPath = { [weak self] p in self?.openPath(p) }
         transcript.resolvePath = { [weak self] p in
             guard let self = self, !p.hasPrefix("/") else { return p }
@@ -316,7 +322,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     func attach(api: DSHAPI) {
         self.api = api
-        BrowserAddress.appOrigin = api.base
+        BrowserAddress.appOrigin = nil
         LinkField.onOpen = { [weak self] u in self?.openLink(u) ?? false }
         overlay.isHidden = true
         composer.isHidden = false
@@ -562,7 +568,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         // Slash commands run directly.
         if text.hasPrefix("/") {
             let name = String(text.dropFirst().split(separator: " ").first ?? "")
-            let known = ["compact", "export", "feedback", "goal", "permission", "plan"]
+            let known = ["compact", "context", "export", "feedback", "goal", "permission", "plan", "rewind"]
             if known.contains(name) || (current().flatMap { commands[$0] }?.contains { $0.str("name") == name } ?? false) {
                 if name == "export" { exportSession(nil); return }
                 ensureSession { [weak self] _ in self?.runCommand(text, receipts: attachments.compactMap { $0.receipt }) }
@@ -625,6 +631,19 @@ final class MainWindow: NSObject, NSWindowDelegate {
         api?.run("session/selectModel", ["request": req], in: window) { [weak self] _ in self?.refreshControls() }
     }
 
+    /// Pins a message as a chapter of the session, or unpins it.
+    private func pinChapter(_ it: Item) {
+        guard let id = current() else { return }
+        let words = it.text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+        let title = words.isEmpty ? "Chapter" : String(words.prefix(60))
+        api?.run("session/pinChapter", ["request": ["sessionId": id, "seq": it.seq, "title": title] as J], in: window) { [weak self] v in
+            guard let self = self, self.current() == id else { return }
+            self.transcript.chapterSeqs = Set(((v as? J)?.objs("chapters") ?? []).compactMap { $0.int("seq") })
+            self.render()
+            self.right.info.refresh()
+        }
+    }
+
     private func fork(atSeq seq: Int?) {
         guard let id = current() else { return }
         var req: J = ["sessionId": id]
@@ -671,6 +690,9 @@ final class MainWindow: NSObject, NSWindowDelegate {
         var items = m.items()
         if let id = currentId, let extra = notices[id] { items = merge(items, extra) }
         transcript.feedback = feedback.mapValues { $0.rating }
+        if let id = currentId {
+            transcript.chapterSeqs = Set(((projections?.get(id, "chapters") as? [J]) ?? []).compactMap { $0.int("seq") })
+        }
         transcript.show(items, hasMore: m.hasMore) { [weak m] in m?.loadEarlier {} }
         if !trajectory.isHidden { trajectory.show(m.events) }
         // Missing key: offer to fix it right where the failure shows.
@@ -712,13 +734,13 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private var offline = false
     private var offlineNotice: (session: String, id: String)?
     private func connectionChanged(_ up: Bool) {
-        sidebar.connection.stringValue = up ? "" : "Reconnecting to Mieru Harness…"
+        sidebar.connection.stringValue = up ? "" : "Reconnecting to the engine…"
         if !up {
             guard !offline else { return }
             offline = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
                 guard let self = self, self.offline, self.offlineNotice == nil, let id = self.currentId, !self.draft else { return }
-                self.notice(id, "Lost the connection to Mieru Harness. Reconnecting… The chat catches up once it is back.", error: false)
+                self.notice(id, "Lost the connection to the engine. Reconnecting… The chat catches up once it is back.", error: false)
                 self.offlineNotice = (id, self.notices[id]?.last?.id ?? "")
             }
             return
@@ -821,7 +843,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     private func currentAccess() -> String {
         if let id = current(), let v = (projections?.get(id, "permissions") as? J)?.str("currentValue") { return v }
-        return draftAccess ?? "workspace-write"
+        return draftAccess ?? Access.dsh(Access.normalize(UserDefaults.standard.string(forKey: "defaultAccess")) ?? Access.auto)
     }
     private func currentPreset() -> String? {
         if let id = current() {
@@ -875,14 +897,16 @@ final class MainWindow: NSObject, NSWindowDelegate {
         let cur = currentModel()
         var name = cur?.model ?? "Model"
         var effort = cur?.effort
+        var effortName: String?
         for g in catalog.objs("groups") where g.str("id") == cur?.provider {
             if let m = g.objs("models").first(where: { $0.str("id") == cur?.model }) {
                 name = m.str("name") ?? name
                 if effort == nil { effort = m.at("reasoning.defaultEffort") as? String }
+                effortName = ((m.at("reasoning.efforts") as? [J]) ?? []).first { $0.str("id") == effort }?.str("name")
             }
         }
         composer.model.removeAllItems()
-        composer.model.addItem(withTitle: name + (effort.map { " · \(humanize($0))" } ?? ""))
+        composer.model.addItem(withTitle: name + ((effortName ?? effort.map { humanize($0) }).map { " · \($0)" } ?? ""))
         refreshHeader()
     }
 
@@ -961,7 +985,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     private func buildPlusMenu(_ menu: NSMenu) {
         while menu.items.count > 1 { menu.removeItem(at: 1) }
-        menu.addItem(ClosureMenuItem("Attach Files…", symbol: "paperclip") { [weak self] in self?.attachFiles() })
+        menu.addItem(ClosureMenuItem("Attach Files…", symbol: "paperclip") { [weak self] in self?.attachFiles(nil) })
         menu.addItem(.separator())
         let list = current().flatMap { commands[$0] } ?? []
         if list.isEmpty, let id = current() { loadCommands(id) }
@@ -982,7 +1006,9 @@ final class MainWindow: NSObject, NSWindowDelegate {
         }
     }
 
-    private func attachFiles() {
+    /// File ▸ Attach Files… (Cmd+U) and the + menu.
+    @objc func attachFiles(_ sender: Any?) {
+        guard api != nil else { NSSound.beep(); return }
         let p = NSOpenPanel()
         p.allowsMultipleSelection = true
         p.canChooseDirectories = false
@@ -1175,10 +1201,10 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     private func keyCard() -> NSView {
         cardFrame([
-            makeLabel("Connect DeepSeek", size: 14, weight: .semibold),
-            selectable(plain("Add your DeepSeek API key, or sign in with your DeepSeek account, so sessions can reach the model.", size: 12.5, color: Theme.inkSoft)),
-            hstack([pushButton("Add API Key…", primary: true) { [weak self] in self?.askForKey() },
-                    pushButton("Sign In…") { [weak self] in self?.openSettings()?.show(page: 0) }], spacing: 8),
+            makeLabel("Connect a model", size: 14, weight: .semibold),
+            selectable(plain("Add your DeepSeek API key, or sign in with Antix, so sessions can reach a model. Other providers' keys are under Settings ▸ Models & Providers.", size: 12.5, color: Theme.inkSoft)),
+            hstack([pushButton("Add DeepSeek Key…", primary: true) { [weak self] in self?.askForKey() },
+                    pushButton("Sign In with Antix…") { [weak self] in self?.openSettings()?.show(page: 0) }], spacing: 8),
         ], strong: false)
     }
 
@@ -1357,7 +1383,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         guard let settings = settings else {
             let a = NSAlert()
             a.messageText = "Settings aren't available yet"
-            a.informativeText = "Mieru is still starting its harness. Try again in a moment. If this stays, quit and reopen Mieru."
+            a.informativeText = "Mieru is still starting its engine. Try again in a moment. If this stays, quit and reopen Mieru."
             a.beginSheetModal(for: window)
             return nil
         }
@@ -1412,6 +1438,12 @@ final class MainWindow: NSObject, NSWindowDelegate {
     }
 
     @objc func toggleRight(_ sender: Any?) { setPanels(side: sideShown, right: !rightShown, opening: .right) }
+    /// Edit ▸ Find Session (⌘F): the sidebar's search box, showing the sidebar if hidden.
+    @objc func findSession(_ sender: Any?) {
+        if !sideShown { setPanels(side: true, right: rightShown, opening: .side) }
+        sidebar.search.focus()
+    }
+
     @objc func toggleSide(_ sender: Any?) { setPanels(side: !sideShown, right: rightShown, opening: .side) }
 
     private enum Opening { case side, right }

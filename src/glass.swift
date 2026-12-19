@@ -72,6 +72,41 @@ class AdaptiveView: NSView {
 /// The window's backdrop: the blurred desktop, with three soft pools of colour so
 /// that the panels in front have something to frost.
 final class SeaBackdrop: AdaptiveView {
+    /// Files dropped anywhere in the window that no other view takes.
+    var onDropFiles: (([URL]) -> Void)? { didSet { registerForDraggedTypes(onDropFiles == nil ? [] : [.fileURL]) } }
+    private lazy var dropRing: NSView = {
+        let v = NSView()
+        v.wantsLayer = true
+        v.layer?.borderWidth = 2
+        v.layer?.cornerRadius = 14
+        v.layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.8).cgColor
+        v.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.06).cgColor
+        v.isHidden = true
+        return v
+    }()
+    private func droppedFiles(_ s: NSDraggingInfo) -> [URL] {
+        (s.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+    }
+    private func showRing(_ on: Bool) {
+        if dropRing.superview == nil { addSubview(dropRing) }
+        dropRing.frame = bounds.insetBy(dx: 6, dy: 6)
+        dropRing.isHidden = !on
+    }
+    override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation {
+        guard onDropFiles != nil, !droppedFiles(s).isEmpty else { return [] }
+        showRing(true)
+        return .copy
+    }
+    override func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation { onDropFiles != nil && !droppedFiles(s).isEmpty ? .copy : [] }
+    override func draggingExited(_ s: NSDraggingInfo?) { showRing(false) }
+    override func draggingEnded(_ s: NSDraggingInfo) { showRing(false) }
+    override func performDragOperation(_ s: NSDraggingInfo) -> Bool {
+        showRing(false)
+        let urls = droppedFiles(s)
+        guard !urls.isEmpty, let f = onDropFiles else { return false }
+        f(urls)
+        return true
+    }
     private let blur = NSVisualEffectView()
     private let tint = NSView()
     private let pools = (0..<3).map { _ in CAGradientLayer() }

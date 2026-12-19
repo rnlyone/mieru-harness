@@ -31,7 +31,17 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
         // The list's single column fills it exactly, also after the sidebar is shown again
         // or resized while hidden.
         // (The inset style keeps its own margins, so the list sizes the column itself.)
+        fitColumn()
+    }
+
+    /// One column, exactly the width of the visible list, so rows and their highlight
+    /// keep the same margin left and right from the first frame on.
+    func fitColumn() {
+        guard let col = outline.tableColumns.first, let clip = outline.enclosingScrollView?.contentView else { return }
+        let w = clip.bounds.width - outline.intercellSpacing.width
+        if w > 0, abs(col.width - w) > 0.5 { col.width = w }
         outline.sizeLastColumnToFit()
+        outline.enumerateAvailableRowViews { r, _ in r.needsDisplay = true }
     }
     /// A navigation row you can type into, as in Claude: no capsule.
     let search = SidebarSearchRow()
@@ -154,6 +164,10 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
         scroll.automaticallyAdjustsContentInsets = false
         scroll.contentInsets = NSEdgeInsetsZero
         scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.contentView.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: scroll.contentView, queue: .main) { [weak self] _ in
+            self?.fitColumn()
+        }
 
         accountButton.isBordered = false
         accountButton.alignment = .left
@@ -441,17 +455,31 @@ final class SidebarRowView: NSTableRowView {
     override func drawSelection(in dirtyRect: NSRect) {
         guard selectionHighlightStyle != .none else { return }
         Theme.rowSelected.setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 8, dy: 1), xRadius: 7, yRadius: 7).fill()
+        NSBezierPath(roundedRect: SidebarRowView.lane(self).insetBy(dx: 0, dy: 1), xRadius: 7, yRadius: 7).fill()
+    }
+    /// The part of the row inside the visible list, with equal margins on both sides,
+    /// whatever width the column has before the list settles.
+    static func lane(_ v: NSView) -> NSRect {
+        var r = v.bounds
+        if let clip = v.enclosingScrollView?.contentView {
+            let visible = v.convert(clip.bounds, from: clip)
+            r.origin.x = max(r.minX, visible.minX)
+            r.size.width = min(r.maxX, visible.maxX) - r.origin.x
+        }
+        return r.insetBy(dx: 8, dy: 0)
     }
     override var isEmphasized: Bool { get { false } set {} }
     override func drawBackground(in dirtyRect: NSRect) {}
 }
 
-/// "Search" in the navigation: a row with a magnifier that you type into. Escape clears it.
+/// Search: a real text box (a soft filled field with a magnifier and ⌘F hint), so it no
+/// longer reads as a button. Escape clears it.
 final class SidebarSearchRow: NSView, NSTextFieldDelegate {
     private let field = NSTextField()
     private let clear: ActionButton
+    private let hint = makeLabel("⌘F", size: 11, color: Theme.inkSoft)
     private var hovering = false { didSet { needsDisplay = true } }
+    private var focused = false { didSet { needsDisplay = true; refresh() } }
     private var area: NSTrackingArea?
     var onChange: (() -> Void)?
     var text: String { field.stringValue }
@@ -459,14 +487,14 @@ final class SidebarSearchRow: NSView, NSTextFieldDelegate {
     override init(frame: NSRect) {
         clear = ActionButton("", symbol: "xmark.circle.fill", size: 12) {}
         super.init(frame: frame)
-        let icon = NSImageView(image: symbol("magnifyingglass", "Search", size: 15))
+        let icon = NSImageView(image: symbol("magnifyingglass", "Search", size: 13))
         icon.contentTintColor = Theme.inkSoft
-        icon.widthAnchor.constraint(equalToConstant: 20).isActive = true
+        icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
         field.font = .systemFont(ofSize: 13)
-        field.placeholderAttributedString = NSAttributedString(string: "Search", attributes: [.foregroundColor: Theme.ink, .font: NSFont.systemFont(ofSize: 13)])
+        field.placeholderAttributedString = NSAttributedString(string: "Search sessions", attributes: [.foregroundColor: Theme.inkSoft, .font: NSFont.systemFont(ofSize: 13)])
         field.delegate = self
         field.cell?.isScrollable = true
         field.cell?.wraps = false
@@ -474,27 +502,33 @@ final class SidebarSearchRow: NSView, NSTextFieldDelegate {
         clear.toolTip = "Clear"
         clear.isHidden = true
         clear.setHandler { [weak self] in self?.reset() }
-        let row = hstack([icon, field, clear], spacing: 8)
-        pin(row, in: self, NSEdgeInsets(top: 0, left: 6, bottom: 0, right: 8))
+        hint.setContentHuggingPriority(.required, for: .horizontal)
+        let row = hstack([icon, field, hint, clear], spacing: 6)
+        row.alignment = .centerY
+        pin(row, in: self, NSEdgeInsets(top: 0, left: 9, bottom: 0, right: 8))
         heightAnchor.constraint(equalToConstant: 30).isActive = true
+        wantsLayer = true
     }
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func focus() { window?.makeFirstResponder(field) }
+    private func refresh() {
+        clear.isHidden = field.stringValue.isEmpty
+        hint.isHidden = focused || !field.stringValue.isEmpty
+    }
+    func focus() { window?.makeFirstResponder(field); focused = true }
     func reset() {
         field.stringValue = ""
-        clear.isHidden = true
         window?.makeFirstResponder(nil)
+        focused = false
         onChange?()
     }
+    func controlTextDidBeginEditing(_ obj: Notification) { focused = true }
     func controlTextDidChange(_ obj: Notification) {
-        clear.isHidden = field.stringValue.isEmpty
-        field.placeholderAttributedString = NSAttributedString(string: "Search", attributes: [.foregroundColor: Theme.inkSoft, .font: NSFont.systemFont(ofSize: 13)])
+        focused = true
+        refresh()
         onChange?()
     }
-    func controlTextDidEndEditing(_ obj: Notification) {
-        field.placeholderAttributedString = NSAttributedString(string: "Search", attributes: [.foregroundColor: Theme.ink, .font: NSFont.systemFont(ofSize: 13)])
-    }
+    func controlTextDidEndEditing(_ obj: Notification) { focused = false }
     func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
         if sel == #selector(NSResponder.cancelOperation(_:)) { reset(); return true }
         return false
@@ -509,9 +543,14 @@ final class SidebarSearchRow: NSView, NSTextFieldDelegate {
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
     override func mouseDown(with event: NSEvent) { focus() }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .iBeam) }
     override func draw(_ dirtyRect: NSRect) {
-        guard hovering || !field.stringValue.isEmpty else { return }
-        Theme.rowHover.setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill()
+        let r = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let path = NSBezierPath(roundedRect: r, xRadius: 8, yRadius: 8)
+        (hovering || focused ? Theme.fillStrong : Theme.fill).setFill()
+        path.fill()
+        path.lineWidth = focused ? 1.5 : 1
+        (focused ? NSColor.controlAccentColor.withAlphaComponent(0.7) : Theme.hairline).setStroke()
+        path.stroke()
     }
 }

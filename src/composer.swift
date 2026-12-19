@@ -159,6 +159,16 @@ final class ComposerView: NSView {
     }
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// The suggestion card hangs above the message box, outside this view's frame, where
+    /// AppKit would not look for it: clicks and the scroll wheel there reach it anyway.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if !suggestionCard.isHidden, let sv = superview {
+            let local = convert(point, from: sv)
+            if suggestionCard.frame.contains(local) { return suggestionCard.hitTest(local) ?? suggestionCard }
+        }
+        return super.hitTest(point)
+    }
+
     // -- sending ------------------------------------------------------------------
 
     @objc func sendOrStop() {

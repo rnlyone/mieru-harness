@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mieru Harness for macOS</title>
-<meta name="description" content="Mieru is a native Mac app for DeepSeek Harness: sessions, workspaces, terminal, files and browser in one window. Swift and AppKit, Node.js included, runs on macOS 11 and later.">
+<meta name="description" content="Mieru is a native Mac app for AI coding agents, made with Swift and an engine written in Rust. Sessions start in 0.03 seconds, an idle engine takes about 19 MB, and one universal app runs on macOS 11 Big Sur and later, Intel and Apple silicon.">
 <meta property="og:title" content="Mieru Harness for macOS">
-<meta property="og:description" content="Mieru is a native Mac app for DeepSeek Harness: sessions, workspaces, terminal, files and browser in one window. Swift and AppKit, Node.js included, runs on macOS 11 and later.">
+<meta property="og:description" content="Mieru is a native Mac app for AI coding agents, made with Swift and an engine written in Rust. Sessions start in 0.03 seconds, an idle engine takes about 19 MB, and one universal app runs on macOS 11 Big Sur and later, Intel and Apple silicon.">
 <meta property="og:url" content="https://harness.mieru.or.id/">
 <meta name="theme-color" content="#121316">
 <meta name="author" content="Ruzman">
@@ -20,7 +20,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=Geist+Mono:wght@400;500;700&family=Inter:wght@400;500;600&display=swap">
 
-<link rel="stylesheet" href="/assets/site.css?v=7">
+<link rel="stylesheet" href="/assets/site.css?v=8">
 </head>
 <body>
 <script>document.documentElement.classList.add("js")</script>
@@ -28,9 +28,9 @@
 <header class="bar mono">
   <a class="home" href="/?lang=en" aria-label="Mieru"><svg viewBox="128 150 264 210" aria-hidden="true"><g fill="#fff"><path d="M158.5 199 A127.5 127.5 0 0 0 286 326.5" fill="none" stroke="#fff" stroke-width="50" stroke-linecap="round"/><path d="M228.8 173.3 L341.8 205.7 A60 60 0 1 1 228.8 173.3 Z" stroke="#fff" stroke-width="16" stroke-linejoin="round"/><circle cx="352" cy="288.5" r="25.2"/></g></svg><b>Mieru</b></a>
   <nav aria-label="Page sections">
+    <a href="#performance" data-nav="performance">Performance</a>
+    <a href="#compatibility" data-nav="compatibility">Compatibility</a>
     <a href="#features" data-nav="features">Features</a>
-    <a href="#principles" data-nav="principles">Principles</a>
-    <a href="#older" data-nav="older">Older Macs</a>
     <a href="#start" data-nav="start">Install</a>
     <a href="/releases/">Releases</a>
     <a href="/enterprise/">Enterprise</a>
@@ -38,23 +38,24 @@
   <span class="grow"></span>
   <span class="langs" role="group" aria-label="Language"><a href="/?lang=en" hreflang="en" lang="en" data-lang="en" aria-current="page">EN</a><a href="/id/" hreflang="id" lang="id" data-lang="id">ID</a><a href="/jp/" hreflang="ja" lang="ja" data-lang="jp">JP</a></span>
   <span class="ver" data-version-label>macOS 11+</span>
-  <a class="get" href="https://dsh-native.ruzman.my.id/downloads/Mieru-1.4.1-macos.dmg" data-dmg><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v9M4 7l4 4 4-4M2 14.5h12" fill="none" stroke="currentColor" stroke-width="1.6"/></svg> Download</a>
+  <a class="get" href="https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.1-macos.dmg" data-dmg><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v9M4 7l4 4 4-4M2 14.5h12" fill="none" stroke="currentColor" stroke-width="1.6"/></svg> Download</a>
 </header>
 
 <main class="frame" id="top">
 
   <section id="mieru" aria-labelledby="t-hero">
-    <div class="head mono"><span>01 / Mieru Harness</span><span>Swift · AppKit · Node 22</span></div>
+    <div class="head mono"><span>01 / Mieru Harness</span><span>Swift · AppKit · Ante</span></div>
     <div class="hero">
       <div class="copy">
-        <h1 id="t-hero" data-in>Your harness, made visible.</h1>
-        <p class="lede" data-in style="--d:1"><strong>Mieru</strong> is a native Mac app for DeepSeek Harness: sessions, workspaces, terminal, files and a browser in one window. Written in Swift and AppKit, with no Chromium inside and Node.js already bundled.</p>
+        <h1 id="t-hero" data-in>Light enough for any Mac.</h1>
+        <p class="lede" data-in style="--d:1"><strong>Mieru</strong> is a native Mac app for AI coding agents, made with Swift and an engine written in Rust. Sessions start in 0.03 seconds, an idle engine takes about 19 MB, and one 37 MB download runs on macOS 11 Big Sur and later, on Intel and Apple silicon.</p>
         <div class="actions" data-in style="--d:2">
-          <a class="btn primary mono" href="https://dsh-native.ruzman.my.id/downloads/Mieru-1.4.1-macos.dmg" data-dmg><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v9M4 7l4 4 4-4M2 14.5h12" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span data-dl-text>Download Mieru 1.4.1</span></a>
+          <a class="btn primary mono" href="https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.1-macos.dmg" data-dmg><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v9M4 7l4 4 4-4M2 14.5h12" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span data-dl-text>Download Mieru 1.5.0 Preview 0.1</span></a>
           <a class="btn mono" href="#start">How to install</a>
           <a class="btn mono" href="https://github.com/rnlyone/mieru-harness"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>View on GitHub</a>
         </div>
-        <p class="meta mono" data-in style="--d:3"><span data-meta>macOS 11 or later · Universal (Apple silicon and Intel) · 109 MB</span></p>
+        <p class="meta mono" data-in style="--d:3"><span data-meta>macOS 11 or later · Universal (Apple silicon and Intel) · 37 MB</span></p>
+        <a class="new" href="#performance" data-in style="--d:3">See the numbers: Mieru 1.4.1 against 1.5</a>
         <p class="note" data-in style="--d:4"><b>Download once, and you’re done.</b> Later versions install from inside the app with Check for Updates, after a SHA-256 and signature check.</p>
       </div>
       <div class="stage" id="stage" aria-hidden="true">
@@ -64,11 +65,92 @@
     </div>
   </section>
 
-  <section id="features" aria-labelledby="t-features">
-    <div class="head mono"><span>02 / Inside the window</span><span>Eight parts, one app</span></div>
+  <section id="performance" aria-labelledby="t-perf">
+    <div class="head mono"><span>02 / Performance</span><span>Mieru 1.4.1 against 1.5 Preview</span></div>
     <div class="intro">
-      <h2 id="t-features" data-in>Every harness feature, drawn natively.</h2>
-      <p data-in style="--d:1">Mieru runs the official <b>@deepseek-ai/dsh</b> core on 127.0.0.1 and talks to it through the same API as its web interface. The difference: every screen below is real AppKit.</p>
+      <h2 id="t-perf" data-in>The same app, on a lighter engine.</h2>
+      <p data-in style="--d:1">Mieru 1.5 moves to <b>Ante</b>, an open-source agent engine written in Rust, in place of the Node.js engine 1.4 used. The windows, settings and shortcuts stay the same; what changed is how quickly it starts and how little it takes.</p>
+    </div>
+    <div class="perf">
+      <figure class="metric" data-in style="--d:0">
+        <figcaption><span class="name">Engine ready</span><b class="gain">52× faster</b></figcaption>
+        <div class="bars" role="img" aria-label="1.4.1: 1.30 s. 1.5: 0.025 s.">
+          <div class="b old"><span class="mono">1.4.1</span><span class="track"><i style="--w:100.00%"></i></span><em>1.30 s</em></div>
+          <div class="b now"><span class="mono">1.5</span><span class="track"><i style="--w:1.92%"></i></span><em>0.025 s</em></div>
+        </div>
+        <p>From starting the engine to the first session being ready.</p>
+      </figure>
+      <figure class="metric" data-in style="--d:1">
+        <figcaption><span class="name">Engine memory at rest</span><b class="gain">9× less</b></figcaption>
+        <div class="bars" role="img" aria-label="1.4.1: 167 MB. 1.5: 19 MB.">
+          <div class="b old"><span class="mono">1.4.1</span><span class="track"><i style="--w:100.00%"></i></span><em>167 MB</em></div>
+          <div class="b now"><span class="mono">1.5</span><span class="track"><i style="--w:11.38%"></i></span><em>19 MB</em></div>
+        </div>
+        <p>Each session runs its own engine and stops when idle. Five sessions open at once used 71 MB together.</p>
+      </figure>
+      <figure class="metric" data-in style="--d:2">
+        <figcaption><span class="name">On disk after first launch</span><b class="gain">11× smaller</b></figcaption>
+        <div class="bars" role="img" aria-label="1.4.1: 792 MB. 1.5: 70 MB.">
+          <div class="b old"><span class="mono">1.4.1</span><span class="track"><i style="--w:100.00%"></i></span><em>792 MB</em></div>
+          <div class="b now"><span class="mono">1.5</span><span class="track"><i style="--w:8.84%"></i></span><em>70 MB</em></div>
+        </div>
+        <p>1.4.1 is 258 MB and downloads another 534 MB of engine packages the first time it opens. 1.5 downloads nothing more.</p>
+      </figure>
+      <figure class="metric" data-in style="--d:0">
+        <figcaption><span class="name">Download</span><b class="gain">2.9× smaller</b></figcaption>
+        <div class="bars" role="img" aria-label="1.4.1: 109 MB. 1.5: 37 MB.">
+          <div class="b old"><span class="mono">1.4.1</span><span class="track"><i style="--w:100.00%"></i></span><em>109 MB</em></div>
+          <div class="b now"><span class="mono">1.5</span><span class="track"><i style="--w:34.41%"></i></span><em>37 MB</em></div>
+        </div>
+        <p>The disk image, one file for Apple silicon and Intel.</p>
+      </figure>
+      <figure class="metric" data-in style="--d:1">
+        <figcaption><span class="name">A turn that runs a command</span><b class="gain">28% quicker</b></figcaption>
+        <div class="bars" role="img" aria-label="1.4.1: 335 ms. 1.5: 240 ms.">
+          <div class="b old"><span class="mono">1.4.1</span><span class="track"><i style="--w:100.00%"></i></span><em>335 ms</em></div>
+          <div class="b now"><span class="mono">1.5</span><span class="track"><i style="--w:71.64%"></i></span><em>240 ms</em></div>
+        </div>
+        <p>Time spent by the engine, with the model's own time the same for both. With the real DeepSeek a reply takes seconds, so you will notice this less.</p>
+      </figure>
+      <figure class="metric" data-in style="--d:2">
+        <figcaption><span class="name">Sent to the model each turn</span><b class="gain">2.2× less</b></figcaption>
+        <div class="bars" role="img" aria-label="1.4.1: 86.7 KB. 1.5: 38.8 KB.">
+          <div class="b old"><span class="mono">1.4.1</span><span class="track"><i style="--w:100.00%"></i></span><em>86.7 KB</em></div>
+          <div class="b now"><span class="mono">1.5</span><span class="track"><i style="--w:44.75%"></i></span><em>38.8 KB</em></div>
+        </div>
+        <p>The instructions and tool list sent at the start of a turn. Less to send means fewer tokens to pay for.</p>
+      </figure>
+    </div>
+    <p class="perf-method">Measured in December 2026 on an Apple M1 Mac with 8 GB of memory, macOS 26.2. Both engines answered the same local stand-in for DeepSeek, with the same replies and pauses, so network and model speed are left out. Each figure is the median of five runs.</p>
+  </section>
+
+  <section id="compatibility" aria-labelledby="t-older">
+    <div class="head mono"><span>03 / Compatibility</span><span>macOS 11 Big Sur and later</span></div>
+    <div class="principles older">
+      <div class="lead">
+        <h2 id="t-older" data-in>Keep your Mac. Keep your setup.</h2>
+        <p data-in style="--d:1">Mieru brings a current AI coding agent to the macOS your Mac already runs, on Intel and Apple silicon alike, with the models, skills and tools you already use.</p>
+        <p class="meta mono" data-in style="--d:2">macOS 11 or later · Universal (Apple silicon and Intel) · 37 MB</p>
+      </div>
+      <dl>
+        <div class="row" data-in style="--d:0"><dt>macOS 11 Big Sur and later</dt><dd>Big Sur, Monterey, Ventura and newer. Tested on an Intel MacBook Pro running Monterey.</dd></div>
+        <div class="row" data-in style="--d:1"><dt>Intel and Apple silicon</dt><dd>One universal app and one 37 MB disk image for both, with Ante running natively on each.</dd></div>
+        <div class="row" data-in style="--d:2"><dt>Nothing else to install</dt><dd>No Node.js, Homebrew or terminal setup, and no Electron or Chromium. AppKit draws every screen, so it stays quick on a dual-core Intel MacBook.</dd></div>
+        <div class="row" data-in style="--d:3"><dt>Many model providers</dt><dd>DeepSeek V4.1 Flash and V4 Pro with Off, High and Max thinking, plus Anthropic, OpenAI, Gemini, OpenRouter, Qwen, xAI, Z.ai, MiniMax and any OpenAI-compatible endpoint.</dd></div>
+        <div class="row" data-in style="--d:0"><dt>Skills and MCP servers</dt><dd>Install skills from a folder, git or npm, and MCP servers from JSON. Skills you already keep for Claude Code are found as well.</dd></div>
+        <div class="row" data-in style="--d:1"><dt>Everything from 1.4</dt><dd>The same windows, access modes, Plan mode, approvals and shortcuts. After updating from 1.4, enter your API key once more.</dd></div>
+        <div class="row" data-in style="--d:2"><dt>No OpenCore Legacy Patcher needed</dt><dd>Patching a newer macOS onto an unsupported Mac means turning off parts of System Integrity Protection and library validation, and loading drivers Apple never signed for it. Staying on the last macOS Apple made for your Mac keeps those protections on.</dd></div>
+        <div class="row" data-in style="--d:3"><dt>Updates you can check</dt><dd>Every release has a SHA-256 in the feed. The app refuses a disk image that does not match and checks its signature before installing.</dd></div>
+        <div class="row" data-in style="--d:0"><dt>A whole fleet of older Macs?</dt><dd>Schools and offices with Macs that stopped getting upgrades can run Mieru across all of them. <a href="/enterprise/">Tell us about your setup</a>.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section id="features" aria-labelledby="t-features">
+    <div class="head mono"><span>04 / Inside the window</span><span>Eight parts, one app</span></div>
+    <div class="intro">
+      <h2 id="t-features" data-in>Everything 1.4 had, drawn natively.</h2>
+      <p data-in style="--d:1">Mieru 1.5 runs the open-source <b>Ante</b> engine for every session and keeps everything 1.4 had: the same sessions, approvals, plans, settings and plugins. Every screen below is real AppKit.</p>
     </div>
     <div class="grid">
       <article class="cell" data-in style="--d:0">
@@ -77,7 +159,7 @@
     Fix the update window     2m
   <span class="k">  Sidebar like Finder      40m</span>
     Crash on Settings          3h
-<b>▸ dsh-native</b>
+<b>▸ my-app</b>
 <b>▸ website</b>
 <i>  Search sessions…</i></pre>
         <div class="body">
@@ -182,7 +264,7 @@
 <pre aria-hidden="true"><b>A new Mieru is available</b>
 
 Downloading <b>███████████</b><i>░░░░</i>  75%
-<i>80 MB of 107 MB · 14 s</i>
+<i>80 MB of 37 MB · 14 s</i>
                         <span class="k"> Cancel </span>
 
 <i>Failed? </i><b>Report Bug</b><i> sends the log</i></pre>
@@ -195,70 +277,36 @@ Downloading <b>███████████</b><i>░░░░</i>  75%
     </div>
   </section>
 
-  <section id="principles" aria-labelledby="t-principles">
-    <div class="head mono"><span>03 / Principles</span><span>In every release</span></div>
-    <div class="principles">
-      <div class="lead">
-        <h2 id="t-principles" data-in>Built like an ordinary Mac app.</h2>
-        <p data-in style="--d:1">Not a web page in a wrapper. Mieru opens fast, follows the system’s light and dark appearance, and keeps running on Macs that no longer get the newest macOS.</p>
-      </div>
-      <dl>
-        <div class="row" data-in style="--d:0"><dt>Native, not web</dt><dd>Swift, AppKit, WebKit and PDFKit. No Electron, and no Chromium installed alongside.</dd></div>
-        <div class="row" data-in style="--d:1"><dt>The official core, unchanged</dt><dd>Mieru runs <code>@deepseek-ai/dsh</code> as it ships and talks to it over the same RPC, WebSocket streams and events as its web interface.</dd></div>
-        <div class="row" data-in style="--d:2"><dt>Node.js inside</dt><dd>Node 22 comes bundled for Apple silicon and Intel. No Homebrew, nvm or terminal needed to install.</dd></div>
-        <div class="row" data-in style="--d:3"><dt>Runs on older Macs</dt><dd>macOS 11 Big Sur and later, Monterey on Intel MacBook Pros included. One universal disk image for both.</dd></div>
-        <div class="row" data-in style="--d:4"><dt>Updates you can check</dt><dd>Every release has a SHA-256 in the feed. The app refuses a disk image that does not match and checks its signature before installing.</dd></div>
-      </dl>
-    </div>
-  </section>
-
-  <section id="older" aria-labelledby="t-older">
-    <div class="head mono"><span>04 / Older Macs</span><span>macOS 11 Big Sur and later</span></div>
-    <div class="principles older">
-      <div class="lead">
-        <h2 id="t-older" data-in>Keep your Mac. Keep its protections on.</h2>
-        <p data-in style="--d:1">Mieru is light: a native app, not a web page in a bundled browser. It brings a current AI coding agent to the macOS your Mac already runs, so there is no reason to force a newer macOS onto it.</p>
-        <p class="meta mono" data-in style="--d:2">macOS 11 or later · Universal (Apple silicon and Intel) · 109 MB</p>
-      </div>
-      <dl>
-        <div class="row" data-in style="--d:0"><dt>Light and native</dt><dd>AppKit draws the interface, the way macOS draws its own apps. No Electron and no Chromium, so it stays quick on a dual-core Intel MacBook.</dd></div>
-        <div class="row" data-in style="--d:1"><dt>Big Sur, Monterey and up</dt><dd>macOS 11 and later, Intel and Apple silicon, from one universal DMG. Tested on an Intel MacBook Pro with Monterey.</dd></div>
-        <div class="row" data-in style="--d:2"><dt>No OpenCore Legacy Patcher needed</dt><dd>Patching a newer macOS onto an unsupported Mac means turning off parts of System Integrity Protection and library validation, loading drivers Apple never signed for it, and waiting on volunteers after every update. Staying on the last macOS Apple made for your Mac keeps those protections switched on.</dd></div>
-        <div class="row" data-in style="--d:3"><dt>A whole fleet of older Macs?</dt><dd>Schools and offices with Macs that stopped getting upgrades can run Mieru across all of them. <a href="/enterprise/">Tell us about your setup</a>.</dd></div>
-      </dl>
-    </div>
-  </section>
-
   <section id="start" aria-labelledby="t-start">
     <div class="head mono"><span>05 / Install</span><span>About two minutes</span></div>
     <div class="start">
       <div>
         <h2 id="t-start" class="sr">How to install Mieru</h2>
         <ol class="steps">
-          <li data-in style="--d:0"><h3>Download the disk image</h3><p>One file for Apple silicon and Intel, about <span data-size>107 MB</span>.</p></li>
-          <li data-in style="--d:1"><h3>Drag it to Applications</h3><p>Open the disk image and drag Mieru into Applications. Node.js and the harness are already inside.</p></li>
+          <li data-in style="--d:0"><h3>Download the disk image</h3><p>One file for Apple silicon and Intel, about <span data-size>37 MB</span>.</p></li>
+          <li data-in style="--d:1"><h3>Drag it to Applications</h3><p>Open the disk image and drag Mieru into Applications. The Ante engine is already inside.</p></li>
           <li data-in style="--d:2"><h3>Allow it once</h3><p>Mieru is not notarized by Apple yet, so macOS blocks the first launch. Open System Settings, Privacy &amp; Security, and choose Open Anyway.</p></li>
-          <li data-in style="--d:3"><h3>Sign in or add an API key</h3><p>Sign in with your DeepSeek account or paste an API key in Settings. Your first session runs in <code>~/Documents/Mieru Workspace</code>.</p></li>
+          <li data-in style="--d:3"><h3>Add your API key</h3><p>Paste your DeepSeek API key in Settings, or sign in to Antix. Coming from 1.4, enter the key once more. Your first session runs in <code>~/Documents/Mieru Workspace</code>.</p></li>
         </ol>
       </div>
       <aside class="release" aria-labelledby="t-rel" data-in>
         <div>
           <p class="when mono" data-date>Released December 19, 2026</p>
-          <h3 id="t-rel" data-rel-version>What’s new in 1.4.1</h3>
+          <h3 id="t-rel" data-rel-version>What’s new in 1.5.0 Preview 0.1</h3>
         </div>
-        <ul class="notes" data-notes><li>The interface is now set in Lexend, a typeface made for easy reading. Settings &gt; General switches back to the system font.</li><li>Shell code blocks in the chat have Run in Terminal: the command runs in a new terminal in the right panel, and its output follows under the block.</li><li>Markdown tables show as tables, numbered lists keep their indent, and links to files in a reply (relative paths too) open in the right panel.</li><li>Pictures the steps made show as small thumbnails at the end of the step line.</li><li>MP4 videos and audio files play in a Browser tab; the Browser always opens with a tab.</li><li>The model menu shows provider names as headings, reloads by itself after you add a provider, and Choose Models… in Settings hides the models you do not use.</li><li>Installing a plugin accepts a pasted npm install command and shows a card of what it found first.</li><li>Skills now appear in the / menu.</li><li>Fixed: macOS no longer asks for Music or Photos access while unrelated commands run, when the home folder is itself a git repository.</li><li>Automation Tasks shows examples when you have none; the Settings sidebar is cleaner, and the logo sits symmetrically in full screen.</li></ul>
+        <ul class="notes" data-notes><li>Mieru now runs on Ante, an open-source agent engine written in Rust, in place of the Node.js engine that 1.4 used. Nothing is downloaded at first launch any more.</li><li>Sessions are ready in about 0.03 s instead of 1.3 s, and an idle engine uses about 19 MB instead of about 167 MB. The Performance section on the home page has the full comparison.</li><li>Everything from 1.4 stays: the same Settings, Plugins and Add Provider windows, the Read Only, Workspace Write and Full Access modes, Plan mode, approvals, forks and the terminal.</li><li>The model menu has thinking levels again: Off, High and Max for DeepSeek, with DeepSeek-V4-Pro next to V4.1-Flash.</li><li>Skills and MCP servers install from the Plugins window, from a folder, a git repository, an npm package or MCP JSON.</li><li>API keys are kept in a file only your user account can read, so macOS no longer asks for your Keychain password.</li><li>Coming from 1.4: enter your DeepSeek API key once more in Settings. Chats from 1.4 do not appear in 1.5.</li><li>This is a preview. If something goes wrong, Mieru &gt; Report a Problem sends us the log without your conversation or keys.</li></ul>
         <dl class="facts mono">
           <dt>System</dt><dd data-min>macOS 11 or later</dd>
-          <dt>Size</dt><dd data-size>109 MB</dd>
+          <dt>Size</dt><dd data-size>37 MB</dd>
           <dt>Architecture</dt><dd>Universal</dd>
         </dl>
         <div>
           <p class="mono label">SHA-256</p>
-          <div class="sha"><code data-sha>af683403ef44763a31e1dd36f2b90834f8416404e8f5bb51ea8f8ad307ab276c</code><button type="button" data-copy>Copy</button></div>
+          <div class="sha"><code data-sha>5b5b5ca2ee5c0dc7a8b6d5a965a5a26de4e002e89c77033abc4852c03b78f5c1</code><button type="button" data-copy>Copy</button></div>
         </div>
-        <pre class="cmd" data-cmd>shasum -a 256 ~/Downloads/Mieru-1.4.1-macos.dmg</pre>
+        <pre class="cmd" data-cmd>shasum -a 256 ~/Downloads/Mieru-1.5.0-preview.0.1-macos.dmg</pre>
         <div class="actions">
-          <a class="btn primary mono" href="https://dsh-native.ruzman.my.id/downloads/Mieru-1.4.1-macos.dmg" data-dmg><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v9M4 7l4 4 4-4M2 14.5h12" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span data-dl-text>Download Mieru 1.4.1</span></a>
+          <a class="btn primary mono" href="https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.1-macos.dmg" data-dmg><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v9M4 7l4 4 4-4M2 14.5h12" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span data-dl-text>Download Mieru 1.5.0 Preview 0.1</span></a>
           <a class="btn mono" href="/releases/">All releases</a>
         </div>
       </aside>
@@ -269,9 +317,9 @@ Downloading <b>███████████</b><i>░░░░</i>  75%
 
 <nav class="index" aria-label="Page sections">
   <a href="#mieru" data-sec="mieru">Mieru</a>
+  <a href="#performance" data-sec="performance">Performance</a>
+  <a href="#compatibility" data-sec="compatibility">Compatibility</a>
   <a href="#features" data-sec="features">Features</a>
-  <a href="#principles" data-sec="principles">Principles</a>
-  <a href="#older" data-sec="older">Older Macs</a>
   <a href="#start" data-sec="start">Install</a>
 </nav>
 
@@ -279,11 +327,11 @@ Downloading <b>███████████</b><i>░░░░</i>  75%
   <div class="word" id="word" aria-hidden="true"><canvas id="wordc"></canvas></div>
   <div class="fine">
     <p class="credit">Made by <a href="https://ruzman.my.id">Ruzman</a>. Find more on <a href="https://github.com/rnlyone">GitHub</a>.</p>
-    <p>An unofficial project, not affiliated with DeepSeek. Mieru runs the official <code>@deepseek-ai/dsh</code> core (MIT).</p>
+    <p>An unofficial project, not affiliated with DeepSeek or Antigma Labs. Mieru 1.5 runs the open-source <a href="https://github.com/AntigmaLabs/ante">Ante</a> engine (Apache 2.0).</p>
     <p class="mono links"><a href="/releases/">Releases</a><a href="/enterprise/">Enterprise</a><a href="https://github.com/rnlyone/mieru-harness">View on GitHub</a><a href="https://ruzman.my.id">ruzman.my.id</a><a href="https://dsh-native.ruzman.my.id/update.json">update.json</a></p>
   </div>
 </footer>
-<script type="application/json" id="i18n">{"download": "Download Mieru {v}", "version": "Version {v}", "min": "macOS {m} or later", "universal": "Universal (Apple silicon and Intel)", "released": "Released {d}", "locale": "en-US", "copy": "Copy", "copied": "Copied", "touch": "Touch and drag", "feedNotes": false, "notes": {"1.4.1": ["The interface is now set in Lexend, a typeface made for easy reading. Settings > General switches back to the system font.", "Shell code blocks in the chat have Run in Terminal: the command runs in a new terminal in the right panel, and its output follows under the block.", "Markdown tables show as tables, numbered lists keep their indent, and links to files in a reply (relative paths too) open in the right panel.", "Pictures the steps made show as small thumbnails at the end of the step line.", "MP4 videos and audio files play in a Browser tab; the Browser always opens with a tab.", "The model menu shows provider names as headings, reloads by itself after you add a provider, and Choose Models… in Settings hides the models you do not use.", "Installing a plugin accepts a pasted npm install command and shows a card of what it found first.", "Skills now appear in the / menu.", "Fixed: macOS no longer asks for Music or Photos access while unrelated commands run, when the home folder is itself a git repository.", "Automation Tasks shows examples when you have none; the Settings sidebar is cleaner, and the logo sits symmetrically in full screen."], "1.4.0": ["Right-panel tabs are now even, like Finder tabs: the same width with the whole title showing.", "The Files panel is roomier, with Finder icons.", "Add API keys and models from other providers (OpenRouter, OpenAI, Anthropic, Gemini, or any OpenAI- or Anthropic-compatible address) in Settings > Models & Providers.", "Advanced settings are gathered on one Advanced page.", "A new sidebar search, and a folder picker under the New Session title.", "Right-click a folder > Archive Folder. The Archive button above Settings lists archived folders and restores them.", "Images you send show as a preview above your message, and files Mieru makes show as cards with a Download button.", "Fixed: Thinking no longer spins forever after the connection to the harness drops, and Stop no longer fails with 'unauthorized'. Mieru signs in again by itself and reloads the session."], "1.3.2": ["The right panel is now tabs: open Files, Terminal, Jobs, Info or Browser from the + menu, and links, jobs and files from the chat open their own tab. Every previewed file, PDFs included, gets a new tab.", "While Mieru works, the step row shows an animated Mieru mark, a sheen on the title and the time running.", "Finder-style sidebar with the window buttons and the Mieru mark inside it.", "New installs start in a Mieru Workspace folder, and every session now runs in a workspace.", "Fixed a crash when opening Settings before Mieru finished starting. API Key Set is now Settings.", "Connection failures now log their cause for bug reports."], "1.3.1": ["The update window shows the progress of every stage: download, open the disk image, copy, check the signature.", "Cancel stays clickable until the update finishes, and every stage has a time limit.", "A failed update can be sent with Report Bug."], "1.3.0": ["Thinking and tool steps fold into one summary line (“Ran 3 commands”) that opens step by step.", "Connection errors no longer show twice and come with an explanation.", "Report Bug on errors, automatic crash reports, and Mieru › Report a Problem."], "1.2.0": ["New name and icon: DeepSeek becomes Mieru.", "A native Swift interface with every Mieru Harness feature: sessions, workspaces, terminal, files, jobs, browser, plugins, scheduled tasks and settings.", "Colored code blocks; sidebars that animate and can be resized."], "1.1.0": ["A fully native look, with no browser inside.", "The app no longer quits by itself when opened, and updates install from inside the app."]}, "relH3": "What’s new in {v}"}</script>
-<script src="/assets/site.js?v=7" defer></script>
+<script type="application/json" id="i18n">{"download": "Download Mieru {v}", "version": "Version {v}", "min": "macOS {m} or later", "universal": "Universal (Apple silicon and Intel)", "released": "Released {d}", "locale": "en-US", "copy": "Copy", "copied": "Copied", "touch": "Touch and drag", "feedNotes": false, "notes": {"1.5.0-preview.0.1": ["Mieru now runs on Ante, an open-source agent engine written in Rust, in place of the Node.js engine that 1.4 used. Nothing is downloaded at first launch any more.", "Sessions are ready in about 0.03 s instead of 1.3 s, and an idle engine uses about 19 MB instead of about 167 MB. The Performance section on the home page has the full comparison.", "Everything from 1.4 stays: the same Settings, Plugins and Add Provider windows, the Read Only, Workspace Write and Full Access modes, Plan mode, approvals, forks and the terminal.", "The model menu has thinking levels again: Off, High and Max for DeepSeek, with DeepSeek-V4-Pro next to V4.1-Flash.", "Skills and MCP servers install from the Plugins window, from a folder, a git repository, an npm package or MCP JSON.", "API keys are kept in a file only your user account can read, so macOS no longer asks for your Keychain password.", "Coming from 1.4: enter your DeepSeek API key once more in Settings. Chats from 1.4 do not appear in 1.5.", "This is a preview. If something goes wrong, Mieru > Report a Problem sends us the log without your conversation or keys."], "1.4.1": ["The interface is now set in Lexend, a typeface made for easy reading. Settings > General switches back to the system font.", "Shell code blocks in the chat have Run in Terminal: the command runs in a new terminal in the right panel, and its output follows under the block.", "Markdown tables show as tables, numbered lists keep their indent, and links to files in a reply (relative paths too) open in the right panel.", "Pictures the steps made show as small thumbnails at the end of the step line.", "MP4 videos and audio files play in a Browser tab; the Browser always opens with a tab.", "The model menu shows provider names as headings, reloads by itself after you add a provider, and Choose Models… in Settings hides the models you do not use.", "Installing a plugin accepts a pasted npm install command and shows a card of what it found first.", "Skills now appear in the / menu.", "Fixed: macOS no longer asks for Music or Photos access while unrelated commands run, when the home folder is itself a git repository.", "Automation Tasks shows examples when you have none; the Settings sidebar is cleaner, and the logo sits symmetrically in full screen."], "1.4.0": ["Right-panel tabs are now even, like Finder tabs: the same width with the whole title showing.", "The Files panel is roomier, with Finder icons.", "Add API keys and models from other providers (OpenRouter, OpenAI, Anthropic, Gemini, or any OpenAI- or Anthropic-compatible address) in Settings > Models & Providers.", "Advanced settings are gathered on one Advanced page.", "A new sidebar search, and a folder picker under the New Session title.", "Right-click a folder > Archive Folder. The Archive button above Settings lists archived folders and restores them.", "Images you send show as a preview above your message, and files Mieru makes show as cards with a Download button.", "Fixed: Thinking no longer spins forever after the connection to the harness drops, and Stop no longer fails with 'unauthorized'. Mieru signs in again by itself and reloads the session."], "1.3.2": ["The right panel is now tabs: open Files, Terminal, Jobs, Info or Browser from the + menu, and links, jobs and files from the chat open their own tab. Every previewed file, PDFs included, gets a new tab.", "While Mieru works, the step row shows an animated Mieru mark, a sheen on the title and the time running.", "Finder-style sidebar with the window buttons and the Mieru mark inside it.", "New installs start in a Mieru Workspace folder, and every session now runs in a workspace.", "Fixed a crash when opening Settings before Mieru finished starting. API Key Set is now Settings.", "Connection failures now log their cause for bug reports."], "1.3.1": ["The update window shows the progress of every stage: download, open the disk image, copy, check the signature.", "Cancel stays clickable until the update finishes, and every stage has a time limit.", "A failed update can be sent with Report Bug."], "1.3.0": ["Thinking and tool steps fold into one summary line (“Ran 3 commands”) that opens step by step.", "Connection errors no longer show twice and come with an explanation.", "Report Bug on errors, automatic crash reports, and Mieru › Report a Problem."], "1.2.0": ["New name and icon: DeepSeek becomes Mieru.", "A native Swift interface with every Mieru Harness feature: sessions, workspaces, terminal, files, jobs, browser, plugins, scheduled tasks and settings.", "Colored code blocks; sidebars that animate and can be resized."], "1.1.0": ["A fully native look, with no browser inside.", "The app no longer quits by itself when opened, and updates install from inside the app."]}, "relH3": "What’s new in {v}", "pretty": true}</script>
+<script src="/assets/site.js?v=8" defer></script>
 </body>
 </html>

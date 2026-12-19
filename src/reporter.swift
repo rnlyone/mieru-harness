@@ -76,7 +76,7 @@ enum Reporter {
                     "bundleId": Bundle.main.bundleIdentifier ?? "?"] as J,
             "system": ["os": "macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion) (\(osBuild))",
                        "model": String(cString: model), "locale": Locale.current.identifier] as J,
-            "harness": ["version": kDSHTag, "log": String(scrub(harnessLog()).suffix(20000))] as J,
+            "harness": ["version": kEngineName, "log": String(scrub(harnessLog()).suffix(20000))] as J,
             "installId": installId,
             "time": ISO8601DateFormatter().string(from: Date()),
         ]
@@ -120,7 +120,7 @@ enum Reporter {
     static func present(_ report: J, prompt: String, in window: NSWindow?, done: @escaping (String?) -> Void) {
         let alert = NSAlert()
         alert.messageText = prompt
-        alert.informativeText = "This sends the error, the Mieru, macOS and harness versions, and the last part of the harness log. Your conversation is not included, and your user name, e-mail addresses and keys are removed."
+        alert.informativeText = "This sends the error, the Mieru, macOS and engine versions, and the last part of the engine log. Your conversation is not included, and your user name, e-mail addresses and keys are removed."
         alert.addButton(withTitle: "Send Report")
         alert.addButton(withTitle: "Cancel")
         let note = NSTextField(frame: NSRect(x: 0, y: 0, width: 460, height: 54))
@@ -230,16 +230,16 @@ enum Reporter {
         guard let crash = pendingCrash() else { markCrashesSeen(); return }
         var report = base(kind: "crash", title: crash.title, message: crash.title)
         report["crash"] = ["file": crash.file, "text": scrub(crash.text)] as J
-        report["harness"] = ["version": kDSHTag] as J   // the log of this launch says nothing about the crash
+        report["harness"] = ["version": kEngineName] as J   // the log of this launch says nothing about the crash
         offer(report, prompt: "Mieru quit unexpectedly last time", in: window)
     }
 
     /// The harness stopped by itself: report its last output.
     static func harnessStopped(log: String, in window: NSWindow?) {
         let last = log.split(separator: "\n").last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.map(String.init) ?? "no output"
-        var report = base(kind: "harness-exit", title: "Mieru Harness stopped: " + last, message: last)
-        report["harness"] = ["version": kDSHTag, "log": String(scrub(log).suffix(20000))] as J
-        offer(report, prompt: "Mieru Harness stopped unexpectedly", in: window)
+        var report = base(kind: "harness-exit", title: "The Mieru engine stopped: " + last, message: last)
+        report["harness"] = ["version": kEngineName, "log": String(scrub(log).suffix(20000))] as J
+        offer(report, prompt: "The Mieru engine stopped unexpectedly", in: window)
     }
 
     private static func offer(_ report: J, prompt: String, in window: NSWindow?) {

@@ -36,6 +36,13 @@ func versionComponents(_ v: String) -> [Int] {
     return core.split(separator: ".").compactMap { Int($0) }
 }
 
+/// The numbers of a pre-release tag: "1.5.0-preview.0.1" → [0, 1]; none → nil.
+func preReleaseComponents(_ v: String) -> [Int]? {
+    guard let dash = v.firstIndex(of: "-") else { return nil }
+    return v[v.index(after: dash)...].split(separator: ".").compactMap { Int($0) }
+}
+
+/// Semantic order: 1.5.0-preview.0.1 < 1.5.0-preview.0.2 < 1.5.0 < 1.5.1.
 func isNewerVersion(_ a: String, than b: String) -> Bool {
     let ca = versionComponents(a)
     let cb = versionComponents(b)
@@ -44,7 +51,17 @@ func isNewerVersion(_ a: String, than b: String) -> Bool {
         let y = i < cb.count ? cb[i] : 0
         if x != y { return x > y }
     }
-    return false
+    switch (preReleaseComponents(a), preReleaseComponents(b)) {
+    case (nil, nil), (nil, _?): return preReleaseComponents(b) != nil
+    case (_?, nil): return false
+    case let (pa?, pb?):
+        for i in 0..<max(pa.count, pb.count) {
+            let x = i < pa.count ? pa[i] : 0
+            let y = i < pb.count ? pb[i] : 0
+            if x != y { return x > y }
+        }
+        return false
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -93,7 +110,7 @@ enum Updater {
 
         let downloads = latest["downloads"] as? [String: String] ?? [:]
         let hashes = latest["sha256"] as? [String: String] ?? [:]
-        let key = ["macos-universal", "macos-\(nodeArch())"].first { downloads[$0] != nil }
+        let key = ["macos-universal", "macos-\(machineArch())"].first { downloads[$0] != nil }
         let url = key.flatMap { downloads[$0] }.flatMap { URL(string: $0) }
         return UpdateInfo(version: version,
                           notes: latest["notes"] as? String,

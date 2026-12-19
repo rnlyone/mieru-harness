@@ -1,81 +1,109 @@
 {
   "title": "Mieru Harness untuk macOS",
-  "desc": "Mieru adalah aplikasi Mac native untuk DeepSeek Harness: sesi, workspace, terminal, berkas dan browser dalam satu jendela. Swift dan AppKit, Node.js sudah termasuk, jalan dari macOS 11.",
+  "desc": "Mieru adalah aplikasi Mac native untuk agen coding AI, dibuat dengan Swift dan engine yang ditulis dengan Rust. Sesi mulai dalam 0,03 detik, engine yang diam memakai sekitar 19 MB, dan satu aplikasi universal jalan di macOS 11 Big Sur ke atas, Intel maupun Apple silicon.",
   "nav_label": "Bagian halaman",
   "lang_label": "Bahasa",
   "nav_features": "Isi",
-  "nav_principles": "Prinsip",
   "nav_start": "Pasang",
   "nav_releases": "Rilis",
   "get": "Unduh",
-
   "hero_label": "01 / Mieru Harness",
-  "h1": "Harness-nya, kini terlihat.",
-  "lede": "<strong>Mieru</strong> adalah aplikasi Mac native untuk DeepSeek Harness: sesi, workspace, terminal, berkas dan browser dalam satu jendela. Ditulis dengan Swift dan AppKit, tanpa Chromium, dengan Node.js yang sudah ikut di dalamnya.",
+  "h1": "Cukup ringan untuk Mac apa pun.",
+  "lede": "<strong>Mieru</strong> adalah aplikasi Mac native untuk agen coding AI, dibuat dengan Swift dan engine yang ditulis dengan Rust. Sesi mulai dalam 0,03 detik, engine yang diam memakai sekitar 19 MB, dan satu unduhan {dmg_mb} jalan di macOS 11 Big Sur ke atas, di Intel maupun Apple silicon.",
   "btn_install": "Cara memasang",
   "note": "<b>Satu unduhan, lalu selesai.</b> Versi berikutnya dipasang dari dalam aplikasi lewat Check for Updates, lengkap dengan cek SHA-256 dan tanda tangan.",
   "cap": "見える · mieru · terlihat",
   "lens_hint": "Arahkan kursor",
-
-  "feat_label": "02 / Isi jendela",
+  "feat_label": "04 / Isi jendela",
   "feat_meta": "Delapan bagian, satu aplikasi",
-  "feat_h2": "Semua fitur harness, digambar native.",
-  "feat_intro": "Mieru menjalankan inti resmi <b>@deepseek-ai/dsh</b> di 127.0.0.1 dan memakai API yang sama dengan antarmuka web-nya. Bedanya, setiap layar di bawah ini adalah AppKit asli.",
+  "feat_h2": "Semua yang ada di 1.4, digambar native.",
+  "feat_intro": "Mieru 1.5 menjalankan engine open source <b>Ante</b> untuk setiap sesi dan mempertahankan semua yang ada di 1.4: sesi, persetujuan, rencana, pengaturan dan plugin yang sama. Setiap layar di bawah ini adalah AppKit asli.",
   "cards_data": [
-    {"top": "Sesi &amp; workspace", "key": "⌘N",
-     "pre": "<b>▾ Mieru Workspace</b>               <i>+</i>\n    Perbaiki jendela update   2m\n  <span class=\"k\">  Sidebar seperti Finder   40m</span>\n    Crash di Settings          3h\n<b>▸ dsh-native</b>\n<b>▸ website</b>\n<i>  Cari sesi…</i>",
-     "h3": "Sesi dan workspace", "p": "Buat, ganti nama, sematkan, fork, arsipkan dan cari sesi. Setiap sesi berjalan di folder workspace-nya sendiri.",
-     "tags": "<span>Pin</span><span>Fork</span><span>Arsip</span>"},
-    {"top": "Langkah terlipat", "key": "▸",
-     "pre": "<b>▾ Ran 3 commands, read 2 files</b>\n  ├ $ swift build           0.8s\n  ├ $ ./build.sh             41s\n  ├ read src/app.swift\n  ├ read src/panels.swift\n  └ <i>thinking  12 baris</i>\n<b>▸ Ran 1 command</b>",
-     "h3": "Langkah yang terlipat", "p": "Pikiran dan pemanggilan alat dalam satu giliran tampil sebagai satu baris. Buka untuk melihat tiap langkah, buka lagi untuk keluarannya.",
-     "tags": "<span>Thinking</span><span>Tool calls</span><span>Diff</span>"},
-    {"top": "Persetujuan", "key": "⏎",
-     "pre": "<i>Mieru ingin menjalankan:</i>\n\n  <b>$ rm -rf .build</b>\n\n<span class=\"k\"> Allow Once ⏎ </span>   Reject ⎋\n\n<i>Rencana: 4 langkah  ·  Tinjau</i>",
-     "h3": "Izin sebelum bertindak", "p": "Allow Once dengan Return, Reject dengan Esc. Rencana bisa ditinjau sebelum dijalankan, dan pertanyaan pilihan ganda dijawab di tempat.",
-     "tags": "<span>Approval</span><span>Plan review</span>"},
-    {"top": "Composer", "key": "/",
-     "pre": "<b>perbaiki @src/updater.swift</b>\n<b>lalu jalankan /test</b>▍\n\n\n\n<i>+  Akses: Ask   Agent   Model ▾</i>   <span class=\"k\"> ↑ </span>",
-     "h3": "Kotak perintah", "p": "Lampirkan gambar dan berkas, panggil perintah dengan <b>/</b>, rujuk berkas dengan <b>@</b>, lalu pilih mode akses, model dan tingkat penalaran.",
-     "tags": "<span>@ berkas</span><span>/ perintah</span><span>Gambar</span>"},
-    {"top": "Panel kanan", "key": "⌘B",
-     "pre": "<span class=\"k\"> Files </span> Terminal  Info  <span class=\"k\"> spec.pdf × </span>  <b>+</b>\n\n<b>▾ src</b>\n    app.swift\n    <b>panels.swift</b>\n    updater.swift\n<b>▸ assets</b>\n  README.md",
-     "h3": "Semuanya dalam tab", "p": "Buka Files, Terminal, Jobs, Info atau Browser sebagai tab lewat tombol +. Setiap berkas yang dipratinjau, termasuk PDF dan Office, mendapat tab sendiri.",
-     "tags": "<span>Tab</span><span>PDF</span><span>Office</span>"},
-    {"top": "Terminal", "key": "$",
-     "pre": "<i>~/Documents/Mieru Workspace</i>\n<b>$ npm test</b>\n\n  ✓ 42 passed   (1.9s)\n\n<b>$ git status --short</b>\n M src/app.swift\n<b>$</b> ▍",
-     "h3": "Terminal di sebelah chat", "p": "Terminal sungguhan di workspace yang sama dengan sesi, jadi hasil kerja agen bisa langsung dicoba tanpa pindah aplikasi.",
-     "tags": "<span>Shell</span><span>Workspace</span>"},
-    {"top": "Browser", "key": "⌘T",
-     "pre": "<span class=\"k\"> localhost:5173 </span>  docs   <i>+</i>\n<i>‹  ›  ⟳</i>   <b>http://localhost:5173/</b>\n┌──────────────────────────────┐\n│                              │\n│   tautan dari chat terbuka   │\n│   di sini, bukan di Safari   │\n└──────────────────────────────┘",
-     "h3": "Browser bertab", "p": "Tautan dari chat terbuka di panel kanan dengan tab, Back, Forward dan Reload. Satu klik untuk membukanya di browser utama.",
-     "tags": "<span>Tab</span><span>Preview</span>"},
-    {"top": "Update &amp; laporan", "key": "↻",
-     "pre": "<b>Mieru versi baru tersedia</b>\n\nMengunduh  <b>███████████</b><i>░░░░</i>  75%\n<i>80 MB dari 107 MB · 14 dtk</i>\n                        <span class=\"k\"> Cancel </span>\n\n<i>Gagal? </i><b>Report Bug</b><i> mengirim lognya</i>",
-     "h3": "Update dan Report Bug", "p": "Progres tiap tahap terlihat dan bisa dibatalkan. Kegagalan di chat punya tombol Report Bug, tanpa isi percakapan, nama pengguna atau kunci API.",
-     "tags": "<span>SHA-256</span><span>codesign</span><span>Crash report</span>"}
+    {
+      "top": "Sesi &amp; workspace",
+      "key": "⌘N",
+      "pre": "<b>▾ Mieru Workspace</b>               <i>+</i>\n    Perbaiki jendela update   2m\n  <span class=\"k\">  Sidebar seperti Finder   40m</span>\n    Crash di Settings          3h\n<b>▸ my-app</b>\n<b>▸ website</b>\n<i>  Cari sesi…</i>",
+      "h3": "Sesi dan workspace",
+      "p": "Buat, ganti nama, sematkan, fork, arsipkan dan cari sesi. Setiap sesi berjalan di folder workspace-nya sendiri.",
+      "tags": "<span>Pin</span><span>Fork</span><span>Arsip</span>"
+    },
+    {
+      "top": "Langkah terlipat",
+      "key": "▸",
+      "pre": "<b>▾ Ran 3 commands, read 2 files</b>\n  ├ $ swift build           0.8s\n  ├ $ ./build.sh             41s\n  ├ read src/app.swift\n  ├ read src/panels.swift\n  └ <i>thinking  12 baris</i>\n<b>▸ Ran 1 command</b>",
+      "h3": "Langkah yang terlipat",
+      "p": "Pikiran dan pemanggilan alat dalam satu giliran tampil sebagai satu baris. Buka untuk melihat tiap langkah, buka lagi untuk keluarannya.",
+      "tags": "<span>Thinking</span><span>Tool calls</span><span>Diff</span>"
+    },
+    {
+      "top": "Persetujuan",
+      "key": "⏎",
+      "pre": "<i>Mieru ingin menjalankan:</i>\n\n  <b>$ rm -rf .build</b>\n\n<span class=\"k\"> Allow Once ⏎ </span>   Reject ⎋\n\n<i>Rencana: 4 langkah  ·  Tinjau</i>",
+      "h3": "Izin sebelum bertindak",
+      "p": "Allow Once dengan Return, Reject dengan Esc. Rencana bisa ditinjau sebelum dijalankan, dan pertanyaan pilihan ganda dijawab di tempat.",
+      "tags": "<span>Approval</span><span>Plan review</span>"
+    },
+    {
+      "top": "Composer",
+      "key": "/",
+      "pre": "<b>perbaiki @src/updater.swift</b>\n<b>lalu jalankan /test</b>▍\n\n\n\n<i>+  Akses: Ask   Agent   Model ▾</i>   <span class=\"k\"> ↑ </span>",
+      "h3": "Kotak perintah",
+      "p": "Lampirkan gambar dan berkas, panggil perintah dengan <b>/</b>, rujuk berkas dengan <b>@</b>, lalu pilih mode akses, model dan tingkat penalaran.",
+      "tags": "<span>@ berkas</span><span>/ perintah</span><span>Gambar</span>"
+    },
+    {
+      "top": "Panel kanan",
+      "key": "⌘B",
+      "pre": "<span class=\"k\"> Files </span> Terminal  Info  <span class=\"k\"> spec.pdf × </span>  <b>+</b>\n\n<b>▾ src</b>\n    app.swift\n    <b>panels.swift</b>\n    updater.swift\n<b>▸ assets</b>\n  README.md",
+      "h3": "Semuanya dalam tab",
+      "p": "Buka Files, Terminal, Jobs, Info atau Browser sebagai tab lewat tombol +. Setiap berkas yang dipratinjau, termasuk PDF dan Office, mendapat tab sendiri.",
+      "tags": "<span>Tab</span><span>PDF</span><span>Office</span>"
+    },
+    {
+      "top": "Terminal",
+      "key": "$",
+      "pre": "<i>~/Documents/Mieru Workspace</i>\n<b>$ npm test</b>\n\n  ✓ 42 passed   (1.9s)\n\n<b>$ git status --short</b>\n M src/app.swift\n<b>$</b> ▍",
+      "h3": "Terminal di sebelah chat",
+      "p": "Terminal sungguhan di workspace yang sama dengan sesi, jadi hasil kerja agen bisa langsung dicoba tanpa pindah aplikasi.",
+      "tags": "<span>Shell</span><span>Workspace</span>"
+    },
+    {
+      "top": "Browser",
+      "key": "⌘T",
+      "pre": "<span class=\"k\"> localhost:5173 </span>  docs   <i>+</i>\n<i>‹  ›  ⟳</i>   <b>http://localhost:5173/</b>\n┌──────────────────────────────┐\n│                              │\n│   tautan dari chat terbuka   │\n│   di sini, bukan di Safari   │\n└──────────────────────────────┘",
+      "h3": "Browser bertab",
+      "p": "Tautan dari chat terbuka di panel kanan dengan tab, Back, Forward dan Reload. Satu klik untuk membukanya di browser utama.",
+      "tags": "<span>Tab</span><span>Preview</span>"
+    },
+    {
+      "top": "Update &amp; laporan",
+      "key": "↻",
+      "pre": "<b>Mieru versi baru tersedia</b>\n\nMengunduh  <b>███████████</b><i>░░░░</i>  75%\n<i>80 MB dari {dmg_mb} · 14 dtk</i>\n                        <span class=\"k\"> Cancel </span>\n\n<i>Gagal? </i><b>Report Bug</b><i> mengirim lognya</i>",
+      "h3": "Update dan Report Bug",
+      "p": "Progres tiap tahap terlihat dan bisa dibatalkan. Kegagalan di chat punya tombol Report Bug, tanpa isi percakapan, nama pengguna atau kunci API.",
+      "tags": "<span>SHA-256</span><span>codesign</span><span>Crash report</span>"
+    }
   ],
-
-  "pr_label": "03 / Prinsip",
-  "pr_meta": "Berlaku di setiap rilis",
-  "pr_h2": "Dibuat seperti aplikasi Mac biasa.",
-  "pr_p": "Bukan halaman web yang dibungkus. Mieru membuka cepat, ikut tema terang dan gelap sistem, dan tetap jalan di Mac yang tidak lagi dapat macOS terbaru.",
-  "principles_data": [
-    ["Native, bukan web", "Swift, AppKit, WebKit dan PDFKit. Tidak ada Electron dan tidak ada Chromium yang ikut terpasang."],
-    ["Inti resmi, tidak diubah", "Mieru menjalankan <code>@deepseek-ai/dsh</code> apa adanya dan berbicara lewat RPC, stream WebSocket dan event yang sama dengan antarmuka web-nya."],
-    ["Node.js sudah di dalam", "Node 22 ikut terbawa untuk Apple silicon dan Intel. Tidak perlu Homebrew, nvm atau terminal untuk memasang."],
-    ["Jalan di Mac lama", "macOS 11 Big Sur ke atas, termasuk Monterey di MacBook Pro Intel. Satu DMG universal untuk keduanya."],
-    ["Update yang bisa diperiksa", "Setiap rilis punya SHA-256 di feed. Aplikasi menolak DMG yang tidak cocok dan memeriksa tanda tangannya sebelum memasang."]
-  ],
-
   "st_label": "05 / Pasang",
   "st_meta": "Kira-kira dua menit",
   "st_h2": "Cara memasang Mieru",
   "steps_data": [
-    ["Unduh DMG-nya", "Satu berkas untuk Apple silicon dan Intel, sekitar <span data-size>107 MB</span>."],
-    ["Seret ke Applications", "Buka DMG, lalu seret Mieru ke folder Applications. Node.js dan harness sudah ada di dalamnya."],
-    ["Izinkan sekali", "Mieru belum dinotarisasi Apple, jadi macOS menolaknya pada pembukaan pertama. Buka System Settings, Privacy &amp; Security, lalu pilih Open Anyway."],
-    ["Masuk atau tambah API key", "Masuk dengan akun DeepSeek atau tempel API key di Settings. Sesi pertama berjalan di <code>~/Documents/Mieru Workspace</code>."]
+    [
+      "Unduh DMG-nya",
+      "Satu berkas untuk Apple silicon dan Intel, sekitar <span data-size>{dmg_mb}</span>."
+    ],
+    [
+      "Seret ke Applications",
+      "Buka DMG, lalu seret Mieru ke folder Applications. Engine Ante sudah ada di dalamnya."
+    ],
+    [
+      "Izinkan sekali",
+      "Mieru belum dinotarisasi Apple, jadi macOS menolaknya pada pembukaan pertama. Buka System Settings, Privacy &amp; Security, lalu pilih Open Anyway."
+    ],
+    [
+      "Tambahkan API key",
+      "Tempel API key DeepSeek di Settings, atau masuk ke Antix. Kalau datang dari 1.4, masukkan key-nya sekali lagi. Sesi pertama berjalan di <code>~/Documents/Mieru Workspace</code>."
+    ]
   ],
   "rel_h3": "Yang baru di {v}",
   "f_system": "Sistem",
@@ -83,10 +111,8 @@
   "f_arch": "Arsitektur",
   "gh_view": "Lihat di GitHub",
   "rel_all": "Semua rilis",
-
   "credit": "Dibuat oleh <a href=\"https://ruzman.my.id\">Ruzman</a>. Karya lainnya ada di <a href=\"https://github.com/rnlyone\">GitHub</a>.",
-  "disclaimer": "Proyek tidak resmi dan tidak berafiliasi dengan DeepSeek. Mieru menjalankan inti resmi <code>@deepseek-ai/dsh</code> (MIT).",
-
+  "disclaimer": "Proyek tidak resmi dan tidak berafiliasi dengan DeepSeek maupun Antigma Labs. Mieru 1.5 menjalankan engine open source <a href=\"https://github.com/AntigmaLabs/ante\">Ante</a> (Apache 2.0).",
   "r_title": "Rilis Mieru",
   "r_desc": "Semua rilis Mieru untuk macOS: apa yang berubah, kapan, unduhan dan SHA-256-nya.",
   "r_label": "Rilis",
@@ -97,7 +123,6 @@
   "r_dl": "Unduh",
   "r_gone": "Sudah tidak ada di server",
   "r_as": "dirilis sebagai {name}",
-
   "download": "Unduh Mieru {v}",
   "version": "Versi {v}",
   "min": "macOS {m} atau lebih baru",
@@ -107,13 +132,50 @@
   "copy": "Salin",
   "copied": "Tersalin",
   "touch": "Sentuh dan geser",
-  "nav_old": "Mac lama",
+  "nav_old": "Kompatibilitas",
   "nav_ent": "Enterprise",
-  "old_label": "04 / Mac lama",
+  "old_label": "03 / Kompatibilitas",
   "old_meta": "macOS 11 Big Sur ke atas",
-  "old_h2": "Pertahankan Mac Anda. Biarkan proteksinya tetap menyala.",
-  "old_p": "Mieru ringan: aplikasi native, bukan halaman web di dalam browser yang ikut terpasang. Agen coding AI terkini bisa jalan di macOS yang sudah ada di Mac Anda, jadi tidak perlu memaksakan macOS yang lebih baru.",
-  "old_data": [["Ringan dan native", "Antarmukanya digambar AppKit, seperti aplikasi bawaan macOS. Tanpa Electron dan tanpa Chromium, jadi tetap gesit di MacBook Intel dual-core."], ["Big Sur, Monterey, dan seterusnya", "macOS 11 ke atas, Intel maupun Apple silicon, dari satu DMG universal. Diuji di MacBook Pro Intel dengan Monterey."], ["Tidak perlu OpenCore Legacy Patcher", "Memaksakan macOS baru ke Mac yang tidak didukung berarti mematikan sebagian System Integrity Protection dan library validation, memuat driver yang tidak pernah ditandatangani Apple untuk Mac itu, dan menunggu relawan setiap kali ada update. Tetap di macOS terakhir yang dibuat Apple untuk Mac Anda menjaga proteksi itu tetap menyala."], ["Punya banyak Mac lama?", "Sekolah dan kantor dengan Mac yang tidak lagi dapat upgrade bisa memakai Mieru di semuanya. <a href=\"{{ent_url}}\">Ceritakan kebutuhan Anda</a>."]],
+  "old_h2": "Tetap pakai Mac Anda, tetap pakai setup Anda.",
+  "old_p": "Mieru membawa agen coding AI terkini ke macOS yang sudah ada di Mac Anda, di Intel maupun Apple silicon, dengan model, skill dan alat yang sudah Anda pakai.",
+  "old_data": [
+    [
+      "macOS 11 Big Sur ke atas",
+      "Big Sur, Monterey, Ventura dan yang lebih baru. Diuji di MacBook Pro Intel dengan Monterey."
+    ],
+    [
+      "Intel dan Apple silicon",
+      "Satu aplikasi universal dan satu DMG {dmg_mb} untuk keduanya, dengan Ante berjalan native di masing-masing."
+    ],
+    [
+      "Tidak ada yang perlu dipasang lagi",
+      "Tanpa Node.js, Homebrew atau setup terminal, dan tanpa Electron atau Chromium. Setiap layar digambar AppKit, jadi tetap gesit di MacBook Intel dual-core."
+    ],
+    [
+      "Banyak penyedia model",
+      "DeepSeek V4.1 Flash dan V4 Pro dengan thinking Off, High dan Max, plus Anthropic, OpenAI, Gemini, OpenRouter, Qwen, xAI, Z.ai, MiniMax dan endpoint apa pun yang kompatibel dengan OpenAI."
+    ],
+    [
+      "Skill dan server MCP",
+      "Pasang skill dari folder, git atau npm, dan server MCP dari JSON. Skill yang sudah Anda simpan untuk Claude Code juga ikut terbaca."
+    ],
+    [
+      "Semua yang ada di 1.4",
+      "Jendela, mode akses, Plan mode, persetujuan dan pintasan yang sama. Setelah update dari 1.4, masukkan API key sekali lagi."
+    ],
+    [
+      "Tidak perlu OpenCore Legacy Patcher",
+      "Memaksakan macOS baru ke Mac yang tidak didukung berarti mematikan sebagian System Integrity Protection dan library validation, serta memuat driver yang tidak pernah ditandatangani Apple untuk Mac itu. Tetap di macOS terakhir yang dibuat Apple untuk Mac Anda menjaga proteksi itu tetap menyala."
+    ],
+    [
+      "Update yang bisa diperiksa",
+      "Setiap rilis punya SHA-256 di feed. Aplikasi menolak DMG yang tidak cocok dan memeriksa tanda tangannya sebelum memasang."
+    ],
+    [
+      "Punya banyak Mac lama?",
+      "Sekolah dan kantor dengan Mac yang tidak lagi dapat upgrade bisa memakai Mieru di semuanya. <a href=\"{{ent_url}}\">Ceritakan kebutuhan Anda</a>."
+    ]
+  ],
   "ent_title": "Mieru untuk tim dan organisasi",
   "ent_desc": "Ajukan Mieru untuk organisasi Anda: pemasangan massal, Mac lama, provider dan model bawaan, plugin khusus, dan dukungan.",
   "ent_label": "Enterprise",
@@ -121,21 +183,110 @@
   "ent_h1": "Mieru untuk seluruh organisasi Anda.",
   "ent_lede": "Pasang Mieru di banyak Mac sekaligus, termasuk Mac lama yang tidak lagi dapat upgrade macOS. Ceritakan kebutuhan Anda, kami balas lewat e-mail.",
   "ent_offer_h": "Yang bisa kami bantu",
-  "ent_offer": [["Pemasangan massal", "Satu DMG universal untuk Intel dan Apple silicon, siap untuk MDM atau skrip."], ["Mac lama", "macOS 11 ke atas, tanpa OpenCore Legacy Patcher dan tanpa mematikan proteksi."], ["Provider dan model", "Provider model, kunci, dan model bawaan Anda sendiri, sama di setiap Mac."], ["Plugin dan dukungan", "Plugin untuk alat dan alur kerja Anda, serta bantuan memulai untuk tim."]],
+  "ent_offer": [
+    [
+      "Pemasangan massal",
+      "Satu DMG universal untuk Intel dan Apple silicon, siap untuk MDM atau skrip."
+    ],
+    [
+      "Mac lama",
+      "macOS 11 ke atas, tanpa OpenCore Legacy Patcher dan tanpa mematikan proteksi."
+    ],
+    [
+      "Provider dan model",
+      "Provider model, kunci, dan model bawaan Anda sendiri, sama di setiap Mac."
+    ],
+    [
+      "Plugin dan dukungan",
+      "Plugin untuk alat dan alur kerja Anda, serta bantuan memulai untuk tim."
+    ]
+  ],
   "f_org": "Organisasi",
   "f_name": "Nama Anda",
   "f_email": "E-mail kantor",
   "f_macs": "Jumlah Mac",
-  "f_macs_opts": ["1–10", "11–50", "51–200", "Lebih dari 200"],
+  "f_macs_opts": [
+    "1–10",
+    "11–50",
+    "51–200",
+    "Lebih dari 200"
+  ],
   "f_os": "macOS tertua yang dipakai",
-  "f_os_opts": ["macOS 11 Big Sur", "macOS 12 Monterey", "macOS 13 Ventura", "macOS 14 atau lebih baru", "Belum tahu"],
+  "f_os_opts": [
+    "macOS 11 Big Sur",
+    "macOS 12 Monterey",
+    "macOS 13 Ventura",
+    "macOS 14 atau lebih baru",
+    "Belum tahu"
+  ],
   "f_needs": "Yang Anda butuhkan",
-  "f_needs_opts": ["Pemasangan massal", "Mac lama", "Provider dan model", "Plugin khusus", "Dukungan dan pelatihan"],
+  "f_needs_opts": [
+    "Pemasangan massal",
+    "Mac lama",
+    "Provider dan model",
+    "Plugin khusus",
+    "Dukungan dan pelatihan"
+  ],
   "f_msg": "Hal lain",
   "f_msg_ph": "Kondisi Mac Anda, jadwal, pertanyaan…",
   "f_send": "Kirim permintaan",
   "f_sending": "Mengirim…",
   "f_ok": "Terima kasih. Permintaan Anda sudah masuk; kami akan membalas lewat e-mail.",
   "f_err": "Gagal terkirim. Periksa koneksi Anda lalu coba lagi.",
-  "f_privacy": "Data yang Anda kirim hanya dipakai untuk menjawab permintaan ini. Tidak dibagikan dan tidak dipakai untuk pemasaran."
+  "f_privacy": "Data yang Anda kirim hanya dipakai untuk menjawab permintaan ini. Tidak dibagikan dan tidak dipakai untuk pemasaran.",
+  "nav_perf": "Performa",
+  "pf_gain_x": "{n}× lebih kecil",
+  "hero_head": "Swift · AppKit · Ante",
+  "hero_new": "Lihat angkanya: Mieru 1.4.1 dibanding 1.5",
+  "pf_label": "02 / Performa",
+  "pf_meta": "Mieru 1.4.1 dibanding 1.5 Preview",
+  "pf_h2": "Aplikasi yang sama, engine yang lebih ringan.",
+  "pf_intro": "Mieru 1.5 pindah ke <b>Ante</b>, engine agen open source yang ditulis dengan Rust, menggantikan engine Node.js yang dipakai 1.4. Jendela, pengaturan dan pintasannya tetap sama; yang berubah adalah seberapa cepat ia mulai dan seberapa sedikit sumber daya yang dipakai.",
+  "pf_old": "1.4.1",
+  "pf_new": "1.5",
+  "pf_data": [
+    [
+      "Engine siap",
+      "52× lebih cepat",
+      "1,30 dtk",
+      "0,025 dtk",
+      "Dari engine dijalankan sampai sesi pertama siap."
+    ],
+    [
+      "Memori engine saat diam",
+      "9× lebih hemat",
+      "167 MB",
+      "19 MB",
+      "Setiap sesi punya engine sendiri yang berhenti saat menganggur. Lima sesi yang terbuka bersamaan memakai 71 MB."
+    ],
+    [
+      "Ruang disk setelah dibuka",
+      "{disk_gain}",
+      "792 MB",
+      "{app_mb}",
+      "1.4.1 berukuran 258 MB dan mengunduh 534 MB paket engine lagi saat pertama dibuka. 1.5 tidak mengunduh apa pun lagi."
+    ],
+    [
+      "Unduhan",
+      "{dmg_gain}",
+      "109 MB",
+      "{dmg_mb}",
+      "Disk image, satu berkas untuk Apple silicon dan Intel."
+    ],
+    [
+      "Giliran yang menjalankan perintah",
+      "28% lebih cepat",
+      "335 ms",
+      "240 ms",
+      "Waktu yang dipakai engine, dengan waktu model yang sama untuk keduanya. Dengan DeepSeek sungguhan sebuah jawaban butuh beberapa detik, jadi selisih ini kurang terasa."
+    ],
+    [
+      "Dikirim ke model tiap giliran",
+      "2,2× lebih sedikit",
+      "86,7 KB",
+      "38,8 KB",
+      "Instruksi dan daftar alat yang dikirim di awal giliran. Makin sedikit yang dikirim, makin sedikit token yang dibayar."
+    ]
+  ],
+  "pf_method": "Diukur pada Desember 2026 di Mac Apple M1 dengan memori 8 GB, macOS 26.2. Kedua engine menjawab tiruan DeepSeek lokal yang sama, dengan jawaban dan jeda yang sama, jadi kecepatan jaringan dan model tidak ikut terhitung. Setiap angka adalah median dari lima kali percobaan."
 }

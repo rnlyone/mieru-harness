@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mieru untuk macOS</title>
 <link rel="icon" href="mieru.svg" type="image/svg+xml">
-<meta name="description" content="Mieru: aplikasi macOS native untuk Mieru Harness, dibangun di atas DeepSeek Harness. Proyek tidak resmi.">
+<meta name="description" content="Mieru: aplikasi macOS native untuk agen coding AI dengan DeepSeek, kini dengan engine Ante. Proyek tidak resmi.">
 <style>
   :root { color-scheme: light dark; --bg: #f7f8fa; --fg: #16181d; --dim: #5b6270; --line: #d9dde4; --accent: #2f5fe0; --on: #fff; }
   @media (prefers-color-scheme: dark) { :root { --bg: #0f1115; --fg: #e9ebef; --dim: #9aa2b1; --line: #2a2f39; --accent: #7ea2ff; --on: #0f1115; } }
@@ -31,7 +31,7 @@
 <main>
   <img class="logo" src="mieru.svg" width="96" height="96" alt="">
   <h1>Mieru untuk macOS</h1>
-  <p>Aplikasi native Swift untuk Mieru Harness: sesi, workspace, terminal, berkas, browser, plugin, dan tugas terjadwal dalam satu jendela. Dibangun di atas DeepSeek Harness, Node.js sudah termasuk.</p>
+  <p>Aplikasi native Swift untuk Mieru Harness: sesi, workspace, terminal, berkas, browser, plugin, dan tugas terjadwal dalam satu jendela. Versi 1.5 berjalan di Ante, engine agen open source yang ditulis dengan Rust, jadi tidak perlu Node.js.</p>
 
   <a class="button" id="download" href="update.json">Unduh untuk macOS</a>
   <p class="dim" id="meta">Apple silicon dan Intel</p>
@@ -53,7 +53,7 @@
     <p><code id="sha"></code></p>
   </section>
 
-  <footer>Proyek tidak resmi, tidak berafiliasi dengan DeepSeek. Mieru menjalankan inti resmi <code>@deepseek-ai/dsh</code> (MIT). <a href="update.json">update.json</a></footer>
+  <footer>Proyek tidak resmi, tidak berafiliasi dengan DeepSeek maupun Antigma Labs. Mieru 1.5 menjalankan engine open source <a href="https://github.com/AntigmaLabs/ante">Ante</a> (Apache 2.0). <a href="update.json">update.json</a></footer>
 </main>
 <script>
   // Everything about the release comes from update.json, so this page needs no edits per release.

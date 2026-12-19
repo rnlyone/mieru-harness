@@ -14,12 +14,13 @@
 
   /* ---------- release info: everything comes from the feed ---------- */
   const mb = n => Math.round(n / 1e6) + " MB";
+  const pretty = v => v.replace(/-preview\.(\d+(?:\.\d+)*)$/, " Preview $1");
   fetch(FEED, { cache: "no-cache" }).then(r => r.json()).then(({ latest: L }) => {
     const key = "macos-universal", url = L.downloads[key], file = url.split("/").pop();
     $$("[data-dmg]").forEach(a => a.href = url);
-    $$("[data-dl-text]").forEach(e => e.textContent = fill(T.download, { v: L.version }));
-    $$("[data-version]").forEach(e => e.textContent = L.version);
-    $$("[data-version-label]").forEach(e => e.textContent = fill(T.version, { v: L.version }));
+    $$("[data-dl-text]").forEach(e => e.textContent = fill(T.download, { v: pretty(L.version) }));
+    $$("[data-version]").forEach(e => e.textContent = pretty(L.version));
+    $$("[data-version-label]").forEach(e => e.textContent = fill(T.version, { v: pretty(L.version) }));
     const size = L.size && L.size[key];
     if (size) $$("[data-size]").forEach(e => e.textContent = mb(size));
     const min = fill(T.min, { m: (L.minMacOS || "11").replace(/\.0$/, "") });
@@ -31,7 +32,7 @@
     if (notes) $$("[data-notes]").forEach(e => {
       e.replaceChildren(...notes.map(n => Object.assign(document.createElement("li"), { textContent: n })));
     });
-    $$("[data-rel-version]").forEach(e => e.textContent = fill(T.relH3, { v: L.version }));
+    $$("[data-rel-version]").forEach(e => e.textContent = fill(T.relH3, { v: pretty(L.version) }));
     if (L.releasedAt) {
       const d = new Date(L.releasedAt).toLocaleDateString(T.locale, { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
       $$("[data-date]").forEach(e => e.textContent = fill(T.released, { d }));

@@ -1,18 +1,18 @@
 {
   "schemaVersion": 1,
   "latest": {
-    "version": "1.4.1",
-    "notes": "Mieru 1.4.1: tampilan kini memakai font Lexend (bisa kembali ke System di Settings > General); snippet bash punya Run in Terminal dengan output yang diikuti langsung di bawah snippet; tabel Markdown tampil sebagai tabel dan link file di chat bisa diklik; gambar hasil langkah tampil sebagai thumbnail di baris langkah; video MP4 diputar di tab browser; menu model memakai judul provider yang tidak bisa dipilih, dimuat ulang otomatis setelah provider ditambah, dan model bisa disembunyikan lewat Choose Models; install plugin menerima perintah npm install dan menampilkan kartu pratinjau; menu / kini menampilkan skill; perbaikan munculnya izin macOS (Music, Photos) saat folder home adalah repo git; Automation Tasks punya contoh saat kosong; sidebar dan logo fullscreen lebih rapi.",
-    "releasedAt": "2026-12-19T12:43:26Z",
+    "version": "1.5.0-preview.0.1",
+    "notes": "Mieru 1.5.0 Preview 0.1: engine kini Ante (Rust) menggantikan engine Node.js yang dipakai 1.4, jadi tidak ada unduhan saat pertama dibuka; sesi siap dalam sekitar 0,03 detik (sebelumnya 1,3 detik) dan engine yang diam memakai sekitar 19 MB (sebelumnya sekitar 167 MB); semua fitur 1.4 tetap ada, termasuk Settings, Plugins, Add Provider, mode akses dan Plan mode; menu model punya tingkat thinking Off, High dan Max, plus DeepSeek-V4-Pro; skill dan server MCP bisa dipasang dari Plugins; API key disimpan di berkas pribadi, bukan Keychain. Penting: setelah update, masukkan API key DeepSeek sekali lagi di Settings, dan chat dari 1.4 tidak tampil di 1.5. Ini versi preview.",
+    "releasedAt": "2026-12-19T19:22:41Z",
     "minMacOS": "11.0",
     "downloads": {
-      "macos-universal": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.4.1-macos.dmg"
+      "macos-universal": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.1-macos.dmg"
     },
     "sha256": {
-      "macos-universal": "af683403ef44763a31e1dd36f2b90834f8416404e8f5bb51ea8f8ad307ab276c"
+      "macos-universal": "5b5b5ca2ee5c0dc7a8b6d5a965a5a26de4e002e89c77033abc4852c03b78f5c1"
     },
     "size": {
-      "macos-universal": 108583510
+      "macos-universal": 37363664
     }
   }
 }

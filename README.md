@@ -2,19 +2,25 @@
 
 <img src="assets/mieru-icon.svg" width="96" alt="">
 
-A **native macOS app** for Mieru Harness, built on the official
-[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) core
-(`@deepseek-ai/dsh`). Unofficial, and not a fork.
+A **native macOS app** for AI coding sessions. Since 1.5 every session runs on
+[Ante](https://github.com/AntigmaLabs/ante), an agent engine in one Rust binary that Mieru
+bundles; everything else is Swift and AppKit. No Node.js, no Electron, no Chromium.
 
-The interface is Swift and AppKit: no Electron and no bundled Chromium. The app starts
-the real harness with a bundled Node.js on `127.0.0.1` and drives it through the same
-API its own web interface uses (RPC calls, a WebSocket stream mux, and the event
-waterfall for approvals). Every screen is drawn natively.
+Mieru starts one `ante serve --stdio` process per active session and turns its events into
+the transcript. Workspaces, the session list, files, terminals, jobs, previews, automation
+and the rest are answered inside the app (`src/backend.swift`), through the same calls the
+windows used when Mieru wrapped DeepSeek Harness (1.0–1.4).
 
 | File | What it does |
 |---|---|
-| `src/main.swift` | startup, menus, finding Node.js, installing the harness |
-| `src/dshapi.swift` | harness process, sign-in to its local server, RPC, streams, events |
+| `src/main.swift` | startup, menus, command-line modes |
+| `src/dshapi.swift` | the call and stream interface the windows use, events |
+| `src/backend.swift` | answers every call: workspaces, sessions, one Ante process per session, approvals, questions, queue, fork, plan mode, goals, feedback, uploads, keys, sign-in |
+| `src/ante.swift` | the Ante process, its catalog, provider keys, and the event translator |
+| `src/services.swift` | files, folder watching, Office previews, terminals (a real PTY), background jobs |
+| `src/schedules.swift` | automation tasks, and the Mieru MCP server Ante calls (`present_files`, `schedule_*`) |
+| `src/settings.swift` | Settings and Plugins (skills, MCP servers) |
+| `src/testkit.swift` | `--backend-test`: drives the backend headlessly |
 | `src/session.swift` | workspaces, sessions, projections, the turn model |
 | `src/app.swift` | main window: header, chat, approvals, questions, queue, side panels |
 | `src/sidebar.swift` | workspaces and sessions, search, pins, archive |
@@ -24,11 +30,10 @@ waterfall for approvals). Every screen is drawn natively.
 | `src/panels.swift` | right panel: Files, Terminal, Jobs, Info |
 | `src/browser.swift` | right panel: Browser tabs |
 | `src/term.swift` | terminal emulator view |
-| `src/windows.swift` | Settings, Plugins, Automation Tasks |
+| `src/windows.swift` | paged windows, Automation Tasks, model picker |
 | `src/glass.swift`, `src/ui.swift` | the glass look, colors, Markdown, small controls |
 | `src/updater.swift` | self update |
 | `src/reporter.swift` | Report Bug, crash and harness-stop reports |
-| `src/node-internals.cjs` | lets the harness start without a native addon built for macOS 15 |
 | `assets/make-logo.py` | writes the flat monochrome icon and logos (`assets/mieru-*.svg`) |
 
 ## What is in it
@@ -72,8 +77,9 @@ waterfall for approvals). Every screen is drawn natively.
 - **Workspaces**: the sidebar search filters sessions; right-click a folder → Archive
   Folder, and **Archive** (above Settings) lists archived folders to restore. The New
   Session header picks the folder ("in Mieru Workspace ⌄").
-- **Connection**: if the link to the harness drops (sleep, a restart), Mieru signs in
-  again on its own, says so in the chat, and reloads the session when it is back.
+- **Engine processes**: a session's Ante process starts with its first message and stops
+  after 15 idle minutes; the next message resumes the session from disk. If a process
+  quits mid-turn, the turn ends with the reason and the session goes on.
 - **Side panels** slide in and out (⌃⌘S sidebar, ⌘B right panel) without changing the
   window size, and both can be resized by dragging their edge (double-click resets).
 - **Steps fold away**: thinking, tool calls and retries of a turn show as one line
@@ -88,29 +94,28 @@ waterfall for approvals). Every screen is drawn natively.
   addresses, keys and tokens are removed first. Reports go to
   `https://mh-reports.ruzman.my.id`; `tools/reports.sh` reads them (needs the token in
   `~/.config/mieru-reports/token`), and `website-reports/` holds the site.
-- **Settings**: Account, **Models & Providers** (DeepSeek plus any provider the harness
-  knows, such as OpenRouter, OpenAI, Anthropic or Gemini, or any OpenAI- or
-  Anthropic-compatible address: add a key, find its models, pick the default model),
-  Permissions, General, and **Advanced**, which holds every other harness setting.
-  **Choose Models…** on a provider ticks which of its models the model menu lists; the
-  menu reloads by itself after a provider or key changes. The interface is set in
-  Lexend (bundled, OFL); General → Interface font switches back to System (applies on the
-  next launch).
-- **Plugins**: bundles, plugins, install from a spec, registry. The install field takes a
-  package, GitHub URL, git URL, tarball or folder, or a pasted `npm install -g …`, and
-  shows what it found before installing. **Automation Tasks**: schedules, history, edit,
-  delete; with none yet, examples that start a chat asking for one.
-- **Older Macs and home folders under git**: the harness runs with
+- **Settings**: Account (**Antix** sign-in, DeepSeek balance), **Models & Providers**
+  (a key for each provider Ante knows: DeepSeek, OpenRouter, OpenAI, Anthropic, Gemini,
+  xAI, Qwen and more, kept in `Application Support/Mieru/keys.json`, readable only by you; the model for new sessions; which models
+  the menu lists), Permissions (default access **Ask First / Auto / Full Access**, and
+  Ante's allow / ask / deny rules), General. The interface is set in Lexend (bundled, OFL).
+- **Plugins**: **Skills** (every `SKILL.md` Ante loads; add a folder or a git repository,
+  remove your own) and **MCP Servers** (add, edit, switch off, remove). **Automation
+  Tasks**: schedules, history, edit, delete; the agent can make them too.
+- **Files the agent made** appear as cards: Ante calls Mieru's built-in MCP tool
+  `present_files`; when it does not, files the reply names that changed during the turn
+  become cards anyway.
+- **Message actions**: Copy, Fork from Here and **Pin as a Chapter** on your messages and
+  on replies; chapters are listed in Info and jump to their message.
+- **Attach** with the + menu, **⌘U**, paste, or by dropping files anywhere in the window.
+- **Older Macs and home folders under git**: Ante runs with
   `GIT_CEILING_DIRECTORIES=$HOME`, so a home folder that is itself a git repository is not
   scanned as one project (that scan raised macOS prompts for Music, Photos and the like).
 
 ## Requirements
 
-- **macOS 12 Monterey or later**, Apple silicon or Intel. The app and the bundled
-  Node.js 22 are built for macOS 11. The harness core is pinned to `0.2.1-rc.5`,
-  because newer versions need Node 24, which needs macOS 13.5.
-- Internet and about 1 GB of free disk space on first launch, to install the harness.
-- A DeepSeek API key, or a DeepSeek account to sign in with.
+- **macOS 11 Big Sur or later**, Apple silicon or Intel (Ante is bundled for both).
+- A DeepSeek API key, an Antix account, or a key for another provider.
 
 ## Install
 
@@ -119,11 +124,15 @@ waterfall for approvals). Every screen is drawn natively.
    ```sh
    sudo xattr -rd com.apple.quarantine "/Applications/Mieru.app"
    ```
-3. Launch. The first start installs the harness, which takes a few minutes.
+3. Launch, and add a key or sign in to Antix.
 
-The harness keeps settings, keys and sessions in `~/.dsh`, under its own profile
-`deepseek-native`. The app's runtime lives in `~/Library/Application Support/DeepSeek`
-(the folder kept its name so earlier installs do not download it again).
+Ante keeps sessions and its settings in `~/Library/Application Support/Mieru/ante`
+(`ANTE_HOME`); Mieru's own data (workspaces, feedback, schedules, uploads) is in
+`~/Library/Application Support/Mieru/data`. Provider keys are in
+`~/Library/Application Support/Mieru/keys.json` (mode 600). Telemetry is off.
+
+**From 1.4:** sessions made with DeepSeek Harness are not carried over (they stay in
+`~/.dsh`), and the DeepSeek key has to be added once more.
 
 ## Self test
 
@@ -131,29 +140,17 @@ The harness keeps settings, keys and sessions in `~/.dsh`, under its own profile
 "/Applications/Mieru.app/Contents/MacOS/Mieru" --self-test
 ```
 
-## Ante engine (experimental)
-
-**Mieru > Try Ante Engine (Experimental)…** opens a session run by
-[Ante](https://github.com/AntigmaLabs/ante), an agent harness in one Rust binary with no
-Node.js, in its own window beside the DSH harness. Mieru starts `ante serve --stdio` and
-shows its events in the same transcript. Ante keeps its data in
-`~/Library/Application Support/DeepSeek/ante` and its DeepSeek key in the login keychain
-(the window's **API Key…** button); telemetry is turned off.
-
-The binary is only bundled when asked for, pinned to a release and checked by SHA-256:
+## Testing without a model
 
 ```sh
-WITH_ANTE=1 ./build.sh
+# a fake OpenAI-compatible server on 127.0.0.1:PORT, then:
+ANTE_HOME=/tmp/t/.ante MIERU_DATA=/tmp/t/data MIERU_SUPPORT=/tmp/t \
+DEEPSEEK_API_KEY=test DEEPSEEK_BASE_URL=http://127.0.0.1:PORT \
+MIERU_ANTE=build/ante-arm64/ante Mieru --backend-test /tmp/t/work
 ```
 
 Ante's core binary is distributed under its "Binary Preview Terms" (unmodified
 redistribution allowed; the terms may change), not an open-source licence.
-Not covered yet: attachments, earlier sessions, slash commands and the right panel.
-
-```sh
-Mieru --ante-test "List the files"   # one headless turn (MIERU_ANTE=path/to/ante, MIERU_ANTE_CWD=folder)
-Mieru --ante-window                  # only the Ante window, without DSH
-```
 
 ## Updates
 
@@ -174,7 +171,7 @@ Applications (then delete the old DeepSeek app). Later versions update themselve
 ## Building from source
 
 ```sh
-./build.sh          # compiles (universal), bundles Node.js, ad-hoc signs
+./build.sh          # compiles (universal), bundles Ante (pinned, SHA-256 checked), ad-hoc signs
 ./create-dmg.sh     # makes Mieru-<version>-macos.dmg
 python3 assets/make-logo.py   # after changing the logo; then rebuild icon.icns
 ```
@@ -191,13 +188,9 @@ Requires the Xcode Command Line Tools (`xcode-select --install`).
 ## Notes and limits
 
 - **Unsigned / not notarized.** Gatekeeper needs the one-time override above.
-- **Plugin screens written for the web UI** (their own JavaScript client code) and the
-  plugin market cannot be drawn natively; plugins themselves still run, and can be
-  installed, enabled and removed in Plugins.
-- **Session search** is limited to titles: the harness disables full-text search.
-- **Office previews** need the harness's LibreOffice kit, which ships for Apple silicon
-  only.
+- **Session search** is limited to titles.
+- **Office previews**: Word and RTF are laid out as pages; spreadsheets and slides show
+  Quick Look's picture of the document.
 - **Browser** shows http(s) pages only; a site that needs features WebKit withholds can be
   opened in your default browser from the toolbar.
-- The harness core is official DeepSeek software under MIT; this app is MIT and
-  provided as-is. Mieru is not affiliated with DeepSeek.
+- This app is MIT and provided as-is. Mieru is not affiliated with DeepSeek or Antigma.
