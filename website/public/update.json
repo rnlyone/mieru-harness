@@ -1,18 +1,18 @@
 {
   "schemaVersion": 1,
   "latest": {
-    "version": "1.3.2",
-    "notes": "Mieru 1.3.2: panel kanan kini berupa tab. Buka Files, Terminal, Jobs, Info atau Browser lewat tombol +. Link, job dan file dari chat membuka tabnya sendiri, dan setiap preview file (termasuk PDF) mendapat tab baru. Saat Mieru bekerja, baris langkah menampilkan logo Mieru beranimasi, teks berkilau dan waktu berjalan. Sidebar kiri bergaya Finder dengan tombol jendela dan logo Mieru di dalamnya. Pengguna baru mulai di folder 'Mieru Workspace', dan setiap sesi kini selalu berjalan di workspace. Crash saat membuka Settings sebelum Mieru selesai dimuat sudah diperbaiki. 'API Key Set' kini 'Settings'. Penyebab gagal koneksi kini dicatat untuk laporan bug.",
-    "releasedAt": "2026-12-18T15:11:17Z",
+    "version": "1.4.0",
+    "notes": "Mieru 1.4.0: Tab panel kanan kini simetris seperti tab Finder (lebar sama, judul utuh). Panel Files lebih lega dengan ikon Finder. Tambah API key dan model dari provider lain (OpenRouter, OpenAI, Anthropic, Gemini, atau alamat yang kompatibel OpenAI/Anthropic) di Settings > Models & Providers. Settingan lanjutan dirangkum di satu halaman Advanced. Pencarian sidebar baru. Pemilih folder di judul New Session. Klik kanan folder > Archive Folder, dan tombol Archive di atas Settings untuk melihat dan memulihkan folder. Gambar yang dikirim tampil sebagai pratinjau di atas pesan. File yang dihasilkan tampil sebagai kartu dengan tombol Download. Perbaikan: Thinking tidak lagi berputar tanpa henti setelah koneksi ke harness putus, dan tombol Stop tidak lagi gagal dengan 'unauthorized'; Mieru kini masuk ulang sendiri dan memuat ulang sesi.",
+    "releasedAt": "2026-12-18T18:26:29Z",
     "minMacOS": "11.0",
     "downloads": {
-      "macos-universal": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.3.2-macos.dmg"
+      "macos-universal": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.4.0-macos.dmg"
     },
     "sha256": {
-      "macos-universal": "02ce5b1436ada2a802463ae61f6f0edaf14dff98ab396eeb7c8c00f6298350a8"
+      "macos-universal": "fbb1f72294c4ab59ceb43ff75e4907d23b37ce5f0324679de18bcd6e40ddf6b4"
     },
     "size": {
-      "macos-universal": 107400539
+      "macos-universal": 106887354
     }
   }
 }
