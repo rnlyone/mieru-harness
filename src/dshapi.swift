@@ -86,6 +86,13 @@ final class DSHServer {
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = (env["PATH"] ?? "/usr/bin:/bin") + ":/usr/local/bin:/opt/homebrew/bin"
         env["DSH_NATIVE"] = "1"
+        // A home folder that is itself a git repository must not swallow every workspace in
+        // it: the harness would then treat the whole home as one project, and its git scans
+        // would walk Music, Photos and the like, raising macOS permission prompts for things
+        // the task never touched. Git stops looking for a repository at the home folder.
+        let home = NSHomeDirectory()
+        let ceiling = env["GIT_CEILING_DIRECTORIES"].map { $0.isEmpty ? home : $0 + ":" + home } ?? home
+        env["GIT_CEILING_DIRECTORIES"] = ceiling
         process.environment = env
         process.currentDirectoryURL = URL(fileURLWithPath: NSHomeDirectory())
         let out = Pipe(), err = Pipe()

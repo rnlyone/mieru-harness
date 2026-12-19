@@ -35,6 +35,7 @@ cp Info.plist "$APP/Contents/Info.plist"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 cp src/node-internals.cjs "$APP/Contents/Resources/"
 cp assets/mieru-mark.png "$APP/Contents/Resources/"
+mkdir -p "$APP/Contents/Resources/fonts" && cp assets/fonts/*.ttf assets/fonts/OFL.txt "$APP/Contents/Resources/fonts/"
 [ -f icon.icns ] && cp icon.icns "$APP/Contents/Resources/icon.icns"
 
 echo "== bundling Node.js $NODE_VER (arm64 + x64) =="

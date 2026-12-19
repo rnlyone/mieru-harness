@@ -11,7 +11,7 @@ from datetime import datetime
 
 SRC = pathlib.Path(__file__).resolve().parent
 OUT = SRC.parent / "harness"
-ASSET_V = "6"
+ASSET_V = "7"
 LANGS = {
     "en": {"prefix": "", "html": "en", "label": "EN"},
     "id": {"prefix": "/id", "html": "id", "label": "ID"},
@@ -78,8 +78,10 @@ HEAD = """<!doctype html>
   <nav aria-label="{{nav_label}}">
     <a href="{{home_anchor}}#features" data-nav="features">{{nav_features}}</a>
     <a href="{{home_anchor}}#principles" data-nav="principles">{{nav_principles}}</a>
+    <a href="{{home_anchor}}#older" data-nav="older">{{nav_old}}</a>
     <a href="{{home_anchor}}#start" data-nav="start">{{nav_start}}</a>
     <a href="{{releases_url}}"{{releases_current}}>{{nav_releases}}</a>
+    <a href="{{ent_url}}"{{ent_current}}>{{nav_ent}}</a>
   </nav>
   <span class="grow"></span>
   <span class="langs" role="group" aria-label="{{lang_label}}">{{switcher}}</span>
@@ -94,7 +96,7 @@ FOOT = """
   <div class="fine">
     <p class="credit">{{credit}}</p>
     <p>{{disclaimer}}</p>
-    <p class="mono links"><a href="{{releases_url}}">{{nav_releases}}</a><a href="{{repo}}">{{gh_view}}</a><a href="https://ruzman.my.id">ruzman.my.id</a><a href="https://dsh-native.ruzman.my.id/update.json">update.json</a></p>
+    <p class="mono links"><a href="{{releases_url}}">{{nav_releases}}</a><a href="{{ent_url}}">{{nav_ent}}</a><a href="{{repo}}">{{gh_view}}</a><a href="https://ruzman.my.id">ruzman.my.id</a><a href="https://dsh-native.ruzman.my.id/update.json">update.json</a></p>
   </div>
 </footer>
 <script type="application/json" id="i18n">{{i18n}}</script>
@@ -151,6 +153,20 @@ MAIN = """
     </div>
   </section>
 
+  <section id="older" aria-labelledby="t-older">
+    <div class="head mono"><span>{{old_label}}</span><span>{{old_meta}}</span></div>
+    <div class="principles older">
+      <div class="lead">
+        <h2 id="t-older" data-in>{{old_h2}}</h2>
+        <p data-in style="--d:1">{{old_p}}</p>
+        <p class="meta mono" data-in style="--d:2">{{min_text}} · {{universal}} · {{size}}</p>
+      </div>
+      <dl>
+{{olds}}
+      </dl>
+    </div>
+  </section>
+
   <section id="start" aria-labelledby="t-start">
     <div class="head mono"><span>{{st_label}}</span><span>{{st_meta}}</span></div>
     <div class="start">
@@ -190,6 +206,7 @@ MAIN = """
   <a href="#mieru" data-sec="mieru">Mieru</a>
   <a href="#features" data-sec="features">{{nav_features}}</a>
   <a href="#principles" data-sec="principles">{{nav_principles}}</a>
+  <a href="#older" data-sec="older">{{nav_old}}</a>
   <a href="#start" data-sec="start">{{nav_start}}</a>
 </nav>
 """
@@ -208,6 +225,46 @@ RELEASES = """
     <ol class="versions" reversed>
 {{versions}}
     </ol>
+  </section>
+</main>
+"""
+
+ENTERPRISE = """
+<main class="frame" id="top">
+  <section aria-labelledby="t-ent">
+    <div class="head mono"><span>{{ent_label}}</span><span>{{ent_meta}}</span></div>
+    <div class="intro rel-intro">
+      <h1 id="t-ent" data-in>{{ent_h1}}</h1>
+      <div data-in style="--d:1"><p>{{ent_lede}}</p></div>
+    </div>
+    <div class="ent">
+      <div class="ent-offer">
+        <h2 class="mono">{{ent_offer_h}}</h2>
+        <dl>
+{{offers}}
+        </dl>
+      </div>
+      <form class="ent-form" method="post" action="{{ent_api}}" data-enterprise data-ok="{{f_ok}}" data-err="{{f_err}}" data-sending="{{f_sending}}">
+        <input type="hidden" name="lang" value="{{lang}}">
+        <input type="hidden" name="return" value="{{ent_canonical}}">
+        <div class="hp" aria-hidden="true"><label>Website <input name="website" tabindex="-1" autocomplete="off"></label></div>
+        <label><span class="mono">{{f_org}}</span><input name="organisation" required maxlength="160" autocomplete="organization"></label>
+        <div class="two">
+          <label><span class="mono">{{f_name}}</span><input name="name" required maxlength="120" autocomplete="name"></label>
+          <label><span class="mono">{{f_email}}</span><input name="email" type="email" required maxlength="160" autocomplete="email"></label>
+        </div>
+        <div class="two">
+          <label><span class="mono">{{f_macs}}</span><select name="macs">{{macs_opts}}</select></label>
+          <label><span class="mono">{{f_os}}</span><select name="oldest">{{os_opts}}</select></label>
+        </div>
+        <fieldset><legend class="mono">{{f_needs}}</legend>{{needs_opts}}</fieldset>
+        <label><span class="mono">{{f_msg}}</span><textarea name="message" rows="5" maxlength="4000" placeholder="{{f_msg_ph}}"></textarea></label>
+        <p class="ent-ok" id="sent" role="status">{{f_ok}}</p>
+        <p class="ent-status" role="status" aria-live="polite" data-status></p>
+        <div class="actions"><button class="btn primary mono" type="submit">{{f_send}}</button></div>
+        <p class="fine-print">{{f_privacy}}</p>
+      </form>
+    </div>
   </section>
 </main>
 """
@@ -232,10 +289,13 @@ VERSION = """      <li class="ver-row{{cls}}" id="v{{v}}" data-in>
       </li>"""
 
 
+ENT_API = "https://mh-reports.ruzman.my.id/api/enterprise.php"
+
+
 def switcher(lang, page):
     out = []
     for k, L in LANGS.items():
-        if page == "releases": href = f"{L['prefix']}/releases/"
+        if page in ("releases", "enterprise"): href = f"{L['prefix']}/{page}/"
         else: href = "/?lang=en" if k == "en" else f"{L['prefix']}/"
         cur = ' aria-current="page"' if k == lang else ""
         out.append(f'<a href="{href}" hreflang="{L["html"]}" lang="{L["html"]}" data-lang="{k}"{cur}>{L["label"]}</a>')
@@ -245,9 +305,9 @@ def switcher(lang, page):
 def alternates(page):
     rows = []
     for k, L in LANGS.items():
-        path = f"{L['prefix']}/releases/" if page == "releases" else f"{L['prefix']}/"
+        path = f"{L['prefix']}/{page}/" if page in ("releases", "enterprise") else f"{L['prefix']}/"
         rows.append(f'<link rel="alternate" hreflang="{L["html"]}" href="{SITE}{path}">')
-    rows.append(f'<link rel="alternate" hreflang="x-default" href="{SITE}{"/releases/" if page == "releases" else "/"}">')
+    rows.append(f'<link rel="alternate" hreflang="x-default" href="{SITE}{"/" + page + "/" if page in ("releases", "enterprise") else "/"}">')
     return "\n".join(rows)
 
 
@@ -261,6 +321,7 @@ def build(lang):
         "html_lang": L["html"], "asset_v": ASSET_V, "fonts": FONTS, "repo": REPO,
         "fonts_extra": f'<link rel="stylesheet" href="{FONTS_JA}">' if lang == "jp" else "",
         "home": f"{p}/" if p else "/?lang=en", "releases_url": f"{p}/releases/",
+        "ent_url": f"{p}/enterprise/", "ent_api": ENT_API, "lang": lang, "ent_canonical": f"{SITE}{p}/enterprise/",
         "dmg": latest["dmg"], "dmg_file": latest["dmg"].rsplit("/", 1)[1],
         "sha": latest["sha256"], "size": mb(size), "v": latest["version"],
         "rel_date": s["released"].replace("{d}", date(latest["date"], lang)),
@@ -274,6 +335,15 @@ def build(lang):
     s["principles"] = "\n".join(
         f'        <div class="row" data-in style="--d:{i}"><dt>{dt}</dt><dd>{dd}</dd></div>'
         for i, (dt, dd) in enumerate(s.pop("principles_data")))
+    s["olds"] = "\n".join(
+        f'        <div class="row" data-in style="--d:{i}"><dt>{dt}</dt><dd>{dd}</dd></div>'
+        for i, (dt, dd) in enumerate(s.pop("old_data")))
+    s["offers"] = "\n".join(
+        f'          <div class="row"><dt>{dt}</dt><dd>{dd}</dd></div>' for dt, dd in s.pop("ent_offer"))
+    s["macs_opts"] = "".join(f'<option>{html.escape(o)}</option>' for o in s.pop("f_macs_opts"))
+    s["os_opts"] = "".join(f'<option>{html.escape(o)}</option>' for o in s.pop("f_os_opts"))
+    s["needs_opts"] = "".join(f'<label class="check"><input type="checkbox" name="needs[]" value="{html.escape(o)}"> <span>{html.escape(o)}</span></label>'
+                              for o in s.pop("f_needs_opts"))
     s["steps"] = "\n".join(
         f'          <li data-in style="--d:{i}"><h3>{h}</h3><p>{t}</p></li>'
         for i, (h, t) in enumerate(s.pop("steps_data")))
@@ -283,12 +353,18 @@ def build(lang):
     i18n["relH3"] = rel_h3_raw
     s["i18n"] = json.dumps(i18n, ensure_ascii=False).replace("</", "<\\/")
 
-    for page in ("main", "releases"):
+    for page in ("main", "releases", "enterprise"):
         t = dict(s)
         t["switcher"] = switcher(lang, page)
         t["alternates"] = alternates(page)
         t["nav_label"] = s["nav_label"]
-        if page == "main":
+        t["ent_current"] = ' aria-current="page"' if page == "enterprise" else ""
+        if page == "enterprise":
+            t.update(page_title=s["ent_title"], page_desc=s["ent_desc"], canonical=f"{SITE}{p}/enterprise/",
+                     home_anchor=f"{p}/" if p else "/?lang=en", releases_current="")
+            body = ENTERPRISE
+            out = OUT / (f"{lang}/enterprise/index.html" if p else "enterprise/index.html")
+        elif page == "main":
             t.update(page_title=s["title"], page_desc=s["desc"], canonical=f"{SITE}{p}/",
                      home_anchor="", releases_current="")
             body = MAIN

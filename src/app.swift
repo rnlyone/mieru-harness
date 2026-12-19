@@ -196,13 +196,25 @@ final class MainWindow: NSObject, NSWindowDelegate {
         composer.plus.menu?.delegate = self
         plusMenu = composer.plus.menu
         composer.model.menu?.delegate = self
+        // Provider names head their models and cannot be chosen themselves.
+        composer.model.menu?.autoenablesItems = false
         modelMenu = composer.model.menu
+        NotificationCenter.default.addObserver(forName: ModelMenu.changed, object: nil, queue: .main) { [weak self] _ in self?.reloadModelCatalog(again: true) }
 
         // Right panel
         right.files.onOpenExternally = { [weak self] p in self?.openPath(p) }
         right.info.onJumpToSeq = { [weak self] seq in self?.transcript.scrollTo(seq: seq) }
         right.info.onOpenSession = { [weak self] id in self?.open(id) }
         right.onReveal = { [weak self] in if self?.rightShown == false { self?.toggleRight(nil) } }
+        CodeBlockView.runner = { [weak self] cmd, run in
+            guard let self = self else { return }
+            self.right.show(.terminal)
+            self.right.terminal.run(cmd, run)
+        }
+        right.workspaceRoot = { [weak self] in
+            guard let self = self else { return nil }
+            return self.current().flatMap { self.workspaces?.workspace(of: $0)?.path } ?? self.model?.header.str("cwd")
+        }
 
         // Sidebar
         sidebar.onSelect = { [weak self] id in self?.open(id) }
@@ -345,7 +357,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
             showError("Your DeepSeek account session has expired. Sign in again in Settings.", in: self?.window)
         }
         hub.on("deepseek-account/model-sign-in-required") { [weak self] _ in self?.askForKey() }
-        hub.on("credentials/record-updated") { [weak self] _ in self?.checkKey() }
+        hub.on("credentials/record-updated") { [weak self] _ in self?.checkKey(); self?.reloadModelCatalog(again: true) }
         hub.on("commands/change") { [weak self] _ in self?.commands = [:] }
         hub.on("agent-preset/selected") { [weak self] _ in self?.refreshControls() }
         hub.on("permission-presets/catalog-changed") { [weak self] _ in self?.loadCatalogs() }
@@ -380,6 +392,19 @@ final class MainWindow: NSObject, NSWindowDelegate {
         transcript.clear()
         right.bind(api: nil, session: nil, projections: nil)
     }
+
+    /// The model menu's catalog, read again without a restart. Adapters for a new provider
+    /// start in the background, so `again` asks once more a little later.
+    func reloadModelCatalog(again: Bool = false) {
+        api?.call("session/modelCatalog") { [weak self] r in
+            guard let self = self, case .success(let v) = r else { return }
+            self.catalog = v as? J ?? [:]
+            self.refreshControls()
+            if let m = self.modelMenu, self.modelMenuOpen { self.buildModelMenu(m) }
+        }
+        if again { DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.reloadModelCatalog() } }
+    }
+    private var modelMenuOpen = false
 
     private func loadCatalogs() {
         api?.call("session/modelCatalog") { [weak self] r in if case .success(let v) = r { self?.catalog = v as? J ?? [:]; self?.refreshControls() } }
@@ -882,22 +907,33 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private func buildModelMenu(_ menu: NSMenu) {
         while menu.items.count > 1 { menu.removeItem(at: 1) }
         let cur = currentModel()
+        let hidden = ModelMenu.hidden
+        var first = true
         for g in catalog.objs("groups") {
-            let header = NSMenuItem(title: g.str("name") ?? "", action: nil, keyEquivalent: "")
-            header.isEnabled = false
-            menu.addItem(header)
-            for m in g.objs("models") {
-                let provider = g.str("id") ?? "", id = m.str("id") ?? ""
+            let provider = g.str("id") ?? ""
+            // Hidden in Settings, unless it is the one in use.
+            let models = g.objs("models").filter { m in
+                let id = m.str("id") ?? ""
+                return !hidden.contains(ModelMenu.key(provider, id)) || (cur?.provider == provider && cur?.model == id)
+            }
+            if models.isEmpty { continue }
+            if !first { menu.addItem(.separator()) }
+            first = false
+            menu.addItem(ModelMenu.header(ModelMenu.providerName(g.str("name") ?? provider)))
+            for m in models {
+                let id = m.str("id") ?? ""
                 let efforts = (m.at("reasoning.efforts") as? [J]) ?? []
                 if efforts.isEmpty {
                     let item = ClosureMenuItem(m.str("name") ?? id) { [weak self] in self?.selectModel(provider: provider, model: id, effort: nil) }
                     item.state = cur?.provider == provider && cur?.model == id ? .on : .off
                     item.toolTip = m.str("description")
+                    item.indentationLevel = 1
                     menu.addItem(item)
                 } else {
                     let item = NSMenuItem(title: m.str("name") ?? id, action: nil, keyEquivalent: "")
                     item.state = cur?.provider == provider && cur?.model == id ? .on : .off
                     item.toolTip = m.str("description")
+                    item.indentationLevel = 1
                     let sub = NSMenu()
                     let def = m.at("reasoning.defaultEffort") as? String
                     for e in efforts {
@@ -915,7 +951,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
             }
         }
         for f in catalog.objs("failures") {
-            let i = NSMenuItem(title: "\(f.str("provider") ?? ""): unavailable", action: nil, keyEquivalent: "")
+            let i = NSMenuItem(title: "\(ModelMenu.providerName(f.str("provider") ?? "")): unavailable", action: nil, keyEquivalent: "")
             i.isEnabled = false
             menu.addItem(i)
         }
@@ -956,21 +992,60 @@ final class MainWindow: NSObject, NSWindowDelegate {
         }
     }
 
-    private func loadCommands(_ id: String) {
-        api?.call("commands/list", ["agentId": id]) { [weak self] r in if case .success(let v) = r { self?.commands[id] = v as? [J] ?? [] } }
+    /// Commands and the session's skills, both offered after "/". Skills come from the
+    /// harness's catalog for this session, read again each time, so a skill installed a
+    /// moment ago shows without a restart.
+    private func loadCommands(_ id: String, then: (() -> Void)? = nil) {
+        var cmds: [J]?, skills: [J]?
+        let group = DispatchGroup()
+        group.enter()
+        api?.call("commands/list", ["agentId": id]) { r in if case .success(let v) = r { cmds = v as? [J] ?? [] }; group.leave() }
+        group.enter()
+        api?.call("skills/list", ["request": ["sessionId": id] as J]) { r in
+            if case .success(let v) = r { skills = (v as? J)?.objs("skills") ?? [] }
+            group.leave()
+        }
+        group.notify(queue: .main) { [weak self] in
+            guard let self = self else { return }
+            var list = cmds ?? self.commands[id]?.filter { $0["skill"] == nil } ?? []
+            let names = Set(list.compactMap { $0.str("name") })
+            for s in skills ?? [] where !names.contains(s.str("name") ?? "") {
+                var e = s
+                e["skill"] = true
+                list.append(e)
+            }
+            if cmds != nil || skills != nil { self.commands[id] = list }
+            then?()
+        }
     }
 
+    private var commandsReadAt: [String: Date] = [:]
     private func suggest(_ token: String, _ start: Int, _ done: @escaping ([Suggestion]) -> Void) {
+        suggest(token, start, refresh: true, done)
+    }
+    private func suggest(_ token: String, _ start: Int, refresh: Bool, _ done: @escaping ([Suggestion]) -> Void) {
         let q = String(token.dropFirst()).lowercased()
         if token.hasPrefix("/") {
             let list = current().flatMap { commands[$0] } ?? []
-            if list.isEmpty, let id = current() { loadCommands(id) }
+            // Read again while "/" is being typed (at most every few seconds): show what is
+            // known now, then the fresh list, which has any skill installed meanwhile.
+            if refresh, let id = current(), Date().timeIntervalSince(commandsReadAt[id] ?? .distantPast) > 3 {
+                commandsReadAt[id] = Date()
+                loadCommands(id) { [weak self] in
+                    guard let self = self, self.current() == id, !(self.commands[id] ?? []).isEmpty else { return }
+                    self.suggest(token, start, refresh: false, done)
+                }
+            }
             let base = list.isEmpty ? [["name": "compact", "description": "Compact older conversation history"], ["name": "export", "description": "Download this session log"],
                                        ["name": "feedback", "description": "Record feedback about this session"], ["name": "goal", "description": "Set or view the goal"],
                                        ["name": "permission", "description": "Switch the permission preset"], ["name": "plan", "description": "Enter or leave plan mode"]] as [J] : list
-            done(base.filter { ($0.str("name") ?? "").hasPrefix(q) }.map {
-                Suggestion(title: "/" + ($0.str("name") ?? ""), detail: [$0.str("description"), $0.at("input.hint") as? String].compactMap { $0 }.joined(separator: "  "),
-                           insert: "/" + ($0.str("name") ?? "") + " ", replaceFrom: start)
+            // Names that start with what was typed first, then names that contain it.
+            let starts = base.filter { ($0.str("name") ?? "").lowercased().hasPrefix(q) }
+            let contains = q.isEmpty ? [] : base.filter { let n = ($0.str("name") ?? "").lowercased(); return !n.hasPrefix(q) && n.contains(q) }
+            done((starts + contains).map {
+                let skill = $0["skill"] as? Bool == true
+                let detail = [skill ? "Skill ·" : nil, $0.str("description"), $0.at("input.hint") as? String].compactMap { $0 }.joined(separator: "  ")
+                return Suggestion(title: "/" + ($0.str("name") ?? ""), detail: detail, insert: "/" + ($0.str("name") ?? "") + " ", replaceFrom: start)
             })
             return
         }
@@ -1303,6 +1378,15 @@ final class MainWindow: NSObject, NSWindowDelegate {
         if automation == nil, let api = api, let hub = hub {
             automation = AutomationWindow(api: api, hub: hub)
             automation?.onOpenSession = { [weak self] id in self?.window.makeKeyAndOrderFront(nil); self?.open(id) }
+            automation?.onNewTask = { [weak self] prompt in
+                guard let self = self else { return }
+                self.window.makeKeyAndOrderFront(nil)
+                self.newSession(in: nil)
+                self.composer.text.string = prompt
+                self.composer.text.didChangeText()
+                self.composer.text.setSelectedRange(NSRange(location: (prompt as NSString).length, length: 0))
+                self.window.makeFirstResponder(self.composer.text)
+            }
             automation?.sessionTitle = { [weak self] id in self?.sessions?.title(id) ?? id }
         }
         automation?.window.makeKeyAndOrderFront(nil)
@@ -1446,6 +1530,12 @@ final class MainWindow: NSObject, NSWindowDelegate {
         let root = current().flatMap { workspaces?.workspace(of: $0)?.path } ?? model?.header.str("cwd")
         let abs = p.hasPrefix("/") ? p : ((root ?? NSHomeDirectory()) as NSString).appendingPathComponent(p)
         if reveal { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: abs)]); return }
+        // Video and audio play in a browser tab.
+        if RightPanel.mediaExtensions.contains((abs as NSString).pathExtension.lowercased()), FileManager.default.fileExists(atPath: abs) {
+            right.show(.browser)
+            right.browser.openLocal(URL(fileURLWithPath: abs))
+            return
+        }
         // Inside the workspace: preview in the side panel; elsewhere: the default app.
         if let r = root, abs.hasPrefix(r + "/") {
             right.preview(String(abs.dropFirst(r.count + 1)))
@@ -1458,11 +1548,13 @@ final class MainWindow: NSObject, NSWindowDelegate {
     // window buttons are gone: drop the toolbar and close the gap left for the buttons.
     private var savedToolbar: NSToolbar?
     func windowWillEnterFullScreen(_ notification: Notification) {
+        sidebar.fullScreen = true
         savedToolbar = window.toolbar
         window.toolbar = nil
         headerClear.isActive = false
     }
     func windowWillExitFullScreen(_ notification: Notification) {
+        sidebar.fullScreen = false
         headerClear.isActive = true
     }
     func windowDidExitFullScreen(_ notification: Notification) {
@@ -1476,6 +1568,13 @@ extension MainWindow: NSMenuDelegate {
         else if menu === plusMenu { buildPlusMenu(menu) }
         else if menu === modelMenu { buildModelMenu(menu) }
     }
+    func menuWillOpen(_ menu: NSMenu) {
+        // Show what is known at once, then refresh it while the menu is open.
+        if menu === modelMenu { modelMenuOpen = true; reloadModelCatalog() }
+    }
+    func menuDidClose(_ menu: NSMenu) {
+        if menu === modelMenu { modelMenuOpen = false }
+    }
 }
 
 extension SettingsWindow {
@@ -1484,5 +1583,32 @@ extension SettingsWindow {
         guard list.numberOfRows > page else { pendingPage = page; return }
         list.selectRowIndexes([page], byExtendingSelection: false)
         showPage(page)
+    }
+}
+
+/// The model menu's shared bits: which models are hidden, and how its headers look.
+enum ModelMenu {
+    static let changed = Notification.Name("MieruModelsChanged")
+    static func key(_ provider: String, _ model: String) -> String { provider + "/" + model }
+    static var hidden: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: "hiddenModels") ?? []) }
+        set { UserDefaults.standard.set(Array(newValue).sorted(), forKey: "hiddenModels"); NotificationCenter.default.post(name: changed, object: nil) }
+    }
+    /// "anthropic" reads as Anthropic.
+    static func providerName(_ raw: String) -> String {
+        let known = ["anthropic": "Anthropic", "openai": "OpenAI", "openrouter": "OpenRouter", "google": "Google", "gemini": "Gemini",
+                     "deepseek": "DeepSeek", "xai": "xAI", "groq": "Groq", "mistral": "Mistral", "ollama": "Ollama", "azure": "Azure",
+                     "deepseek-account": "DeepSeek Account", "moonshot": "Moonshot", "qwen": "Qwen", "zai": "Z.ai", "cerebras": "Cerebras"]
+        if let k = known[raw.lowercased()] { return k }
+        guard raw == raw.lowercased(), let f = raw.first else { return raw }
+        return f.uppercased() + raw.dropFirst()
+    }
+    /// A section title: small, grey, never chosen.
+    static func header(_ title: String) -> NSMenuItem {
+        let i = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        i.attributedTitle = NSAttributedString(string: title.uppercased(), attributes: [
+            .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold), .foregroundColor: NSColor.secondaryLabelColor, .kern: 0.4])
+        i.isEnabled = false
+        return i
     }
 }

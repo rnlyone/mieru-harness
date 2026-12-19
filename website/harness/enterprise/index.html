@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mieru for teams and organisations</title>
+<meta name="description" content="Ask about Mieru for your organisation: fleet deployment, older Macs, preset providers and models, custom plugins and support.">
+<meta property="og:title" content="Mieru for teams and organisations">
+<meta property="og:description" content="Ask about Mieru for your organisation: fleet deployment, older Macs, preset providers and models, custom plugins and support.">
+<meta property="og:url" content="https://harness.mieru.or.id/enterprise/">
+<meta name="theme-color" content="#121316">
+<meta name="author" content="Ruzman">
+<link rel="canonical" href="https://harness.mieru.or.id/enterprise/">
+<link rel="alternate" hreflang="en" href="https://harness.mieru.or.id/enterprise/">
+<link rel="alternate" hreflang="id" href="https://harness.mieru.or.id/id/enterprise/">
+<link rel="alternate" hreflang="ja" href="https://harness.mieru.or.id/jp/enterprise/">
+<link rel="alternate" hreflang="x-default" href="https://harness.mieru.or.id/enterprise/">
+<link rel="icon" href="/mieru.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=Geist+Mono:wght@400;500;700&family=Inter:wght@400;500;600&display=swap">
+
+<link rel="stylesheet" href="/assets/site.css?v=7">
+</head>
+<body>
+<script>document.documentElement.classList.add("js")</script>
+
+<header class="bar mono">
+  <a class="home" href="/?lang=en" aria-label="Mieru"><svg viewBox="128 150 264 210" aria-hidden="true"><g fill="#fff"><path d="M158.5 199 A127.5 127.5 0 0 0 286 326.5" fill="none" stroke="#fff" stroke-width="50" stroke-linecap="round"/><path d="M228.8 173.3 L341.8 205.7 A60 60 0 1 1 228.8 173.3 Z" stroke="#fff" stroke-width="16" stroke-linejoin="round"/><circle cx="352" cy="288.5" r="25.2"/></g></svg><b>Mieru</b></a>
+  <nav aria-label="Page sections">
+    <a href="/?lang=en#features" data-nav="features">Features</a>
+    <a href="/?lang=en#principles" data-nav="principles">Principles</a>
+    <a href="/?lang=en#older" data-nav="older">Older Macs</a>
+    <a href="/?lang=en#start" data-nav="start">Install</a>
+    <a href="/releases/">Releases</a>
+    <a href="/enterprise/" aria-current="page">Enterprise</a>
+  </nav>
+  <span class="grow"></span>
+  <span class="langs" role="group" aria-label="Language"><a href="/enterprise/" hreflang="en" lang="en" data-lang="en" aria-current="page">EN</a><a href="/id/enterprise/" hreflang="id" lang="id" data-lang="id">ID</a><a href="/jp/enterprise/" hreflang="ja" lang="ja" data-lang="jp">JP</a></span>
+  <span class="ver" data-version-label>macOS 11+</span>
+  <a class="get" href="https://dsh-native.ruzman.my.id/downloads/Mieru-1.4.1-macos.dmg" data-dmg><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v9M4 7l4 4 4-4M2 14.5h12" fill="none" stroke="currentColor" stroke-width="1.6"/></svg> Download</a>
+</header>
+
+<main class="frame" id="top">
+  <section aria-labelledby="t-ent">
+    <div class="head mono"><span>Enterprise</span><span>For teams, schools and offices</span></div>
+    <div class="intro rel-intro">
+      <h1 id="t-ent" data-in>Mieru for your whole organisation.</h1>
+      <div data-in style="--d:1"><p>Roll Mieru out to many Macs, including older ones that no longer get macOS upgrades. Tell us what you need and we will reply by e-mail.</p></div>
+    </div>
+    <div class="ent">
+      <div class="ent-offer">
+        <h2 class="mono">What we can help with</h2>
+        <dl>
+          <div class="row"><dt>Fleet deployment</dt><dd>One universal DMG for Intel and Apple silicon, ready for MDM or a script.</dd></div>
+          <div class="row"><dt>Older Macs</dt><dd>macOS 11 and later, without OpenCore Legacy Patcher and without turning protections off.</dd></div>
+          <div class="row"><dt>Providers and models</dt><dd>Your own model providers, keys and default models, set up the same on every Mac.</dd></div>
+          <div class="row"><dt>Plugins and support</dt><dd>Plugins for your tools and workflows, and help getting your team started.</dd></div>
+        </dl>
+      </div>
+      <form class="ent-form" method="post" action="https://mh-reports.ruzman.my.id/api/enterprise.php" data-enterprise data-ok="Thank you. Your request has arrived; we will reply by e-mail." data-err="It could not be sent. Check your connection and try again." data-sending="Sending…">
+        <input type="hidden" name="lang" value="en">
+        <input type="hidden" name="return" value="https://harness.mieru.or.id/enterprise/">
+        <div class="hp" aria-hidden="true"><label>Website <input name="website" tabindex="-1" autocomplete="off"></label></div>
+        <label><span class="mono">Organisation</span><input name="organisation" required maxlength="160" autocomplete="organization"></label>
+        <div class="two">
+          <label><span class="mono">Your name</span><input name="name" required maxlength="120" autocomplete="name"></label>
+          <label><span class="mono">Work e-mail</span><input name="email" type="email" required maxlength="160" autocomplete="email"></label>
+        </div>
+        <div class="two">
+          <label><span class="mono">Number of Macs</span><select name="macs"><option>1–10</option><option>11–50</option><option>51–200</option><option>More than 200</option></select></label>
+          <label><span class="mono">Oldest macOS in use</span><select name="oldest"><option>macOS 11 Big Sur</option><option>macOS 12 Monterey</option><option>macOS 13 Ventura</option><option>macOS 14 or later</option><option>Not sure</option></select></label>
+        </div>
+        <fieldset><legend class="mono">What you need</legend><label class="check"><input type="checkbox" name="needs[]" value="Fleet deployment"> <span>Fleet deployment</span></label><label class="check"><input type="checkbox" name="needs[]" value="Older Macs"> <span>Older Macs</span></label><label class="check"><input type="checkbox" name="needs[]" value="Providers and models"> <span>Providers and models</span></label><label class="check"><input type="checkbox" name="needs[]" value="Custom plugins"> <span>Custom plugins</span></label><label class="check"><input type="checkbox" name="needs[]" value="Support and training"> <span>Support and training</span></label></fieldset>
+        <label><span class="mono">Anything else</span><textarea name="message" rows="5" maxlength="4000" placeholder="Your setup, timeline, questions…"></textarea></label>
+        <p class="ent-ok" id="sent" role="status">Thank you. Your request has arrived; we will reply by e-mail.</p>
+        <p class="ent-status" role="status" aria-live="polite" data-status></p>
+        <div class="actions"><button class="btn primary mono" type="submit">Send request</button></div>
+        <p class="fine-print">We use what you send only to answer this request. It is not shared and not used for marketing.</p>
+      </form>
+    </div>
+  </section>
+</main>
+
+<footer class="frame">
+  <div class="word" id="word" aria-hidden="true"><canvas id="wordc"></canvas></div>
+  <div class="fine">
+    <p class="credit">Made by <a href="https://ruzman.my.id">Ruzman</a>. Find more on <a href="https://github.com/rnlyone">GitHub</a>.</p>
+    <p>An unofficial project, not affiliated with DeepSeek. Mieru runs the official <code>@deepseek-ai/dsh</code> core (MIT).</p>
+    <p class="mono links"><a href="/releases/">Releases</a><a href="/enterprise/">Enterprise</a><a href="https://github.com/rnlyone/mieru-harness">View on GitHub</a><a href="https://ruzman.my.id">ruzman.my.id</a><a href="https://dsh-native.ruzman.my.id/update.json">update.json</a></p>
+  </div>
+</footer>
+<script type="application/json" id="i18n">{"download": "Download Mieru {v}", "version": "Version {v}", "min": "macOS {m} or later", "universal": "Universal (Apple silicon and Intel)", "released": "Released {d}", "locale": "en-US", "copy": "Copy", "copied": "Copied", "touch": "Touch and drag", "feedNotes": false, "notes": {"1.4.1": ["The interface is now set in Lexend, a typeface made for easy reading. Settings > General switches back to the system font.", "Shell code blocks in the chat have Run in Terminal: the command runs in a new terminal in the right panel, and its output follows under the block.", "Markdown tables show as tables, numbered lists keep their indent, and links to files in a reply (relative paths too) open in the right panel.", "Pictures the steps made show as small thumbnails at the end of the step line.", "MP4 videos and audio files play in a Browser tab; the Browser always opens with a tab.", "The model menu shows provider names as headings, reloads by itself after you add a provider, and Choose Models… in Settings hides the models you do not use.", "Installing a plugin accepts a pasted npm install command and shows a card of what it found first.", "Skills now appear in the / menu.", "Fixed: macOS no longer asks for Music or Photos access while unrelated commands run, when the home folder is itself a git repository.", "Automation Tasks shows examples when you have none; the Settings sidebar is cleaner, and the logo sits symmetrically in full screen."], "1.4.0": ["Right-panel tabs are now even, like Finder tabs: the same width with the whole title showing.", "The Files panel is roomier, with Finder icons.", "Add API keys and models from other providers (OpenRouter, OpenAI, Anthropic, Gemini, or any OpenAI- or Anthropic-compatible address) in Settings > Models & Providers.", "Advanced settings are gathered on one Advanced page.", "A new sidebar search, and a folder picker under the New Session title.", "Right-click a folder > Archive Folder. The Archive button above Settings lists archived folders and restores them.", "Images you send show as a preview above your message, and files Mieru makes show as cards with a Download button.", "Fixed: Thinking no longer spins forever after the connection to the harness drops, and Stop no longer fails with 'unauthorized'. Mieru signs in again by itself and reloads the session."], "1.3.2": ["The right panel is now tabs: open Files, Terminal, Jobs, Info or Browser from the + menu, and links, jobs and files from the chat open their own tab. Every previewed file, PDFs included, gets a new tab.", "While Mieru works, the step row shows an animated Mieru mark, a sheen on the title and the time running.", "Finder-style sidebar with the window buttons and the Mieru mark inside it.", "New installs start in a Mieru Workspace folder, and every session now runs in a workspace.", "Fixed a crash when opening Settings before Mieru finished starting. API Key Set is now Settings.", "Connection failures now log their cause for bug reports."], "1.3.1": ["The update window shows the progress of every stage: download, open the disk image, copy, check the signature.", "Cancel stays clickable until the update finishes, and every stage has a time limit.", "A failed update can be sent with Report Bug."], "1.3.0": ["Thinking and tool steps fold into one summary line (“Ran 3 commands”) that opens step by step.", "Connection errors no longer show twice and come with an explanation.", "Report Bug on errors, automatic crash reports, and Mieru › Report a Problem."], "1.2.0": ["New name and icon: DeepSeek becomes Mieru.", "A native Swift interface with every Mieru Harness feature: sessions, workspaces, terminal, files, jobs, browser, plugins, scheduled tasks and settings.", "Colored code blocks; sidebars that animate and can be resized."], "1.1.0": ["A fully native look, with no browser inside.", "The app no longer quits by itself when opened, and updates install from inside the app."]}, "relH3": "What’s new in {v}"}</script>
+<script src="/assets/site.js?v=7" defer></script>
+</body>
+</html>

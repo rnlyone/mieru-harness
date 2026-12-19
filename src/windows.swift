@@ -18,13 +18,19 @@ class PagedWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         list.addTableColumn(col)
         list.headerView = nil
         list.backgroundColor = .clear
-        list.rowHeight = 26
+        list.rowHeight = 28
         list.dataSource = self
         list.delegate = self
-        if #available(macOS 11.0, *) { list.style = .sourceList }
+        // Not .sourceList: that style paints its own backdrop, a second colour inside the card.
+        if #available(macOS 11.0, *) { list.style = .inset }
+        list.selectionHighlightStyle = .regular
+        list.intercellSpacing = NSSize(width: 0, height: 2)
         let scroll = NSScrollView()
         scroll.documentView = list
         scroll.drawsBackground = false
+        scroll.contentView.drawsBackground = false
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.contentInsets = NSEdgeInsetsZero
         scroll.translatesAutoresizingMaskIntoConstraints = false
         let side = GlassPanel(radius: 14)
         side.translatesAutoresizingMaskIntoConstraints = false
@@ -47,7 +53,15 @@ class PagedWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     func numberOfRows(in tableView: NSTableView) -> Int { titles.count }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = NSTableCellView()
-        pin(makeLabel(titles[row], size: 13), in: cell, NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 4))
+        let l = makeLabel(titles[row], size: 13)
+        cell.textField = l
+        l.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(l)
+        NSLayoutConstraint.activate([
+            l.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 8),
+            l.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -6),
+            l.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+        ])
         return cell
     }
     func tableViewSelectionDidChange(_ notification: Notification) { if list.selectedRow >= 0 { showPage(list.selectedRow) } }
@@ -302,7 +316,7 @@ final class SettingsWindow: PagedWindow {
                 self?.setCredential(ref, label: name) { self?.providersPage() }
             })
         }
-        buttons.append(pushButton("Models") { [weak self] in self?.showModels(p) })
+        buttons.append(pushButton("Choose Models…") { [weak self] in self?.chooseModels(p) })
         // Only routes this page added can go: DeepSeek's own sections stay.
         if p.str("settingsNs") == "llm-pi-ai" {
             buttons.append(pushButton("Remove…") { [weak self] in self?.removeProvider(p, ref: ref, hasKey: hasKey) })
@@ -323,7 +337,7 @@ final class SettingsWindow: PagedWindow {
         var choices: [(String, String)] = []
         for g in cat.objs("groups") {
             for m in g.objs("models") {
-                popup.addItem(withTitle: "\(g.str("name") ?? "") · \(m.str("name") ?? m.str("id") ?? "")")
+                popup.addItem(withTitle: "\(ModelMenu.providerName(g.str("name") ?? "")) · \(m.str("name") ?? m.str("id") ?? "")")
                 choices.append((g.str("id") ?? "", m.str("id") ?? ""))
             }
         }
@@ -334,9 +348,32 @@ final class SettingsWindow: PagedWindow {
                   let ns = self.allNamespaces.first(where: { $0.str("ns") == "agent-default-model" }) else { return }
             let c = choices[popup.indexOfSelectedItem]
             self.update(ns, patch: ["provider": c.0, "model": c.1])
+            NotificationCenter.default.post(name: ModelMenu.changed, object: nil)
         }
         return card([makeLabel("Default model for new sessions", size: 13, weight: .semibold), hstack([popup, save, NSView()], spacing: 8)])
     }
+
+    /// Which of a provider's models the model menu lists. The list is the catalog the menu
+    /// itself reads, so what is ticked here is what shows there.
+    private func chooseModels(_ p: J) {
+        let id = p.str("provider") ?? ""
+        api?.call("session/modelCatalog") { [weak self] r in
+            guard let self = self else { return }
+            let cat = (try? r.get()) as? J ?? [:]
+            let models = cat.objs("groups").filter { $0.str("id") == id }.flatMap { $0.objs("models") }
+            let show = { (list: [J]) in
+                let sheet = ModelPickerSheet(provider: id, name: p.str("displayName") ?? ModelMenu.providerName(id), models: list)
+                self.picker = sheet
+                sheet.begin(on: self.window)
+            }
+            if !models.isEmpty { show(models); return }
+            // Not in the catalog yet (its adapter is still starting): ask the provider itself.
+            self.api?.run("llm/discoverModels", ["settingsNs": p.str("settingsNs") ?? "", "request": ["provider": id] as J], in: self.window) { v in
+                show(v as? [J] ?? [])
+            }
+        }
+    }
+    private var picker: ModelPickerSheet?
 
     private func showModels(_ p: J) {
         let req: J = ["provider": p.str("provider") ?? ""]
@@ -360,6 +397,7 @@ final class SettingsWindow: PagedWindow {
             let path = p["settingsPath"] as? [String] ?? ["providers", p.str("provider") ?? ""]
             self?.api?.call("settings/mutate", ["ns": "llm-pi-ai", "ops": [["op": "unset", "path": path] as J], "expectedRevision": ns["revision"] ?? 0]) { [weak self] r in
                 if case .failure(let e) = r { showError(e.description, in: self?.window); return }
+                NotificationCenter.default.post(name: ModelMenu.changed, object: nil)
                 // The key goes too, when it is the one this page made for the route.
                 if hasKey, let ref = ref, ref == deriveKeyRef(p.str("provider") ?? "") {
                     self?.api?.call("credentials/unset", ["ref": ref]) { _ in self?.reload(keep: Page.providers.rawValue) }
@@ -378,7 +416,7 @@ final class SettingsWindow: PagedWindow {
             let ns = self.allNamespaces.first { $0.str("ns") == "llm-pi-ai" }
             self.api?.call("settings/mutate", ["ns": "llm-pi-ai", "ops": [["op": "set", "path": route, "value": profile] as J], "expectedRevision": ns?["revision"] ?? 0]) { [weak self] r in
                 if case .failure(let e) = r { sheet.fail(e.description); return }
-                let done = { sheet.close(); self?.reload(keep: Page.providers.rawValue) }
+                let done = { sheet.close(); self?.reload(keep: Page.providers.rawValue); NotificationCenter.default.post(name: ModelMenu.changed, object: nil) }
                 guard !key.isEmpty else { done(); return }
                 self?.api?.call("credentials/set", ["ref": ref, "value": key]) { r in
                     if case .failure(let e) = r { sheet.fail("The provider was added, but its key was not saved: " + e.description); return }
@@ -396,6 +434,7 @@ final class SettingsWindow: PagedWindow {
             let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !k.isEmpty else { return }
             self?.api?.run("credentials/set", ["ref": ref, "value": k], in: self?.window) { _ in
+                NotificationCenter.default.post(name: ModelMenu.changed, object: nil)
                 if self?.list.selectedRow == Page.providers.rawValue { self?.providersPage() }
                 then?()
             }
@@ -443,7 +482,21 @@ final class SettingsWindow: PagedWindow {
         crashes.action = #selector(ClosureTarget.fire)
         objc_setAssociatedObject(crashes, "target", crashTarget, .OBJC_ASSOCIATION_RETAIN)
         let crashRow = hstack([makeLabel("Crash reports", size: 13), NSView(), crashes], spacing: 8)
+        let fonts = NSPopUpButton(frame: .zero, pullsDown: false)
+        fonts.addItems(withTitles: ["System", "Lexend"])
+        fonts.selectItem(at: InterfaceFont.lexend ? 1 : 0)
+        let fontNote = makeLabel("", size: 11.5, color: Theme.inkSoft)
+        let wasLexend = InterfaceFont.lexend
+        let fontTarget = ClosureTarget {
+            InterfaceFont.lexend = fonts.indexOfSelectedItem == 1
+            fontNote.stringValue = InterfaceFont.lexend == wasLexend ? "" : "Applies the next time Mieru opens."
+        }
+        fonts.target = fontTarget
+        fonts.action = #selector(ClosureTarget.fire)
+        objc_setAssociatedObject(fonts, "target", fontTarget, .OBJC_ASSOCIATION_RETAIN)
+        let fontRow = hstack([makeLabel("Interface font", size: 13), NSView(), fontNote, fonts], spacing: 8)
         setPage([heading("General", "How Mieru behaves on this Mac."),
+                 card([fontRow, selectable(plain("Lexend is a typeface made for easy reading. Code always stays in a monospaced font.", size: 11.5, color: Theme.inkSoft))]),
                  card([row, selectable(plain("In-App Sidebar opens web links in a Browser tab of the side panel. Hold ⌘ while clicking to use your default browser once.", size: 11.5, color: Theme.inkSoft))]),
                  card([crashRow, selectable(plain("When Mieru or its harness quits unexpectedly, a report with the technical details goes to the Mieru developers. Conversations, your user name, e-mail addresses and keys are never included. Failures in a chat have a Report Bug button.", size: 11.5, color: Theme.inkSoft))])])
     }
@@ -733,33 +786,52 @@ final class PluginsWindow: PagedWindow {
         }
     }
 
-    private func install() {
-        let field = NSTextField(string: "")
-        field.placeholderString = "npm package, git URL, tarball or folder"
-        let inspectOut = selectable(plain("", size: 12, color: Theme.inkSoft))
-        let go = pushButton("Install", primary: true) { [weak self] in
-            let spec = field.stringValue.trimmingCharacters(in: .whitespaces)
-            guard let self = self, !spec.isEmpty else { return }
-            self.api?.call("pluginManager/inspect", ["spec": spec]) { r in
-                guard case .success(let v) = r, let j = v as? J else { if case .failure(let e) = r { showError(e.description, in: self.window) }; return }
-                guard j.str("status") == "accepted" else { showError("Cannot install \(spec): \(humanize(j.str("problem") ?? j.str("reason") ?? "refused")).", in: self.window); return }
-                let what = [j.str("name"), j.str("version")].compactMap { $0 }.joined(separator: " ")
-                confirm("Install \(what.isEmpty ? spec : what)?", (j.str("description") ?? "") + "\n\nPlugins run with your permissions. Install only packages you trust.", button: "Install", destructive: false, in: self.window) {
-                    let id = UUID().uuidString
-                    self.installing = id
-                    self.log = "Installing \(spec)…\n"
-                    self.showPage(2)
-                    self.api?.call("pluginManager/installBundle", ["spec": spec, "options": ["requestId": id, "enabled": true] as J]) { r in
-                        self.installing = nil
-                        switch r {
-                        case .success(let v): self.log += "\nDone.\n"; self.changed(v)
-                        case .failure(let e): self.log += "\nFailed: \(e.description)\n"; self.showPage(2)
-                        }
-                    }
-                }
-            }
+    /// What people paste, as the plugin manager reads it: `npm install -g @x/y` and
+    /// `npx @x/y` become `@x/y`, a GitHub page becomes its git URL, `~/…` a folder.
+    static func normalizeSpec(_ input: String) -> String {
+        var t = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        t = t.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        let tools = "^(sudo )?(npm (install|i|add)|pnpm (add|install|i)|yarn (global )?add|bun (add|install|i)|npx( -y| --yes)?|pnpx|bunx)( |$)"
+        if let r = t.range(of: tools, options: .regularExpression) {
+            t.removeSubrange(r)
+            // Flags (-g, --global, -D …) say nothing about which package.
+            t = t.split(separator: " ").filter { !$0.hasPrefix("-") }.joined(separator: " ")
+            t = t.split(separator: " ").first.map(String.init) ?? t
         }
-        var views: [NSView] = [heading("Install a Plugin", "Install a Mieru Harness plugin bundle."), card([hstack([field, go], spacing: 8), inspectOut])]
+        if let m = t.range(of: "^https?://(www\\.)?github\\.com/([^/\\s]+)/([^/\\s#?]+)", options: .regularExpression) {
+            var repo = String(t[m]).replacingOccurrences(of: "^https?://(www\\.)?", with: "https://", options: .regularExpression)
+            if !repo.hasSuffix(".git") { repo += ".git" }
+            return "git+" + repo
+        }
+        if t.hasPrefix("~") { t = (t as NSString).expandingTildeInPath }
+        return t
+    }
+
+    private var installField: NSTextField?
+    private var previewTimer: Timer?
+    private var previewSpec = ""
+    private var previewBox: NSView?
+    private var fieldObserver: NSObjectProtocol?
+
+    private func install() {
+        let field = NSTextField(string: installField?.stringValue ?? "")
+        field.placeholderString = "npm package, GitHub URL, git URL, tarball or folder"
+        // One line: Return installs, it never adds a line.
+        field.usesSingleLineMode = true
+        field.cell?.wraps = false
+        field.cell?.isScrollable = true
+        field.lineBreakMode = .byTruncatingTail
+        installField = field
+        let preview = NSView()
+        preview.translatesAutoresizingMaskIntoConstraints = false
+        previewBox = preview
+        let go = pushButton("Install", primary: true) { [weak self] in self?.startInstall() }
+        field.target = self
+        field.action = #selector(installFromField)
+        if let o = fieldObserver { NotificationCenter.default.removeObserver(o) }
+        fieldObserver = NotificationCenter.default.addObserver(forName: NSControl.textDidChangeNotification, object: field, queue: .main) { [weak self] _ in self?.schedulePreview() }
+        var views: [NSView] = [heading("Install a Plugin", "Install a Mieru Harness plugin bundle from npm, GitHub, a git URL, a tarball or a folder. Pasting an install command works too."),
+                               card([hstack([field, go], spacing: 8), preview])]
         if let id = installing {
             views.append(pushButton("Cancel Install") { [weak self] in self?.api?.run("pluginManager/cancelInstall", ["requestId": id], in: self?.window) })
         }
@@ -770,6 +842,122 @@ final class PluginsWindow: PagedWindow {
             views.append(scroll)
         }
         setPage(views)
+        previewSpec = ""
+        showPreview(nil, spec: PluginsWindow.normalizeSpec(field.stringValue))
+        if !field.stringValue.isEmpty { schedulePreview() }
+        window.makeFirstResponder(field)
+    }
+
+    @objc private func installFromField() { startInstall() }
+
+    private func schedulePreview() {
+        previewTimer?.invalidate()
+        previewTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: false) { [weak self] _ in self?.inspectForPreview() }
+    }
+
+    private func inspectForPreview() {
+        let spec = PluginsWindow.normalizeSpec(installField?.stringValue ?? "")
+        guard spec != previewSpec else { return }
+        previewSpec = spec
+        guard !spec.isEmpty else { showPreview(nil, spec: ""); return }
+        showPreview(["status": "loading"], spec: spec)
+        api?.call("pluginManager/inspect", ["spec": spec]) { [weak self] r in
+            guard let self = self, self.previewSpec == spec else { return }
+            switch r {
+            case .success(let v): self.showPreview(v as? J ?? [:], spec: spec)
+            case .failure(let e): self.showPreview(["status": "refused", "problem": "unknown", "reason": e.description], spec: spec)
+            }
+        }
+    }
+
+    /// The card under the field: where the plugin comes from and what it is.
+    private func showPreview(_ info: J?, spec: String) {
+        guard let box = previewBox else { return }
+        box.subviews.forEach { $0.removeFromSuperview() }
+        let kind = info?.str("kind") ?? PluginsWindow.guessKind(spec)
+        let source: (icon: String, label: String) = {
+            if spec.contains("github.com") || spec.hasPrefix("github:") { return ("chevron.left.forwardslash.chevron.right", "GitHub") }
+            switch kind {
+            case "git": return ("arrow.triangle.branch", "Git repository" + (info?.str("host").map { " · \($0)" } ?? ""))
+            case "tarball": return ("shippingbox", "Tarball" + (info?.str("host").map { " · \($0)" } ?? ""))
+            case "path": return ("folder", "Folder on this Mac")
+            default: return ("cube.box", "npm package")
+            }
+        }()
+        var rows: [NSView] = []
+        if info == nil {
+            rows.append(makeLabel("Type or paste what to install. A card about the package shows here.", size: 12, color: Theme.inkSoft))
+            rows.append(makeLabel("Examples:  @scope/dsh-plugin   ·   https://github.com/owner/repo   ·   ~/plugins/my-bundle", size: 11.5, color: Theme.inkSoft))
+        } else {
+            let icon = NSImageView(image: symbol(source.icon, source.label, size: 20))
+            icon.contentTintColor = Theme.ink
+            let tile = FillView(Theme.fillStrong, radius: 10)
+            tile.translatesAutoresizingMaskIntoConstraints = false
+            tile.widthAnchor.constraint(equalToConstant: 44).isActive = true
+            tile.heightAnchor.constraint(equalToConstant: 44).isActive = true
+            icon.translatesAutoresizingMaskIntoConstraints = false
+            tile.addSubview(icon)
+            icon.centerXAnchor.constraint(equalTo: tile.centerXAnchor).isActive = true
+            icon.centerYAnchor.constraint(equalTo: tile.centerYAnchor).isActive = true
+            let title = NSMutableAttributedString(attributedString: plain(info?.str("name") ?? spec, size: 14, weight: .semibold))
+            if let v = info?.str("version") { title.append(plain("  " + v, size: 12, color: Theme.inkSoft)) }
+            var text: [NSView] = [selectable(title), makeLabel(source.label, size: 11.5, color: Theme.inkSoft)]
+            switch info?.str("status") {
+            case "loading":
+                text.append(makeLabel("Looking it up…", size: 12, color: Theme.inkSoft))
+            case "accepted":
+                if let d = info?.str("description"), !d.isEmpty { text.append(selectable(plain(d, size: 12, color: Theme.ink))) }
+                if info?["bundle"] as? Bool == false {
+                    text.append(selectable(plain("This package is not a Mieru Harness plugin bundle. MCP servers and command-line tools are added elsewhere; installing it here will not add a plugin.", size: 11.5, color: .systemOrange)))
+                } else if info?["bundle"] as? Bool == true {
+                    text.append(makeLabel("Mieru Harness plugin bundle · ready to install", size: 11.5, color: .systemGreen))
+                } else {
+                    text.append(makeLabel("Checked when it is fetched.", size: 11.5, color: Theme.inkSoft))
+                }
+            default:
+                let why = humanize(info?.str("problem") ?? "refused")
+                text.append(selectable(plain("Cannot install: \(why). \(info?.str("reason") ?? "")", size: 11.5, color: .systemRed)))
+            }
+            let col = vstack(text, spacing: 3)
+            for v in text { v.widthAnchor.constraint(lessThanOrEqualTo: col.widthAnchor).isActive = true }
+            let row = hstack([tile, col], spacing: 12)
+            row.alignment = .top
+            rows.append(row)
+        }
+        let st = vstack(rows, spacing: 6)
+        for r in rows { r.widthAnchor.constraint(lessThanOrEqualTo: st.widthAnchor).isActive = true }
+        pin(st, in: box, NSEdgeInsets(top: 6, left: 2, bottom: 4, right: 2))
+    }
+
+    static func guessKind(_ spec: String) -> String {
+        if spec.hasPrefix("/") || spec.hasPrefix(".") { return "path" }
+        if spec.hasPrefix("git+") || spec.hasPrefix("git@") || spec.hasPrefix("github:") || spec.hasSuffix(".git") { return "git" }
+        if spec.hasSuffix(".tgz") || spec.hasSuffix(".tar.gz") { return "tarball" }
+        return "registry"
+    }
+
+    private func startInstall() {
+        let spec = PluginsWindow.normalizeSpec(installField?.stringValue ?? "")
+        guard !spec.isEmpty else { return }
+        api?.call("pluginManager/inspect", ["spec": spec]) { [weak self] r in
+            guard let self = self else { return }
+            guard case .success(let v) = r, let j = v as? J else { if case .failure(let e) = r { showError(e.description, in: self.window) }; return }
+            guard j.str("status") == "accepted" else { showError("Cannot install \(spec): \(humanize(j.str("problem") ?? j.str("reason") ?? "refused")).", in: self.window); return }
+            let what = [j.str("name"), j.str("version")].compactMap { $0 }.joined(separator: " ")
+            confirm("Install \(what.isEmpty ? spec : what)?", (j.str("description") ?? "") + "\n\nPlugins run with your permissions. Install only packages you trust.", button: "Install", destructive: false, in: self.window) {
+                let id = UUID().uuidString
+                self.installing = id
+                self.log = "Installing \(spec)…\n"
+                self.showPage(2)
+                self.api?.call("pluginManager/installBundle", ["spec": spec, "options": ["requestId": id, "enabled": true] as J]) { r in
+                    self.installing = nil
+                    switch r {
+                    case .success(let v): self.log += "\nDone.\n"; self.changed(v)
+                    case .failure(let e): self.log += "\nFailed: \(e.description)\n"; self.showPage(2)
+                    }
+                }
+            }
+        }
     }
 
     private func registry() {
@@ -801,6 +989,8 @@ final class AutomationWindow: PagedWindow {
     private var entries: [J] = []
     var onOpenSession: ((String) -> Void)?
     var sessionTitle: ((String) -> String)?
+    /// Starts a new session with a scheduling request typed in, for the person to finish.
+    var onNewTask: ((String) -> Void)?
 
     init(api: DSHAPI, hub: EventHub) {
         self.api = api
@@ -817,13 +1007,46 @@ final class AutomationWindow: PagedWindow {
             self.titles = self.entries.map { ($0.str("status") == "inactive" ? "◦ " : "• ") + ($0.str("title") ?? $0.str("prompt") ?? "Task") }
             self.list.reloadData()
             if self.entries.isEmpty {
-                self.setPage([self.heading("Automation Tasks", "Ask Mieru to do something later or on a schedule, for example “every weekday at 9:00, summarise new issues”. Scheduled tasks appear here.")])
+                if case .failure(let e) = r { self.setPage([self.heading("Automation Tasks", "The task list could not be read: \(e.description)"), pushButton("Try Again") { [weak self] in self?.reload() }]); return }
+                self.emptyPage()
                 return
             }
             let i = self.entries.firstIndex { $0.str("id") == keep } ?? 0
             self.list.selectRowIndexes([i], byExtendingSelection: false)
             self.showPage(i)
         }
+    }
+
+    /// No tasks yet: what a task is, how to make one, and ready-made starts.
+    private func emptyPage() {
+        let icon = NSImageView(image: symbol("clock.arrow.circlepath", "Automation", size: 34, weight: .light))
+        icon.contentTintColor = Theme.inkSoft
+        let intro = heading("No automation tasks yet",
+                            "A task is a message Mieru sends itself later, once or on a schedule, in the session where you asked for it. You make one by asking in a chat, in your own words. It then shows here, where you can pause, edit or delete it.")
+        let examples: [(String, String, String)] = [
+            ("sun.max", "Every weekday morning", "Every weekday at 09:00, summarise what changed in this project since yesterday."),
+            ("clock", "Once, later today", "In 2 hours, remind me to check the build and tell me whether it passed."),
+            ("calendar", "Every week", "Every Monday at 08:30, list open TODOs in this workspace and suggest the three most important."),
+            ("arrow.triangle.2.circlepath", "Every hour", "Every hour, check the server log for new errors and tell me only if there are any."),
+        ]
+        var cards: [NSView] = []
+        for (sym, title, prompt) in examples {
+            let i = NSImageView(image: symbol(sym, title, size: 15))
+            i.contentTintColor = Theme.ink
+            let t = makeLabel(title, size: 13, weight: .semibold)
+            let p = makeLabel(prompt, size: 12, color: Theme.inkSoft)
+            p.lineBreakMode = .byWordWrapping
+            p.maximumNumberOfLines = 3
+            p.preferredMaxLayoutWidth = 360
+            let use = pushButton("Use") { [weak self] in self?.onNewTask?(prompt) }
+            let col = vstack([t, p], spacing: 3)
+            let row = hstack([i, col, NSView(), use], spacing: 12)
+            row.alignment = .centerY
+            cards.append(card([row]))
+        }
+        let new = pushButton("New Task…", primary: true) { [weak self] in self?.onNewTask?("Schedule a task: ") }
+        let note = makeLabel("Tasks run while Mieru is open.", size: 11.5, color: Theme.inkSoft)
+        setPage([icon, intro, hstack([new, note], spacing: 12)] + [makeLabel("Examples", size: 13, weight: .semibold)] + cards)
     }
 
     private func when(_ e: J) -> String {
@@ -847,7 +1070,7 @@ final class AutomationWindow: PagedWindow {
     }
 
     override func showPage(_ i: Int) {
-        guard entries.indices.contains(i) else { return }
+        guard entries.indices.contains(i) else { if entries.isEmpty { emptyPage() }; return }
         let e = entries[i]
         let sid = e.str("sessionId") ?? ""
         let id = e.str("id") ?? ""
@@ -1040,5 +1263,103 @@ final class AddProviderSheet: NSObject {
         if !keyValue.isEmpty { profile["apiKeyEnv"] = ref }
         addButton.isEnabled = false
         onAdd?(["providers", route], profile, ref, keyValue)
+    }
+}
+
+/// A sheet of one provider's models, each with a box: ticked ones show in the model menu.
+final class ModelPickerSheet: NSObject, NSSearchFieldDelegate {
+    private let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 480), styleMask: [.titled, .docModalWindow], backing: .buffered, defer: false)
+    private let provider: String
+    private let models: [J]
+    private var hidden: Set<String>
+    private let list = vstack([], spacing: 2)
+    private let search = NSSearchField()
+    private let count = makeLabel("", size: 11.5, color: Theme.inkSoft)
+
+    init(provider: String, name: String, models: [J]) {
+        self.provider = provider
+        self.models = models
+        hidden = ModelMenu.hidden
+        super.init()
+        let title = makeLabel("\(name) models", size: 15, weight: .semibold)
+        let sub = makeLabel("Ticked models show in the model menu of the message box.", size: 12, color: Theme.inkSoft)
+        search.placeholderString = "Filter"
+        search.delegate = self
+        let all = pushButton("Show All") { [weak self] in self?.setAll(true) }
+        let none = pushButton("Hide All") { [weak self] in self?.setAll(false) }
+        let done = pushButton("Done", primary: true) { [weak self] in self?.finish() }
+        let doc = FlippedView()
+        doc.translatesAutoresizingMaskIntoConstraints = false
+        doc.addSubview(list)
+        let scroll = NSScrollView()
+        scroll.documentView = doc
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        NSLayoutConstraint.activate([
+            doc.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            doc.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            doc.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            list.topAnchor.constraint(equalTo: doc.topAnchor, constant: 6),
+            list.leadingAnchor.constraint(equalTo: doc.leadingAnchor, constant: 8),
+            list.trailingAnchor.constraint(equalTo: doc.trailingAnchor, constant: -8),
+            list.bottomAnchor.constraint(equalTo: doc.bottomAnchor, constant: -6),
+        ])
+        let frame = FillView(Theme.fill, radius: 10, border: Theme.hairline)
+        frame.translatesAutoresizingMaskIntoConstraints = false
+        pin(scroll, in: frame, NSEdgeInsets(top: 2, left: 2, bottom: 2, right: 2))
+        let buttons = hstack([all, none, count, NSView(), done], spacing: 8)
+        let stack = vstack([title, sub, search, frame, buttons], spacing: 10)
+        for v in [search, frame, buttons] { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        frame.heightAnchor.constraint(greaterThanOrEqualToConstant: 280).isActive = true
+        let root = NSView()
+        pin(stack, in: root, NSEdgeInsets(top: 18, left: 20, bottom: 16, right: 20))
+        panel.contentView = root
+        fill()
+    }
+
+    private func key(_ m: J) -> String { ModelMenu.key(provider, m.str("id") ?? "") }
+
+    private func fill() {
+        list.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let q = search.stringValue.lowercased()
+        let shown = models.filter { q.isEmpty || ($0.str("name") ?? "").lowercased().contains(q) || ($0.str("id") ?? "").lowercased().contains(q) }
+        for m in shown.prefix(400) {
+            let id = m.str("id") ?? ""
+            let name = m.str("name") ?? id
+            let box = NSButton(checkboxWithTitle: name == id ? id : "\(name)  (\(id))", target: nil, action: nil)
+            box.state = hidden.contains(key(m)) ? .off : .on
+            box.lineBreakMode = .byTruncatingMiddle
+            let k = key(m)
+            let t = ClosureTarget { [weak self, weak box] in
+                guard let self = self, let box = box else { return }
+                if box.state == .on { self.hidden.remove(k) } else { self.hidden.insert(k) }
+                self.updateCount()
+            }
+            box.target = t; box.action = #selector(ClosureTarget.fire)
+            objc_setAssociatedObject(box, "t", t, .OBJC_ASSOCIATION_RETAIN)
+            addFull(box, to: list)
+        }
+        if shown.isEmpty { list.addArrangedSubview(makeLabel(models.isEmpty ? "This provider lists no models yet." : "No model matches.", size: 12, color: Theme.inkSoft)) }
+        updateCount()
+    }
+
+    private func updateCount() {
+        let on = models.filter { !hidden.contains(key($0)) }.count
+        count.stringValue = "\(on) of \(models.count) shown"
+    }
+
+    private func setAll(_ show: Bool) {
+        for m in models { if show { hidden.remove(key(m)) } else { hidden.insert(key(m)) } }
+        fill()
+    }
+
+    func controlTextDidChange(_ obj: Notification) { fill() }
+
+    func begin(on window: NSWindow) { window.beginSheet(panel) }
+    private func finish() {
+        ModelMenu.hidden = hidden
+        panel.sheetParent?.endSheet(panel)
+        panel.orderOut(nil)
     }
 }

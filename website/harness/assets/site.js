@@ -55,6 +55,31 @@
   }), { rootMargin: "0px 0px -8% 0px" });
   $$("[data-in]").forEach(el => (seek !== null || still) ? el.classList.add("in") : io.observe(el));
 
+  /* ---------- enterprise request ---------- */
+  $$("[data-enterprise]").forEach(form => {
+    const status = form.querySelector("[data-status]");
+    const button = form.querySelector("button[type=submit]");
+    if (location.hash === "#sent") form.classList.add("sent");
+    form.addEventListener("submit", async e => {
+      e.preventDefault();
+      if (!form.reportValidity()) return;
+      const body = {};
+      new FormData(form).forEach((v, k) => { if (k === "needs[]") (body.needs = body.needs || []).push(v); else body[k] = v; });
+      const label = button.textContent;
+      button.disabled = true; button.textContent = form.dataset.sending;
+      status.textContent = ""; status.classList.remove("err");
+      try {
+        const r = await fetch(form.action, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        if (!r.ok) throw new Error(String(r.status));
+        form.classList.add("sent");
+      } catch (_) {
+        status.textContent = form.dataset.err; status.classList.add("err");
+      } finally {
+        button.disabled = false; button.textContent = label;
+      }
+    });
+  });
+
   /* ---------- section index, current section ---------- */
   const marks = [...$$(".index a")], navs = [...$$(".bar nav a")];
   const secs = marks.map(a => document.getElementById(a.dataset.sec));

@@ -165,6 +165,25 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         save()
     }
 
+    /// A media file from the workspace (video, audio), played by WebKit's own player.
+    func openLocal(_ file: URL) {
+        if let i = tabs.firstIndex(where: { $0.url == file }) { select(i); return }
+        if let t = currentTab, t.url == nil, t.web == nil {
+            load(file, in: t)
+        } else {
+            let tab = BrowserTab(url: nil, title: file.lastPathComponent)
+            tabs.append(tab)
+            select(tabs.count - 1)
+            load(file, in: tab)
+        }
+        save()
+    }
+
+    /// Shown in the panel: never an empty strip, there is always at least a New Tab.
+    func activate() {
+        if tabs.isEmpty { newTab() }
+    }
+
     /// Opens an address from a chat link or a plugin. Returns false when refused.
     @discardableResult
     func open(_ text: String) -> Bool {
@@ -190,7 +209,9 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         tab.web?.removeFromSuperview()
         tabs.remove(at: i)
         if i < current || current >= tabs.count { current -= 1 }
-        select(max(min(current, tabs.count - 1), tabs.isEmpty ? -1 : 0))
+        // Closing the last tab leaves a fresh one, as a browser window would show.
+        if tabs.isEmpty { newTab(); return }
+        select(max(min(current, tabs.count - 1), 0))
         save()
     }
 
@@ -225,10 +246,10 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
     private func load(_ u: URL, in tab: BrowserTab) {
         tab.url = u
         tab.restored = false
-        if tab.title == "New Tab" || tab.title.isEmpty { tab.title = u.host ?? u.absoluteString }
+        if tab.title == "New Tab" || tab.title.isEmpty { tab.title = u.isFileURL ? u.lastPathComponent : (u.host ?? u.absoluteString) }
         let w = webView(for: tab)
         w.isHidden = tabs.firstIndex(of: tab) != current
-        w.load(URLRequest(url: u))
+        if u.isFileURL { w.loadFileURL(u, allowingReadAccessTo: u.deletingLastPathComponent()) } else { w.load(URLRequest(url: u)) }
         refresh()
         save()
     }
@@ -236,7 +257,7 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
     private func webChanged(_ w: WKWebView) {
         guard let tab = tabs.first(where: { $0.web === w }) else { return }
         if let u = w.url { tab.url = u }
-        if let t = w.title, !t.isEmpty { tab.title = t }
+        if let t = w.title, !t.isEmpty { tab.title = t } else if let u = w.url, u.isFileURL { tab.title = u.lastPathComponent }
         if tab === currentTab { refresh() } else { refreshPicker() }
         if !w.isLoading { save() }
     }
@@ -279,7 +300,8 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         refreshPicker()
         let tab = currentTab
         let w = tab?.web
-        guide.isHidden = tab != nil
+        // A new tab with nothing loaded shows the start card.
+        guide.isHidden = tab?.url != nil
         if window?.firstResponder != address.currentEditor() || tab?.web?.isLoading == true {
             address.stringValue = tab?.url?.absoluteString ?? ""
         }
@@ -329,6 +351,10 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         guard let u = action.request.url, let scheme = u.scheme?.lowercased() else { decisionHandler(.cancel); return }
         if ["about", "blob", "data"].contains(scheme), action.targetFrame?.isMainFrame == false { decisionHandler(.allow); return }
         if scheme == "about" { decisionHandler(.allow); return }
+        // Media opened from the workspace: only that file itself.
+        if scheme == "file", let tab = tabs.first(where: { $0.web === webView }), tab.url?.isFileURL == true, u.path == tab.url?.path {
+            decisionHandler(.allow); return
+        }
         guard scheme == "http" || scheme == "https" else {
             // mailto:, app links and the like belong to the system.
             if action.navigationType == .linkActivated { NSWorkspace.shared.open(u) }
@@ -344,7 +370,7 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-        if response.isForMainFrame, !response.canShowMIMEType {
+        if response.isForMainFrame, !response.canShowMIMEType, response.response.url?.isFileURL != true {
             show(notice: "This page is a download. Use “Open in system browser” to download it.")
             decisionHandler(.cancel)
             return
@@ -400,7 +426,7 @@ final class BrowserTabStrip: NSView {
     var onSelect: ((Int) -> Void)?
     var onClose: ((Int) -> Void)?
     var onNew: (() -> Void)?
-    private let track = FillView(Theme.color(Theme.rgb(0x14181F, 0.06), Theme.rgb(0x000000, 0.28)), radius: 10)
+    private let track = FillView(Theme.color(Theme.rgb(0x14181F, 0.06), Theme.rgb(0x000000, 0.28)), radius: 16)
     private let row = NSStackView()
     private let plus = NSButton()
 
@@ -479,7 +505,8 @@ final class BrowserTabPill: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = 7
+        layer?.cornerRadius = 13
+        layer?.cornerCurve = .continuous
         layer?.borderWidth = 1
         label.alignment = .center
         label.lineBreakMode = .byTruncatingTail

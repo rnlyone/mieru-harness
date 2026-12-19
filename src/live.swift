@@ -130,7 +130,7 @@ final class StepHeader: NSView {
     private let action: () -> Void
     private static let sheenPeriod: CFTimeInterval = 2.0
 
-    init(title text: String, expanded: Bool, live: Bool, since: Date?, action: @escaping () -> Void) {
+    init(title text: String, expanded: Bool, live: Bool, since: Date?, thumbs: [NSImage] = [], onThumb: ((Int) -> Void)? = nil, action: @escaping () -> Void) {
         self.live = live
         self.since = since
         self.action = action
@@ -148,6 +148,29 @@ final class StepHeader: NSView {
             parts.append(elapsed)
         }
         parts.append(chevron)
+        // Pictures the steps made, small, after the chevron (as Claude shows them).
+        if !thumbs.isEmpty {
+            let strip = hstack([], spacing: 4)
+            for (i, img) in thumbs.enumerated() {
+                let b = ClosureButton(title: "") { onThumb?(i) }
+                b.isBordered = false
+                b.image = img
+                b.imageScaling = .scaleProportionallyUpOrDown
+                b.imagePosition = .imageOnly
+                b.wantsLayer = true
+                b.layer?.cornerRadius = 4
+                b.layer?.masksToBounds = true
+                b.layer?.borderWidth = 1
+                b.layer?.borderColor = Theme.hairline.cgColor
+                b.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.25).cgColor
+                b.toolTip = "Open picture"
+                b.translatesAutoresizingMaskIntoConstraints = false
+                b.widthAnchor.constraint(equalToConstant: 36).isActive = true
+                b.heightAnchor.constraint(equalToConstant: 22).isActive = true
+                strip.addArrangedSubview(b)
+            }
+            parts.append(strip)
+        }
         let row = hstack(parts, spacing: 7)
         row.alignment = .centerY
         if live { row.setCustomSpacing(5, after: elapsed) }

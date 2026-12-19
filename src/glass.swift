@@ -231,7 +231,7 @@ func symbol(_ name: String, _ label: String, size: CGFloat = 13, weight: NSFont.
 // ---------------------------------------------------------------------------
 
 enum Markdown {
-    enum Block { case text(NSAttributedString), code(String, String) }
+    enum Block { case text(NSAttributedString), code(String, String), table([[NSAttributedString]]) }
 
     static func blocks(_ source: String) -> [Block] {
         var out: [Block] = [], lines: [String] = [], inCode = false, lang = ""
@@ -242,16 +242,49 @@ enum Markdown {
             let t = joined.trimmingCharacters(in: .whitespacesAndNewlines)
             if !t.isEmpty { out.append(.text(prose(t))) }
         }
-        for line in source.components(separatedBy: "\n") {
+        let all = source.components(separatedBy: "\n")
+        var i = 0
+        while i < all.count {
+            let line = all[i]
             let t = line.trimmingCharacters(in: .whitespaces)
             if t.hasPrefix("```") {
                 flush()
                 if !inCode { lang = String(t.dropFirst(3)) }
                 inCode.toggle()
+            } else if !inCode, t.hasPrefix("|"), i + 1 < all.count, isRule(all[i + 1]) {
+                // A pipe table: header, rule, then rows while lines keep starting with a pipe.
+                flush()
+                var rows = [cells(t)]
+                i += 2
+                while i < all.count, all[i].trimmingCharacters(in: .whitespaces).hasPrefix("|") {
+                    rows.append(cells(all[i].trimmingCharacters(in: .whitespaces)))
+                    i += 1
+                }
+                let width = rows.map { $0.count }.max() ?? 0
+                out.append(.table(rows.enumerated().map { n, r in
+                    (r + Array(repeating: "", count: width - r.count)).map { inline($0, size: 13, weight: n == 0 ? .semibold : .regular) }
+                }))
+                continue
             } else { lines.append(line) }
+            i += 1
         }
         flush()
         return out
+    }
+
+    /// `|---|:--:|` and friends.
+    private static func isRule(_ line: String) -> Bool {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        return t.contains("-") && t.range(of: "^\\|?\\s*:?-+:?\\s*(\\|\\s*:?-+:?\\s*)*\\|?$", options: .regularExpression) != nil
+    }
+
+    private static func cells(_ line: String) -> [String] {
+        var t = line
+        if t.hasPrefix("|") { t.removeFirst() }
+        if t.hasSuffix("|") { t.removeLast() }
+        // An escaped pipe stays inside its cell.
+        let parts = t.replacingOccurrences(of: "\\|", with: "\u{1}").components(separatedBy: "|")
+        return parts.map { $0.replacingOccurrences(of: "\u{1}", with: "|").trimmingCharacters(in: .whitespaces) }
     }
 
     private static func prose(_ text: String) -> NSAttributedString {
@@ -264,6 +297,13 @@ enum Markdown {
                 size = line.hasPrefix("# ") ? 19 : line.hasPrefix("## ") ? 17 : 15
                 weight = .semibold
                 line.removeSubrange(r)
+            } else if let r = line.range(of: "^\\s*[0-9]+[.)] ", options: .regularExpression) {
+                let marker = line[r].trimmingCharacters(in: .whitespaces)
+                let depth = CGFloat(line[r].count - marker.count - 1) * 5
+                line.replaceSubrange(r, with: marker + "\t")
+                style.firstLineHeadIndent = depth
+                style.headIndent = depth + 20
+                style.tabStops = [NSTextTab(textAlignment: .left, location: depth + 20)]
             } else if let r = line.range(of: "^\\s*[-*] ", options: .regularExpression) {
                 let depth = CGFloat(line[r].count - 2) * 5
                 line.replaceSubrange(r, with: "•\t")
@@ -279,20 +319,24 @@ enum Markdown {
         return out
     }
 
-    private static let spans = try! NSRegularExpression(pattern: "`([^`]+)`|\\*\\*(.+?)\\*\\*")
+    private static let spans = try! NSRegularExpression(pattern: "`([^`]+)`|\\*\\*(.+?)\\*\\*|(?<![*\\w])\\*([^*\\s][^*]*?)\\*(?![*\\w])")
 
-    private static func inline(_ s: String, size: CGFloat, weight: NSFont.Weight) -> NSMutableAttributedString {
+    static func inline(_ s: String, size: CGFloat, weight: NSFont.Weight) -> NSMutableAttributedString {
         let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: Theme.ink]
         let out = NSMutableAttributedString(), ns = s as NSString
         var at = 0
         for m in spans.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
             out.append(NSAttributedString(string: ns.substring(with: NSRange(location: at, length: m.range.location - at)), attributes: base))
             var a = base
-            let code = m.range(at: 1), bold = m.range(at: 2)
+            let code = m.range(at: 1), bold = m.range(at: 2), italic = m.range(at: 3)
             if code.location != NSNotFound {
                 a[.font] = NSFont.monospacedSystemFont(ofSize: size - 1, weight: weight)
                 a[.backgroundColor] = Theme.fillStrong
                 out.append(NSAttributedString(string: ns.substring(with: code), attributes: a))
+            } else if italic.location != NSNotFound {
+                let f = NSFont.systemFont(ofSize: size, weight: weight)
+                a[.font] = NSFontManager.shared.convert(f, toHaveTrait: .italicFontMask)
+                out.append(NSAttributedString(string: ns.substring(with: italic), attributes: a))
             } else {
                 a[.font] = NSFont.systemFont(ofSize: size, weight: .semibold)
                 out.append(NSAttributedString(string: ns.substring(with: bold), attributes: a))

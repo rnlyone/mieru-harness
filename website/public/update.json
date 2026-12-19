@@ -1,18 +1,18 @@
 {
   "schemaVersion": 1,
   "latest": {
-    "version": "1.4.0",
-    "notes": "Mieru 1.4.0: Tab panel kanan kini simetris seperti tab Finder (lebar sama, judul utuh). Panel Files lebih lega dengan ikon Finder. Tambah API key dan model dari provider lain (OpenRouter, OpenAI, Anthropic, Gemini, atau alamat yang kompatibel OpenAI/Anthropic) di Settings > Models & Providers. Settingan lanjutan dirangkum di satu halaman Advanced. Pencarian sidebar baru. Pemilih folder di judul New Session. Klik kanan folder > Archive Folder, dan tombol Archive di atas Settings untuk melihat dan memulihkan folder. Gambar yang dikirim tampil sebagai pratinjau di atas pesan. File yang dihasilkan tampil sebagai kartu dengan tombol Download. Perbaikan: Thinking tidak lagi berputar tanpa henti setelah koneksi ke harness putus, dan tombol Stop tidak lagi gagal dengan 'unauthorized'; Mieru kini masuk ulang sendiri dan memuat ulang sesi.",
-    "releasedAt": "2026-12-18T18:26:29Z",
+    "version": "1.4.1",
+    "notes": "Mieru 1.4.1: tampilan kini memakai font Lexend (bisa kembali ke System di Settings > General); snippet bash punya Run in Terminal dengan output yang diikuti langsung di bawah snippet; tabel Markdown tampil sebagai tabel dan link file di chat bisa diklik; gambar hasil langkah tampil sebagai thumbnail di baris langkah; video MP4 diputar di tab browser; menu model memakai judul provider yang tidak bisa dipilih, dimuat ulang otomatis setelah provider ditambah, dan model bisa disembunyikan lewat Choose Models; install plugin menerima perintah npm install dan menampilkan kartu pratinjau; menu / kini menampilkan skill; perbaikan munculnya izin macOS (Music, Photos) saat folder home adalah repo git; Automation Tasks punya contoh saat kosong; sidebar dan logo fullscreen lebih rapi.",
+    "releasedAt": "2026-12-19T12:43:26Z",
     "minMacOS": "11.0",
     "downloads": {
-      "macos-universal": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.4.0-macos.dmg"
+      "macos-universal": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.4.1-macos.dmg"
     },
     "sha256": {
-      "macos-universal": "fbb1f72294c4ab59ceb43ff75e4907d23b37ce5f0324679de18bcd6e40ddf6b4"
+      "macos-universal": "af683403ef44763a31e1dd36f2b90834f8416404e8f5bb51ea8f8ad307ab276c"
     },
     "size": {
-      "macos-universal": 106887354
+      "macos-universal": 108583510
     }
   }
 }

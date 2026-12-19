@@ -201,6 +201,11 @@ enum Highlighter {
 /// button, the way replies show fenced code; without it, a plain dark box (tool output).
 final class CodeBlockView: NSView {
     private let code: String
+    /// Runs a shell snippet in a new terminal of the right panel; set by the main window.
+    static var runner: ((String, SnippetRun) -> Void)?
+    static let shells: Set<String> = ["bash", "sh", "zsh", "shell", "console", "terminal", "fish"]
+    private var run: SnippetRun?
+    private let runArea = NSStackView()
 
     init(_ code: String, language: String?, header: Bool = true, tint: NSColor? = nil, size: CGFloat = 12) {
         self.code = code
@@ -235,12 +240,28 @@ final class CodeBlockView: NSView {
             copy.target = self
             copy.action = #selector(copyCode(_:))
             copy.toolTip = "Copy code"
-            let row = hstack([label, NSView(), copy], spacing: 6)
+            var tools: [NSView] = [label, NSView()]
+            let lang = (language ?? "").lowercased()
+            if CodeBlockView.shells.contains(lang), CodeBlockView.runner != nil, !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let runButton = ActionButton("", symbol: "play.fill", size: 10, tint: CodeTheme.muted) {}
+                runButton.attributedTitle = NSAttributedString(string: " Run in Terminal", attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: CodeTheme.muted])
+                runButton.imagePosition = .imageLeading
+                runButton.setHandler { [weak self] in self?.startRun() }
+                runButton.toolTip = "Run in a new terminal in the side panel and follow its output here"
+                tools.append(runButton)
+            }
+            tools.append(copy)
+            let row = hstack(tools, spacing: 10)
             pin(row, in: bar, NSEdgeInsets(top: 5, left: 12, bottom: 5, right: 10))
             bar.translatesAutoresizingMaskIntoConstraints = false
             text.translatesAutoresizingMaskIntoConstraints = false
+            runArea.orientation = .vertical
+            runArea.alignment = .leading
+            runArea.spacing = 6
+            runArea.translatesAutoresizingMaskIntoConstraints = false
             addSubview(bar)
             addSubview(text)
+            addSubview(runArea)
             NSLayoutConstraint.activate([
                 bar.topAnchor.constraint(equalTo: topAnchor),
                 bar.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -248,7 +269,10 @@ final class CodeBlockView: NSView {
                 text.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 10),
                 text.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
                 trailingAnchor.constraint(equalTo: text.trailingAnchor, constant: 12),
-                bottomAnchor.constraint(equalTo: text.bottomAnchor, constant: 10),
+                runArea.topAnchor.constraint(equalTo: text.bottomAnchor, constant: 10),
+                runArea.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+                trailingAnchor.constraint(equalTo: runArea.trailingAnchor, constant: 12),
+                bottomAnchor.constraint(equalTo: runArea.bottomAnchor, constant: 0),
             ])
         } else {
             pin(text, in: self, NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12))
@@ -259,11 +283,124 @@ final class CodeBlockView: NSView {
     }
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// Starts the snippet in a terminal and shows its live output under the code.
+    private func startRun() {
+        guard run == nil || run?.finished == true, let runner = CodeBlockView.runner else { return }
+        runArea.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let r = SnippetRun(command: code.trimmingCharacters(in: .whitespacesAndNewlines))
+        run = r
+        let rule = FillView(CodeTheme.border, radius: 0)
+        rule.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        runArea.addArrangedSubview(rule)
+        rule.widthAnchor.constraint(equalTo: runArea.widthAnchor).isActive = true
+        let status = makeLabel("Starting…", size: 11, color: CodeTheme.muted)
+        let show = ActionButton("Show in Terminal", symbol: "terminal", size: 11, tint: CodeTheme.muted) { [weak r] in r?.reveal?() }
+        let stop = ActionButton("Stop", symbol: "stop.fill", size: 11, tint: CodeTheme.muted) { [weak r] in r?.interrupt?() }
+        let head = hstack([status, NSView(), stop, show], spacing: 12)
+        runArea.addArrangedSubview(head)
+        head.widthAnchor.constraint(equalTo: runArea.widthAnchor).isActive = true
+        let out = selectable(NSAttributedString())
+        out.isHidden = true
+        runArea.addArrangedSubview(out)
+        out.widthAnchor.constraint(equalTo: runArea.widthAnchor).isActive = true
+        let pad = NSView()
+        pad.heightAnchor.constraint(equalToConstant: 4).isActive = true
+        runArea.addArrangedSubview(pad)
+        r.onChange = { [weak status, weak out, weak stop] run in
+            status?.stringValue = run.statusText
+            stop?.isHidden = run.finished
+            let text = run.shownOutput
+            out?.isHidden = text.isEmpty
+            out?.attributedStringValue = NSAttributedString(string: text, attributes: [.font: NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular), .foregroundColor: CodeTheme.plain])
+        }
+        r.onChange?(r)
+        runner(r.command, r)
+    }
+
     @objc private func copyCode(_ sender: NSButton) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(code, forType: .string)
         let old = sender.attributedTitle
         sender.attributedTitle = NSAttributedString(string: " Copied", attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: CodeTheme.attribute])
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { sender.attributedTitle = old }
+    }
+}
+
+/// One run of a chat snippet in a side-panel terminal: the output it printed, with escape
+/// sequences removed, and whether the shell has come back to its prompt.
+final class SnippetRun {
+    let command: String
+    private(set) var raw = ""
+    private(set) var finished = false
+    private(set) var failure: String?
+    private(set) var terminalTitle = "Terminal"
+    var onChange: ((SnippetRun) -> Void)?
+    /// Set by whoever runs it: bring the terminal forward, and send ⌃C.
+    var reveal: (() -> Void)?
+    var interrupt: (() -> Void)?
+    var stream: RemoteStream?
+    private var idle: Timer?
+    private var started = Date()
+
+    init(command: String) { self.command = command }
+    deinit { idle?.invalidate() }
+
+    func began(title: String) { terminalTitle = title; started = Date(); onChange?(self) }
+    func fail(_ m: String) { failure = m; finished = true; onChange?(self) }
+    func ended(_ status: String) { finished = true; idle?.invalidate(); if status != "exited" && status != "closed" { failure = status }; onChange?(self) }
+
+    func feed(_ s: String) {
+        raw += s
+        if raw.count > 200_000 { raw = String(raw.suffix(100_000)) }
+        onChange?(self)
+        // Back at a prompt once the output pauses: the command is done.
+        idle?.invalidate()
+        idle = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: false) { [weak self] _ in self?.checkPrompt() }
+    }
+
+    private func checkPrompt() {
+        let lines = SnippetRun.clean(raw).components(separatedBy: "\n")
+        guard lines.count > 1, let last = lines.last?.trimmingCharacters(in: .whitespaces), !last.isEmpty else { return }
+        if let c = last.last, "$%#>❯➜".contains(c), echoIndex(lines) != nil {
+            finished = true
+            onChange?(self)
+        }
+    }
+
+    /// Where the typed command shows up in the output (the shell echoes it after the prompt).
+    private func echoIndex(_ lines: [String]) -> Int? {
+        let first = command.components(separatedBy: "\n").first?.trimmingCharacters(in: .whitespaces) ?? command
+        let probe = String(first.prefix(24))
+        return lines.firstIndex { $0.contains(probe) }
+    }
+
+    var statusText: String {
+        if let f = failure { return "Ended: \(f)" }
+        if finished { return "Done in \(terminalTitle)" }
+        return raw.isEmpty ? "Starting \(terminalTitle)…" : "Running in \(terminalTitle)…"
+    }
+
+    /// What the command printed: after its echo, without the prompt that follows, last 14 lines.
+    var shownOutput: String {
+        var lines = SnippetRun.clean(raw).components(separatedBy: "\n")
+        if let i = echoIndex(lines) { lines = Array(lines[(i + 1)...]) }
+        if finished, let last = lines.last, let c = last.trimmingCharacters(in: .whitespaces).last, "$%#>❯➜".contains(c) { lines.removeLast() }
+        while let l = lines.last, l.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeLast() }
+        let tail = lines.suffix(14)
+        return (lines.count > 14 ? "…\n" : "") + tail.joined(separator: "\n")
+    }
+
+    /// Terminal output as plain lines: escape sequences out, carriage returns applied.
+    static func clean(_ s: String) -> String {
+        var t = s.replacingOccurrences(of: "\u{1B}\\][^\u{07}\u{1B}]*(\u{07}|\u{1B}\\\\)", with: "", options: .regularExpression)
+        t = t.replacingOccurrences(of: "\u{1B}\\[[0-9;?<>=]*[ -/]*[@-~]", with: "", options: .regularExpression)
+        t = t.replacingOccurrences(of: "\u{1B}[()][A-Za-z0-9]|\u{1B}[=>78cDEHM]", with: "", options: .regularExpression)
+        t = t.replacingOccurrences(of: "\r\n", with: "\n")
+        return t.components(separatedBy: "\n").map { line -> String in
+            var l = line
+            while let r = l.range(of: "[^\u{08}]\u{08}", options: .regularExpression) { l.removeSubrange(r) }
+            if let r = l.range(of: "\r", options: .backwards), r.upperBound < l.endIndex { l = String(l[r.upperBound...]) }
+            return l.replacingOccurrences(of: "\r", with: "").filter { $0 == "\t" || !($0.asciiValue.map { $0 < 32 } ?? false) }
+        }.joined(separator: "\n")
     }
 }

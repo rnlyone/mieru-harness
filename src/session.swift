@@ -374,9 +374,12 @@ final class SessionModel {
             case "tool/result":
                 let m = d.obj("message") ?? [:]
                 let cid = m.str("toolCallId") ?? ""
-                let text = SessionModel.content(m.objs("content")).text
+                let c = SessionModel.content(m.objs("content"))
+                let text = c.text
                 if let i = toolIndex[cid] {
                     out[i].output = text
+                    // Pictures a step produced (a screenshot, a captured page) show beside its group.
+                    out[i].attachments = c.attachments.filter { $0.str("block") == "image" }
                     out[i].status = (m.bool("isError") || d.bool("isError")) ? "error" : "done"
                 }
             case "job/registered", "job/settled":

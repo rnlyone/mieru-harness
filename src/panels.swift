@@ -36,13 +36,16 @@ final class RightPanel: NSView {
     /// The rounded track the tabs sit in, as in Terminal and Finder.
     private let track = FillView(Theme.tabTrack, radius: RightPanel.trackRadius)
     private let addWell = FillView(Theme.tabTrack, radius: RightPanel.trackHeight / 2)
-    /// The panel's corner is 16 and the track sits 8 in, so the track's corner is 8:
-    /// the two curves share a centre. The tabs sit 3 inside the track, with a corner of 5.
+    /// A capsule track, as in Safari and Finder tabs: its corner is half its height, and
+    /// the tabs 3 inside it are capsules too, so the two curves stay concentric.
     static let trackInset: CGFloat = 8
     static let trackHeight: CGFloat = 30
-    static let trackRadius: CGFloat = 16 - trackInset
+    static let trackRadius: CGFloat = trackHeight / 2
     static let tabInset: CGFloat = 3
-    private let add = NSPopUpButton(frame: .zero, pullsDown: true)
+    /// A plain button that pops its menu: the plus sits exactly in the middle of its circle
+    /// (a pop-up button leaves room for an arrow and draws its image off centre).
+    private let add = NSButton()
+    private let addMenu = NSMenu()
     private let host = NSView()
     private let empty = NSStackView()
     private weak var api: DSHAPI?
@@ -50,6 +53,9 @@ final class RightPanel: NSView {
     private var jobsRunning = 0
     /// Something asked to be seen while the panel is closed: the window opens it.
     var onReveal: (() -> Void)?
+    /// The current session's workspace folder, for files given relative to it.
+    var workspaceRoot: (() -> String?)?
+    static let mediaExtensions: Set<String> = ["mp4", "m4v", "mov", "webm", "mp3", "m4a", "wav", "aac", "ogg", "oga", "flac"]
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -63,19 +69,23 @@ final class RightPanel: NSView {
         addWell.translatesAutoresizingMaskIntoConstraints = false
 
         add.isBordered = false
-        add.addItem(withTitle: "")
-        add.item(at: 0)?.image = symbol("plus", "Open a tab", size: 13, weight: .medium)
-        (add.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
+        add.bezelStyle = .regularSquare
+        add.title = ""
+        add.image = symbol("plus", "Open a tab", size: 13, weight: .medium)
+        add.imagePosition = .imageOnly
+        add.imageScaling = .scaleNone
+        add.target = self
+        add.action = #selector(showAddMenu)
         add.contentTintColor = Theme.inkSoft
         add.toolTip = "Open Files, Terminal, Jobs, Info or Browser"
         add.setAccessibilityLabel("Open a tab")
         for k in Kind.menuOrder {
             let item = ClosureMenuItem(k.title) { [weak self] in self?.show(k) }
             item.image = symbol(k.icon, k.title, size: 13)
-            add.menu?.addItem(item)
+            addMenu.addItem(item)
         }
-        add.menu?.addItem(.separator())
-        add.menu?.addItem(ClosureMenuItem("New Browser Tab") { [weak self] in self?.show(.browser); self?.browser.newTab() })
+        addMenu.addItem(.separator())
+        addMenu.addItem(ClosureMenuItem("New Browser Tab") { [weak self] in self?.show(.browser); self?.browser.newTab() })
         add.translatesAutoresizingMaskIntoConstraints = false
 
         host.translatesAutoresizingMaskIntoConstraints = false
@@ -122,6 +132,7 @@ final class RightPanel: NSView {
         ])
 
         files.onPreview = { [weak self] p in self?.preview(p) }
+        terminal.reveal = { [weak self] in self?.show(.terminal) }
         jobs.onCount = { [weak self] n in self?.jobsChanged(n) }
 
         // Reopen what was open last time; a first launch starts with Files.
@@ -131,6 +142,10 @@ final class RightPanel: NSView {
         select(tabs.first { $0.id == sel }?.id ?? tabs.first?.id)
     }
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    @objc private func showAddMenu() {
+        addMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: add.bounds.height + 4), in: add)
+    }
 
     private func view(for k: Kind) -> NSView {
         switch k {
@@ -167,6 +182,13 @@ final class RightPanel: NSView {
     /// A file of this session's workspace, in a tab of its own.
     func preview(_ path: String) {
         guard let s = session else { return }
+        // Video and audio play in a browser tab, which has a player; the preview tab reads text.
+        if RightPanel.mediaExtensions.contains((path as NSString).pathExtension.lowercased()), let root = workspaceRoot?() {
+            let abs = path.hasPrefix("/") ? path : (root as NSString).appendingPathComponent(path)
+            show(.browser)
+            browser.openLocal(URL(fileURLWithPath: abs))
+            return
+        }
         let id = "preview:" + path
         onReveal?()
         if tabs.first(where: { $0.id == id }) == nil {
@@ -204,6 +226,7 @@ final class RightPanel: NSView {
             if t.kind == .terminal { terminal.activate() }
             if t.kind == .files { files.activate() }
             if t.kind == .info { info.refresh() }
+            if t.kind == .browser { browser.activate() }
         }
         empty.isHidden = id != nil
         for case let b as PanelTabButton in strip.arrangedSubviews { b.isSelected = b.tabId == id }
@@ -324,7 +347,8 @@ final class PanelTabButton: NSView {
         super.layout()
         let c = bounds.width < 84
         // Room beside the close button (24) and the right edge (8) for icon, gap and the whole title.
-        let r = bounds.width - 32 >= label.intrinsicContentSize.width + 16.5
+        // (The icon's own width plus a little slack: titles in a wider font must not be cut.)
+        let r = bounds.width - 32 >= label.intrinsicContentSize.width + 5 + max(icon.intrinsicContentSize.width, 12) + 3
         // Showing or hiding the title changes what the row holds: lay it out again.
         if c != compact || r != roomForIcon {
             compact = c; roomForIcon = r; update()
@@ -656,6 +680,53 @@ final class TerminalPanel: NSView {
         api?.run("terminal/create", ["agentId": s, "request": req], in: window) { [weak self] _ in self?.reloadList(select: id) }
     }
 
+    /// Runs a chat snippet in a new terminal. The snippet holds its own attachment, which
+    /// types the command and keeps receiving output after this panel attaches and takes
+    /// over the input.
+    func run(_ command: String, _ r: SnippetRun) {
+        guard let s = session, let api = api else { r.fail("Open a session first."); return }
+        let id = "t-" + UUID().uuidString.prefix(8).lowercased()
+        let first = command.components(separatedBy: "\n").first ?? command
+        let title = "Run: " + (first.count > 28 ? String(first.prefix(27)) + "…" : first)
+        let req: J = ["id": id, "cols": max(term.cols, 80), "rows": max(term.rows, 24)]
+        r.reveal = { [weak self] in self?.reveal?(); self?.reloadList(select: id) }
+        r.interrupt = { [weak self] in
+            guard let self = self else { return }
+            if self.terminalId != id { self.reloadList(select: id) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { if self.terminalId == id { self.write("\u{3}") } }
+        }
+        api.call("terminal/create", ["agentId": s, "request": req]) { [weak self, weak r] res in
+            guard let self = self, let r = r else { return }
+            if case .failure(let e) = res { r.fail(e.description); return }
+            api.call("terminal/rename", ["agentId": s, "id": id, "title": title]) { _ in }
+            r.began(title: title)
+            var typed = false
+            var handed = false
+            let stream = api.stream("terminal/attach", ["agentId": s, "id": id], persistent: false) { [weak self, weak r] v in
+                guard let f = v as? J, let r = r else { return }
+                switch f.str("type") {
+                case "snapshot":
+                    guard !typed else { return }
+                    typed = true
+                    // Lines typed together run one after another, as pasted into a shell.
+                    let data = command.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: "\r") + "\r"
+                    r.stream?.send(["type": "write", "sequence": 1, "data": data] as J)
+                case "ack":
+                    // The command is in: show the terminal, which takes over typing.
+                    if !handed { handed = true; self?.reloadList(select: id) }
+                case "output": r.feed(f.str("data") ?? "")
+                case "state":
+                    if let st = f.at("info.status") as? String, st != "running" { r.ended(st) }
+                default: break
+                }
+            }
+            stream.onEnd = { [weak r] e in if let e = e, r?.finished == false { r?.fail(e.description) } }
+            r.stream = stream
+        }
+    }
+    /// Brings the Terminal tab forward; set by the right panel.
+    var reveal: (() -> Void)?
+
     private func attachTo(_ id: String) {
         guard let s = session else { return }
         detach()
@@ -942,7 +1013,11 @@ final class InfoPanel: NSView {
             if let a = plan["active"], !(a is NSNull), (a as? Bool) != false { views.append(text("Plan mode is on.", color: Theme.inkSoft)) }
             if let pending = plan["pending"] as? J, let body = pending.str("plan") ?? pending.str("text") {
                 views.append(contentsOf: Markdown.blocks(body).map { b -> NSView in
-                    switch b { case .text(let t): return selectable(t); case .code(let c, let lang): return CodeBlockView(c, language: lang, size: 11) }
+                    switch b {
+                    case .text(let t): return selectable(t)
+                    case .code(let c, let lang): return CodeBlockView(c, language: lang, size: 11)
+                    case .table(let rows): return TableBlockView(rows) { selectable($0) }
+                    }
                 })
             } else if let pending = plan["pending"] as? String { views.append(text(pending)) }
             section("Plan", views)

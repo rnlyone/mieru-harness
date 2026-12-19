@@ -14,6 +14,25 @@ final class SidebarNode: NSObject {
 
 final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
     let outline = NSOutlineView()
+    private var logoLead: NSLayoutConstraint!
+    /// In full screen there are no window buttons to clear, so the logo moves to the left
+    /// edge, lined up with the rows below it.
+    var fullScreen = false {
+        didSet {
+            NSAnimationContext.runAnimationGroup { c in
+                c.duration = 0.2
+                logoLead.animator().constant = fullScreen ? SidebarView.inset + 2 : 84
+            }
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        // The list's single column fills it exactly, also after the sidebar is shown again
+        // or resized while hidden.
+        // (The inset style keeps its own margins, so the list sizes the column itself.)
+        outline.sizeLastColumnToFit()
+    }
     /// A navigation row you can type into, as in Claude: no capsule.
     let search = SidebarSearchRow()
     private var roots: [SidebarNode] = []
@@ -56,6 +75,7 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
         super.init(frame: frame)
         // The plain white mark, beside the window buttons (dark in light mode).
         let logo = NSImageView()
+        logoLead = logo.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 84)
         if let path = Bundle.main.path(forResource: "mieru-mark", ofType: "png"), let img = NSImage(contentsOfFile: path) {
             img.isTemplate = true
             logo.image = img
@@ -103,7 +123,10 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
 
 
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("c"))
+        col.resizingMask = .autoresizingMask
         outline.addTableColumn(col)
+        // One column, always as wide as the list: rows never run past its right edge.
+        outline.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         outline.outlineTableColumn = col
         outline.headerView = nil
         outline.backgroundColor = .clear
@@ -152,7 +175,7 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
         let i = SidebarView.inset
         for v in [navs, wsBar, scroll, archiveRow, rule, foot] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         NSLayoutConstraint.activate([
-            logo.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 84),
+            logoLead,
             logo.centerYAnchor.constraint(equalTo: topAnchor, constant: 18),
             logo.heightAnchor.constraint(equalToConstant: 17),
             logo.widthAnchor.constraint(equalToConstant: 22),

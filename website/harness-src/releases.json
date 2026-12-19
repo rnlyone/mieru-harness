@@ -1,5 +1,17 @@
 [
   {
+    "version": "1.4.1",
+    "date": "2026-12-19T12:43:26Z",
+    "size": 108583510,
+    "sha256": "af683403ef44763a31e1dd36f2b90834f8416404e8f5bb51ea8f8ad307ab276c",
+    "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.4.1-macos.dmg",
+    "notes": {
+      "en": ["The interface is now set in Lexend, a typeface made for easy reading. Settings > General switches back to the system font.", "Shell code blocks in the chat have Run in Terminal: the command runs in a new terminal in the right panel, and its output follows under the block.", "Markdown tables show as tables, numbered lists keep their indent, and links to files in a reply (relative paths too) open in the right panel.", "Pictures the steps made show as small thumbnails at the end of the step line.", "MP4 videos and audio files play in a Browser tab; the Browser always opens with a tab.", "The model menu shows provider names as headings, reloads by itself after you add a provider, and Choose Models… in Settings hides the models you do not use.", "Installing a plugin accepts a pasted npm install command and shows a card of what it found first.", "Skills now appear in the / menu.", "Fixed: macOS no longer asks for Music or Photos access while unrelated commands run, when the home folder is itself a git repository.", "Automation Tasks shows examples when you have none; the Settings sidebar is cleaner, and the logo sits symmetrically in full screen."],
+      "id": ["Tampilan kini memakai font Lexend yang lebih mudah dibaca. Settings > General bisa mengembalikannya ke font System.", "Snippet bash di chat punya tombol Run in Terminal: perintah jalan di terminal baru di panel kanan, dan output-nya tampil langsung di bawah snippet.", "Tabel Markdown tampil sebagai tabel, daftar bernomor tetap rapi, dan link ke file di balasan (termasuk path relatif) terbuka di panel kanan.", "Gambar hasil langkah tampil sebagai thumbnail kecil di ujung baris langkah.", "Video MP4 dan audio diputar di tab Browser; Browser selalu terbuka dengan satu tab.", "Menu model menampilkan nama provider sebagai judul, dimuat ulang sendiri setelah provider ditambah, dan Choose Models… di Settings menyembunyikan model yang tidak dipakai.", "Install plugin menerima perintah npm install yang ditempel dan menampilkan kartu pratinjau dulu.", "Skill kini muncul di menu /.", "Perbaikan: macOS tidak lagi meminta izin Music atau Photos saat perintah lain berjalan, jika folder home adalah repo git.", "Automation Tasks menampilkan contoh saat masih kosong; sidebar Settings lebih bersih, dan logo simetris saat fullscreen."],
+      "jp": ["インターフェースのフォントを、読みやすさを重視した Lexend に変更しました。Settings > General でシステムフォントに戻せます。", "チャット内のシェルのコードブロックに Run in Terminal を追加しました。右パネルの新しいターミナルでコマンドを実行し、その出力をブロックの下に表示します。", "Markdown の表が表として表示され、番号付きリストのインデントが保たれ、返信内のファイルへのリンク（相対パスを含む）が右パネルで開きます。", "ステップで作成された画像が、ステップ行の末尾に小さなサムネイルで表示されます。", "MP4 動画や音声ファイルは Browser タブで再生されます。Browser は常にタブを 1 つ開いた状態で表示されます。", "モデルメニューにプロバイダ名が見出しとして表示され、プロバイダを追加すると自動で再読み込みされます。Settings の Choose Models… で使わないモデルを非表示にできます。", "プラグインのインストールで npm install コマンドを貼り付けても受け付け、先に内容のカードを表示します。", "/ メニューにスキルが表示されるようになりました。", "修正：ホームフォルダ自体が git リポジトリの場合に、関係のないコマンドの実行中に macOS が Music や Photos へのアクセスを求める問題を修正しました。", "Automation Tasks にタスクがないときの例を表示し、Settings のサイドバーを整理し、フルスクリーン時のロゴを左右対称にしました。"]
+    }
+  },
+  {
     "version": "1.4.0",
     "date": "2026-12-18T18:26:29Z",
     "size": 106887354,

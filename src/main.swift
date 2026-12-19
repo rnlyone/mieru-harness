@@ -311,6 +311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Reporter.installHandlers()
         Reporter.harnessLog = { [weak self] in self?.server?.log ?? "" }
         DSHServer.stopLeftover()
+        InterfaceFont.install()
         main = MainWindow()
         main.onRestart = { [weak self] in self?.restartHarness(nil) }
         buildMenu()

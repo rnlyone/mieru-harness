@@ -211,3 +211,43 @@ footer { position: relative; }
 .bar a, .bar span { white-space: nowrap; }
 
 .rel-gh { margin-top: 22px !important; }
+
+/* ---------- older Macs ---------- */
+.older .lead .meta { margin-top: 28px; color: var(--faint); font-size: 13px; }
+.principles dd a { color: var(--ink); text-underline-offset: 3px; }
+
+/* ---------- enterprise ---------- */
+.ent { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); border-top: 1px solid var(--rule); }
+.ent-offer { padding: 48px var(--m); border-right: 1px solid var(--rule); }
+.ent-offer h2 { margin: 0 0 18px; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--faint); font-weight: 500; }
+.ent-offer dl { margin: 0; }
+.ent-offer .row { padding: 20px 0; border-bottom: 1px solid var(--rule); }
+.ent-offer .row:last-child { border-bottom: 0; }
+.ent-offer dt { font: 620 22px/1.15 var(--disp); letter-spacing: -.015em; }
+.ent-offer dd { margin: 8px 0 0; color: var(--soft); }
+.ent-form { position: relative; padding: 48px var(--m); background: var(--bg2); display: flex; flex-direction: column; gap: 18px; }
+.ent-form label, .ent-form fieldset { display: flex; flex-direction: column; gap: 8px; margin: 0; }
+.ent-form label:not(.check) > span, .ent-form legend { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--faint); }
+.ent-form fieldset { border: 0; padding: 0; flex-flow: row wrap; gap: 8px 10px; }
+.ent-form legend { padding: 0; margin-bottom: 10px; width: 100%; }
+.ent-form input:not([type=checkbox]), .ent-form select, .ent-form textarea {
+  width: 100%; padding: 11px 12px; background: var(--well); color: var(--ink); border: 1px solid var(--rule);
+  font: 400 15px/1.4 var(--text); border-radius: 0; transition: border-color .2s; }
+.ent-form textarea { resize: vertical; min-height: 110px; }
+.ent-form input:focus, .ent-form select:focus, .ent-form textarea:focus { outline: none; border-color: var(--faint); }
+.ent-form .two { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.ent-form label.check { flex-direction: row; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--rule); cursor: pointer; color: var(--soft); font-size: 14px; }
+.ent-form label.check:has(input:checked) { border-color: var(--faint); color: var(--ink); }
+.ent-form input[type=checkbox] { accent-color: var(--ink); margin: 0; }
+.ent-form .hp { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
+.ent-form .fine-print { margin: 0; color: var(--faint); font-size: 13px; }
+.ent-status { margin: 0; min-height: 1.4em; color: var(--soft); }
+.ent-status.err { color: #ff8f7a; }
+.ent-ok { display: none; margin: 0; padding: 14px 16px; border: 1px solid var(--faint); color: var(--ink); }
+.ent-ok:target, .ent-form.sent .ent-ok { display: block; }
+.ent-form.sent label, .ent-form.sent fieldset, .ent-form.sent .two, .ent-form.sent .actions { display: none; }
+@media (max-width: 900px) {
+  .ent { grid-template-columns: 1fr; }
+  .ent-offer { border-right: 0; border-bottom: 1px solid var(--rule); }
+}
+@media (max-width: 600px) { .ent-form .two { grid-template-columns: 1fr; } }

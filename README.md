@@ -53,7 +53,13 @@ waterfall for approvals). Every screen is drawn natively.
   `exit_plan_mode`, and multiple-choice questions.
 - **Composer**: images and files, `/` commands, `@` file references, access mode,
   agent mode, model and reasoning effort.
-- **Code blocks** are always dark and colored by language, with a Copy button.
+- **Code blocks** are always dark and colored by language, with a Copy button. Shell
+  blocks (bash, sh, zsh) also have **Run in Terminal**: the command runs in a new terminal
+  of the right panel, and its output follows under the block until the prompt returns
+  (Stop sends ⌃C).
+- **Markdown**: tables render as tables, numbered lists keep their indent, and links to
+  files in the reply (relative paths too) open in the right panel. Video and audio files
+  play in a Browser tab.
 - **Right panel** works in tabs, like Finder's: the + button opens Files (tree with Finder
   icons, preview of text, images, PDF and Office files), Terminal, Jobs, Info (goal, plan,
   context, usage, subagents, skills, outline) or a **Browser** tab (Back/Forward/Reload,
@@ -72,7 +78,8 @@ waterfall for approvals). Every screen is drawn natively.
   window size, and both can be resized by dragging their edge (double-click resets).
 - **Steps fold away**: thinking, tool calls and retries of a turn show as one line
   ("Ran 3 commands, read 2 files"); open it to see each step, and open a step for its
-  thinking, command and output.
+  thinking, command and output. Pictures the steps made (screenshots, images they wrote)
+  show as small thumbnails at the end of that line.
 - **Problem reports**: failures in a chat have a **Report Bug** button, and **Mieru >
   Report a Problem…** sends one by hand. After a crash, or when the harness stops on its
   own, Mieru offers to send a report (Settings → General → Crash reports). A report holds
@@ -85,8 +92,17 @@ waterfall for approvals). Every screen is drawn natively.
   knows, such as OpenRouter, OpenAI, Anthropic or Gemini, or any OpenAI- or
   Anthropic-compatible address: add a key, find its models, pick the default model),
   Permissions, General, and **Advanced**, which holds every other harness setting.
-- **Plugins**: bundles, plugins, install from a spec, registry. **Automation Tasks**:
-  schedules, history, edit, delete.
+  **Choose Models…** on a provider ticks which of its models the model menu lists; the
+  menu reloads by itself after a provider or key changes. The interface is set in
+  Lexend (bundled, OFL); General → Interface font switches back to System (applies on the
+  next launch).
+- **Plugins**: bundles, plugins, install from a spec, registry. The install field takes a
+  package, GitHub URL, git URL, tarball or folder, or a pasted `npm install -g …`, and
+  shows what it found before installing. **Automation Tasks**: schedules, history, edit,
+  delete; with none yet, examples that start a chat asking for one.
+- **Older Macs and home folders under git**: the harness runs with
+  `GIT_CEILING_DIRECTORIES=$HOME`, so a home folder that is itself a git repository is not
+  scanned as one project (that scan raised macOS prompts for Music, Photos and the like).
 
 ## Requirements
 

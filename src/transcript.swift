@@ -287,6 +287,31 @@ final class RowView: NSView {
     }
 
     /// error, stopped, live or done, for the summary's icon.
+    private static var fileThumbs: [String: (Date, NSImage)] = [:]
+    static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "bmp", "tiff"]
+
+    /// The last three pictures the steps made: images in tool results, and image files
+    /// the tools wrote or saved, when they exist.
+    static func stepImages(_ steps: [Item], resolve: ((String) -> String)?) -> [(image: NSImage, path: String?)] {
+        var out: [(image: NSImage, path: String?)] = []
+        var seen = Set<String>()
+        for s in steps where s.kind == .tool {
+            for a in s.attachments { if let img = AttachmentThumb.load(a) { out.append((img, nil)) } }
+            for key in ["path", "file_path", "filePath", "output", "outputPath", "out", "destination", "target"] {
+                guard let raw = s.args[key] as? String, imageExtensions.contains((raw as NSString).pathExtension.lowercased()) else { continue }
+                let abs = resolve?((raw as NSString).expandingTildeInPath) ?? raw
+                guard !seen.contains(abs), let attrs = try? FileManager.default.attributesOfItem(atPath: abs),
+                      let date = attrs[.modificationDate] as? Date else { continue }
+                seen.insert(abs)
+                if let hit = fileThumbs[abs], hit.0 == date { out.append((hit.1, abs)); continue }
+                guard (attrs[.size] as? Int ?? 0) < 40_000_000, let img = NSImage(contentsOfFile: abs) else { continue }
+                fileThumbs[abs] = (date, img)
+                out.append((img, abs))
+            }
+        }
+        return Array(out.suffix(3))
+    }
+
     static func groupState(_ steps: [Item]) -> String {
         if groupTitle(steps).live { return "live" }
         if steps.contains(where: { $0.kind == .tool && $0.status == "error" }) { return "error" }
@@ -301,7 +326,12 @@ final class RowView: NSView {
         // Running: the Mieru mark, a sheen on the title, and the time since the message.
         let live = state == "live"
         let since: Date? = live ? (item.time > 0 ? Date(timeIntervalSince1970: item.time / 1000) : RowView.firstSeen(item.id)) : nil
-        let line = StepHeader(title: title, expanded: expanded, live: live, since: since) { [weak self] in self?.toggle() }
+        let shots = RowView.stepImages(steps, resolve: owner?.resolvePath)
+        let line = StepHeader(title: title, expanded: expanded, live: live, since: since,
+                              thumbs: shots.map { $0.image }, onThumb: { [weak self] i in
+            guard shots.indices.contains(i) else { return }
+            if let p = shots[i].path { self?.owner?.onOpenPath?(p) } else { ImageViewer.show(shots[i].image, title: "Step image") }
+        }) { [weak self] in self?.toggle() }
         let stack = vstack([line], spacing: 8)
         line.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
         if expanded {
@@ -427,6 +457,7 @@ final class RowView: NSView {
             switch block {
             case .text(let s): addFull(linked(s), to: stack)
             case .code(let s, let lang): addFull(CodeBlockView(s, language: lang), to: stack)
+            case .table(let rows): addFull(TableBlockView(rows) { [weak self] cell in self?.linked(cell) ?? selectable(cell) }, to: stack)
             }
         }
         if item.messageId.hasPrefix("!") {
@@ -445,14 +476,23 @@ final class RowView: NSView {
     }
 
     /// Prose with file paths in `[label](<path>)` links made clickable.
-    private func linked(_ s: NSAttributedString) -> NSTextField {
+    fileprivate func linked(_ s: NSAttributedString) -> NSTextField {
         let m = NSMutableAttributedString(attributedString: s)
         let re = try! NSRegularExpression(pattern: "\\[([^\\]]+)\\]\\(<?([^)>]+)>?\\)")
         for match in re.matches(in: m.string, range: NSRange(location: 0, length: m.length)).reversed() {
             let label = (m.string as NSString).substring(with: match.range(at: 1))
             let target = (m.string as NSString).substring(with: match.range(at: 2))
             var attrs = m.attributes(at: match.range.location, effectiveRange: nil)
-            attrs[.link] = target.contains("://") ? URL(string: target) as Any : URL(fileURLWithPath: target.replacingOccurrences(of: "#L[0-9-L]+$", with: "", options: .regularExpression)) as Any
+            if target.contains("://") {
+                attrs[.link] = URL(string: target) as Any
+            } else {
+                // A path relative to the workspace (out/video.mp4), ~/…, or absolute.
+                var path = target.replacingOccurrences(of: "#L[0-9-L]+$", with: "", options: .regularExpression)
+                path = path.removingPercentEncoding ?? path
+                if path.hasPrefix("~") { path = (path as NSString).expandingTildeInPath }
+                path = owner?.resolvePath?(path) ?? path
+                attrs[.link] = URL(fileURLWithPath: path) as Any
+            }
             attrs[.foregroundColor] = NSColor.linkColor
             m.replaceCharacters(in: match.range, with: NSAttributedString(string: label, attributes: attrs))
         }
@@ -881,4 +921,90 @@ final class DeliverableCard: NSView {
         if bounds.contains(convert(event.locationInWindow, from: nil)) { open(path) }
     }
     override func accessibilityPerformPress() -> Bool { open(path); return true }
+}
+
+/// A Markdown pipe table: a rounded card, a tinted header row, hairlines between rows.
+/// Columns share the width by how much they hold, and long cells wrap.
+final class TableBlockView: NSView {
+    init(_ rows: [[NSAttributedString]], cell make: (NSAttributedString) -> NSTextField) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 10
+        layer?.borderWidth = 1
+        layer?.masksToBounds = true
+        let cols = rows.map { $0.count }.max() ?? 0
+        // Each column's share: its longest cell, between a floor and a cap, so a short
+        // column does not starve and a long one does not take everything.
+        var weight = [CGFloat](repeating: 1, count: cols)
+        for r in rows { for (i, c) in r.enumerated() { weight[i] = max(weight[i], min(CGFloat(c.length), 60)) } }
+        weight = weight.map { max($0, 8) }
+        let total = weight.reduce(0, +)
+        let stack = vstack([], spacing: 0)
+        for (n, r) in rows.enumerated() {
+            let row = NSView()
+            row.translatesAutoresizingMaskIntoConstraints = false
+            if n == 0 { row.wantsLayer = true; header = row }
+            var prev: NSView?
+            for i in 0..<cols {
+                let text = i < r.count ? r[i] : NSAttributedString()
+                let f = make(text)
+                f.translatesAutoresizingMaskIntoConstraints = false
+                row.addSubview(f)
+                NSLayoutConstraint.activate([
+                    f.topAnchor.constraint(equalTo: row.topAnchor, constant: 7),
+                    f.bottomAnchor.constraint(lessThanOrEqualTo: row.bottomAnchor, constant: -7),
+                    f.leadingAnchor.constraint(equalTo: prev?.trailingAnchor ?? row.leadingAnchor, constant: prev == nil ? 12 : 16),
+                ])
+                let w = f.widthAnchor.constraint(equalTo: row.widthAnchor, multiplier: weight[i] / total, constant: -(12 + 16 * CGFloat(cols - 1) + 12) * weight[i] / total)
+                w.priority = .defaultHigh
+                w.isActive = true
+                prev = f
+            }
+            if let p = prev { p.trailingAnchor.constraint(lessThanOrEqualTo: row.trailingAnchor, constant: -12).isActive = true }
+            // As tall as its tallest cell.
+            let fit = row.heightAnchor.constraint(equalToConstant: 0)
+            fit.priority = .fittingSizeCompression
+            fit.isActive = true
+            addFull(row, to: stack)
+            if n < rows.count - 1 {
+                let rule = FillView(Theme.hairline, radius: 0)
+                rule.translatesAutoresizingMaskIntoConstraints = false
+                rule.heightAnchor.constraint(equalToConstant: 1).isActive = true
+                addFull(rule, to: stack)
+            }
+        }
+        pin(stack, in: self)
+        colorize()
+        setAccessibilityElement(true)
+        setAccessibilityRole(.table)
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+    private weak var header: NSView?
+    private func colorize() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            self.layer?.borderColor = Theme.hairline.cgColor
+            self.layer?.backgroundColor = Theme.fill.cgColor
+            self.header?.layer?.backgroundColor = Theme.fillStrong.cgColor
+        }
+    }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); colorize() }
+}
+
+/// A picture with no file of its own, in a window of its own.
+enum ImageViewer {
+    private static var windows: [NSWindow] = []
+    static func show(_ image: NSImage, title: String) {
+        let v = NSImageView(image: image)
+        v.imageScaling = .scaleProportionallyUpOrDown
+        let size = image.size
+        let scale = min(1, 900 / max(size.width, 1), 700 / max(size.height, 1))
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: max(240, size.width * scale), height: max(160, size.height * scale)),
+                         styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        w.title = title
+        w.contentView = v
+        w.isReleasedWhenClosed = false
+        w.center()
+        w.makeKeyAndOrderFront(nil)
+        windows = windows.filter { $0.isVisible } + [w]
+    }
 }
