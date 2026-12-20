@@ -1,5 +1,50 @@
 [
   {
+    "version": "1.5.0-preview.0.2",
+    "date": "2026-12-20T18:25:20Z",
+    "size": 37760788,
+    "sha256": "440eb49b801e7d594c2129c8f2e07537b61ce04671ef6478483913a208a5e5a7",
+    "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.2-macos.dmg",
+    "notes": {
+      "en": [
+        "Side Chat (⌘J): ask a quick question beside a session. It knows the conversation but adds nothing to it; Open as Session keeps it.",
+        "Every message has actions with tooltips: Retry on replies, Edit and Rewind on your own messages, plus Copy, Fork and Pin.",
+        "The access mode (Ask First, Auto Mode, Always Allow) and the plan mode now sit under the message box, beside the folder and branch. A Context ring opens a breakdown of the context window with Compact Now.",
+        "Skills and MCP servers you or the agent add work in the same session within seconds, and show in the / menu. No new session, no terminal.",
+        "Remote MCP servers sign in through Mieru: the consent page names Mieru and the browser comes back to the app.",
+        "A Markdown note the agent writes opens in the side panel as it is written, with skeleton lines for what is still coming; Edit shows the source beside the preview. Files a reply ends with open there by themselves.",
+        "The Browser tab opens local files: video and audio fit the panel, and spreadsheets (CSV, TSV, xlsx) can be viewed and edited.",
+        "Settings: separate Antix Account and DeepSeek API pages, a chart of your DeepSeek balance, an Appearance page (side panel as a divider or a card), and more providers: Groq, Mistral, Cerebras, Moonshot, Together, Fireworks, DeepInfra, Hugging Face, NVIDIA, Perplexity, SiliconFlow, Vercel AI Gateway, Ollama and LM Studio.",
+        "Separate downloads for Apple silicon and Intel, about half the size; the site picks the right one for your Mac. The updater downloads with curl and replaces Mieru where it is.",
+        "Fixes: the side panel no longer slips off the window, links show a hand and an underline, Session ▸ Stop works, Rename is off for a new session, and the sidebar lines up with the window corners."
+      ],
+      "id": [
+        "Side Chat (⌘J): tanya cepat di samping sesi. Ia tahu isi percakapan tetapi tidak menambah apa pun ke sana; Open as Session untuk menyimpannya.",
+        "Setiap pesan punya tombol dengan tooltip: Retry pada balasan, Edit dan Rewind pada pesan Anda, serta Copy, Fork dan Pin.",
+        "Mode akses (Ask First, Auto Mode, Always Allow) dan mode rencana kini ada di bawah kotak pesan, di samping folder dan branch. Lingkaran Context membuka rincian context window dengan tombol Compact Now.",
+        "Skill dan server MCP yang Anda atau agen tambahkan langsung aktif di sesi yang sama dalam hitungan detik dan muncul di menu /. Tanpa sesi baru, tanpa terminal.",
+        "Server MCP jarak jauh login lewat Mieru: halaman izin menyebut Mieru dan browser kembali ke aplikasi.",
+        "Catatan Markdown yang ditulis agen terbuka di panel samping saat sedang ditulis, dengan garis skeleton untuk bagian yang belum datang; Edit menampilkan sumbernya di samping pratinjau. File hasil akhir balasan terbuka di sana dengan sendirinya.",
+        "Tab Browser membuka file lokal: video dan audio menyesuaikan panel, dan spreadsheet (CSV, TSV, xlsx) bisa dilihat dan diedit.",
+        "Settings: halaman Antix Account dan DeepSeek API terpisah, grafik saldo DeepSeek, halaman Appearance (panel samping berupa garis pemisah atau kartu), dan provider tambahan: Groq, Mistral, Cerebras, Moonshot, Together, Fireworks, DeepInfra, Hugging Face, NVIDIA, Perplexity, SiliconFlow, Vercel AI Gateway, Ollama dan LM Studio.",
+        "Unduhan terpisah untuk Apple silicon dan Intel, kira-kira setengah ukurannya; situs memilihkan yang cocok untuk Mac Anda. Updater mengunduh dengan curl dan mengganti Mieru di tempatnya.",
+        "Perbaikan: panel samping tidak lagi keluar dari jendela, tautan menampilkan kursor tangan dan garis bawah, Session ▸ Stop berfungsi, Rename nonaktif untuk sesi baru, dan sidebar sejajar dengan sudut jendela."
+      ],
+      "jp": [
+        "サイドチャット（⌘J）：セッションの横で手短に質問できます。会話の内容は踏まえますが、会話には何も追加しません。Open as Session で残せます。",
+        "すべてのメッセージにツールチップ付きの操作を追加：返信には Retry、自分のメッセージには Edit と Rewind、さらに Copy・Fork・Pin。",
+        "アクセスモード（Ask First・Auto Mode・Always Allow）とプランモードがメッセージ欄の下、フォルダとブランチの隣に移りました。Context のリングからコンテキストの内訳と Compact Now を開けます。",
+        "追加したスキルや MCP サーバーは数秒で同じセッションで使え、/ メニューにも表示されます。新しいセッションもターミナルも不要です。",
+        "リモート MCP サーバーのサインインは Mieru が行います。同意画面には Mieru と表示され、ブラウザはアプリに戻ります。",
+        "エージェントが書く Markdown のノートは、書かれている途中からサイドパネルに表示され、未着の部分はスケルトンで示されます。Edit でソースをプレビューの横に表示。返信の最後に作られたファイルも自動で開きます。",
+        "ブラウザタブでローカルファイルを開けます：動画と音声はパネルに合わせて表示、スプレッドシート（CSV・TSV・xlsx）は閲覧と編集が可能です。",
+        "設定：Antix アカウントと DeepSeek API のページを分離、DeepSeek 残高のグラフ、外観ページ（サイドパネルを区切り線かカードに）、プロバイダーの追加：Groq・Mistral・Cerebras・Moonshot・Together・Fireworks・DeepInfra・Hugging Face・NVIDIA・Perplexity・SiliconFlow・Vercel AI Gateway・Ollama・LM Studio。",
+        "Apple シリコン版と Intel 版を個別に配布（サイズは約半分）。サイトがお使いの Mac に合う方を選びます。アップデーターは curl でダウンロードし、その場で Mieru を置き換えます。",
+        "修正：サイドパネルがウィンドウからはみ出さなくなり、リンクに手のカーソルと下線が付き、Session ▸ Stop が動作し、新規セッションでは Rename が無効になり、サイドバーがウィンドウの角に揃いました。"
+      ]
+    }
+  },
+  {
     "version": "1.5.0-preview.0.1",
     "date": "2026-12-19T19:22:41Z",
     "size": 37363664,

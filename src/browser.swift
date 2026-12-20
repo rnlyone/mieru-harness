@@ -22,13 +22,18 @@ enum BrowserAddress {
     static func parse(_ input: String) -> Result<URL, BrowserRefusal> {
         var s = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return .failure("Enter an address.") }
+        // A file on this Mac: shown by LocalViewer (players, spreadsheets, Markdown, PDF…).
+        if s.hasPrefix("/") || s.hasPrefix("~") || s.hasPrefix("file://") {
+            if let f = LocalViewer.parse(s) { return .success(f) }
+            return .failure("There is no file at that path.")
+        }
         if s.range(of: "^[A-Za-z][A-Za-z0-9+.-]*:", options: .regularExpression) == nil
             || s.range(of: "^[^/]+:[0-9]+(/|$)", options: .regularExpression) != nil {
             s = "https://" + s
         }
         guard let u = URL(string: s), let scheme = u.scheme?.lowercased() else { return .failure("That isn't a valid address.") }
         guard scheme == "http" || scheme == "https" else {
-            return .failure("Only http and https pages open here. Local files open in Files.")
+            return .failure("Only web pages (http, https) and files on this Mac open here.")
         }
         guard let host = u.host, !host.isEmpty else { return .failure("That isn't a valid address.") }
         if u.user != nil || u.password != nil { return .failure("Addresses with a user name or password are not allowed.") }
@@ -52,6 +57,8 @@ final class BrowserTab: NSObject {
     var title: String
     var web: WKWebView?
     var restored: Bool      // saved from an earlier run and not loaded yet
+    /// The local file a viewer page shows; the address bar names it, not the page.
+    var viewing: URL?
     init(url: URL?, title: String, restored: Bool = false) { self.url = url; self.title = title; self.restored = restored }
 }
 
@@ -85,7 +92,7 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         reload.toolTip = "Reload"
         external.setHandler { [weak self] in self?.openExternally() }
         external.toolTip = "Open in system browser"
-        address.placeholderString = "Enter an http(s) address"
+        address.placeholderString = "Address, or a file path (/…, ~/…)"
         address.font = .systemFont(ofSize: 12)
         address.controlSize = .small
         address.bezelStyle = .roundedBezel
@@ -179,6 +186,29 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         save()
     }
 
+    /// A note the agent is writing: its editor page, live, in a tab of its own (or the tab
+    /// already showing that file).
+    func openNote(_ file: URL) {
+        if let i = tabs.firstIndex(where: { $0.url == file || $0.viewing == file }) {
+            select(i)
+            // Reloaded live, so the writing shows from the start.
+            let t = tabs[i]
+            t.web?.loadFileURL(LocalViewer.livePage(for: file), allowingReadAccessTo: URL(fileURLWithPath: "/"))
+            return
+        }
+        let tab = BrowserTab(url: nil, title: file.lastPathComponent)
+        tabs.append(tab)
+        select(tabs.count - 1)
+        tab.url = file
+        tab.viewing = file
+        tab.restored = false
+        let w = webView(for: tab)
+        w.isHidden = false
+        w.loadFileURL(LocalViewer.livePage(for: file), allowingReadAccessTo: URL(fileURLWithPath: "/"))
+        refresh()
+        save()
+    }
+
     /// Shown in the panel: never an empty strip, there is always at least a New Tab.
     func activate() {
         if tabs.isEmpty { newTab() }
@@ -220,6 +250,9 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        config.userContentController.add(SheetSaver(self), name: "mieruSheet")
+        config.userContentController.add(NoteBridge.shared, name: "mieruNote")
+        config.mediaTypesRequiringUserActionForPlayback = []
         let w = WKWebView(frame: host.bounds, configuration: config)
         w.navigationDelegate = self
         w.uiDelegate = self
@@ -249,15 +282,28 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         if tab.title == "New Tab" || tab.title.isEmpty { tab.title = u.isFileURL ? u.lastPathComponent : (u.host ?? u.absoluteString) }
         let w = webView(for: tab)
         w.isHidden = tabs.firstIndex(of: tab) != current
-        if u.isFileURL { w.loadFileURL(u, allowingReadAccessTo: u.deletingLastPathComponent()) } else { w.load(URLRequest(url: u)) }
+        if u.isFileURL {
+            tab.viewing = u
+            tab.title = u.lastPathComponent
+            let (page, access) = LocalViewer.page(for: u)
+            w.loadFileURL(page, allowingReadAccessTo: access)
+        } else {
+            tab.viewing = nil
+            w.load(URLRequest(url: u))
+        }
         refresh()
         save()
     }
 
     private func webChanged(_ w: WKWebView) {
         guard let tab = tabs.first(where: { $0.web === w }) else { return }
-        if let u = w.url { tab.url = u }
-        if let t = w.title, !t.isEmpty { tab.title = t } else if let u = w.url, u.isFileURL { tab.title = u.lastPathComponent }
+        if let v = tab.viewing, let u = w.url, u.isFileURL, u.path.hasPrefix(LocalViewer.pagesDir.path) || u == v {
+            tab.url = v
+            tab.title = v.lastPathComponent
+        } else {
+            if let u = w.url { tab.url = u; if !u.isFileURL { tab.viewing = nil } }
+            if let t = w.title, !t.isEmpty { tab.title = t } else if let u = w.url, u.isFileURL { tab.title = u.lastPathComponent }
+        }
         if tab === currentTab { refresh() } else { refreshPicker() }
         if !w.isLoading { save() }
     }
@@ -387,7 +433,9 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
 
     private func failed(_ w: WKWebView, _ error: Error) {
         let e = error as NSError
-        if e.code == NSURLErrorCancelled || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
+        // 102: frame load interrupted; 204: "Plug-in handled load", which WebKit reports for
+        // media it plays itself: neither is a failure the user should see.
+        if e.code == NSURLErrorCancelled || (e.domain == "WebKitErrorDomain" && (e.code == 102 || e.code == 204)) { return }
         if w === currentWeb { show(notice: "Couldn't load the page: \(e.localizedDescription)") }
         refresh()
     }
@@ -573,4 +621,22 @@ final class BrowserTabPill: NSView {
     override func otherMouseUp(with event: NSEvent) { if event.buttonNumber == 2 { onClose?(index) } }
     override func accessibilityPerformPress() -> Bool { onSelect?(index); return true }
     @objc private func closeTab() { onClose?(index) }
+}
+
+/// Saves an edited spreadsheet the viewer page sends; weak, so the page does not keep the panel.
+final class SheetSaver: NSObject, WKScriptMessageHandler {
+    private weak var panel: BrowserPanel?
+    init(_ p: BrowserPanel) { panel = p }
+    func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let text = message.body as? String, let web = message.webView else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let r = LocalViewer.saveSheet(text)
+            DispatchQueue.main.async {
+                switch r {
+                case .success(let p): web.evaluateJavaScript("mieruSaved(true, \(jsonString(p)))")
+                case .failure(let f): web.evaluateJavaScript("mieruSaved(false, \(jsonString(f.message)))")
+                }
+            }
+        }
+    }
 }

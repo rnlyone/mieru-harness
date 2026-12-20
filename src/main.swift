@@ -144,7 +144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return m
         }
         _ = menu("Mieru", [
-            ("About Mieru", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), "", nil),
+            ("About Mieru", #selector(showAbout(_:)), "", self),
             ("Check for Updates…", #selector(checkForUpdates(_:)), "", self),
             ("Report a Problem…", #selector(reportProblem(_:)), "", self),
             nil,
@@ -193,6 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = menu("Session", [
             ("Stop", #selector(MainWindow.stop(_:)), ".", main),
             ("Rename…", #selector(MainWindow.renameCurrent), "", main),
+            ("Side Chat", #selector(MainWindow.openSideChat(_:)), "j", main),
             nil,
             ("Plugins…", #selector(MainWindow.openPlugins(_:)), "", main),
             ("Automation Tasks…", #selector(MainWindow.openAutomation(_:)), "", main),
@@ -202,6 +203,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ("Zoom", #selector(NSWindow.performZoom(_:)), "", nil),
         ])
         NSApplication.shared.mainMenu = mainMenu
+    }
+
+    /// The standard About panel, with the source on GitHub and the engine named.
+    @objc func showAbout(_ sender: Any?) {
+        let c = NSMutableAttributedString()
+        let center = NSMutableParagraphStyle()
+        center.alignment = .center
+        let small: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: center]
+        c.append(NSAttributedString(string: "A native Mac app for coding agents, made with Swift.\nSessions run on Ante, an engine written in Rust.\n\n", attributes: small))
+        var link = small
+        link[.link] = URL(string: "https://github.com/rnlyone/mieru-harness")!
+        c.append(NSAttributedString(string: "github.com/rnlyone/mieru-harness", attributes: link))
+        c.append(NSAttributedString(string: "   ·   ", attributes: small))
+        link[.link] = URL(string: "https://harness.mieru.or.id")!
+        c.append(NSAttributedString(string: "harness.mieru.or.id", attributes: link))
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: c])
     }
 
     @objc func setAPIKey(_ sender: Any?) {

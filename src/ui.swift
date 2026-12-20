@@ -17,6 +17,43 @@ func makeLabel(_ text: String, size: CGFloat = 13, weight: NSFont.Weight = .regu
 /// file links into Files). A click with ⌘ keeps the system behaviour.
 final class LinkField: NSTextField {
     static var onOpen: ((URL) -> Bool)?
+    /// Links read as links whatever is behind them: the text's own colour, underlined,
+    /// rather than blue (which vanished on the blue backdrop). The hand cursor marks them.
+    static var style: [NSAttributedString.Key: Any] {
+        [.foregroundColor: Theme.ink, .underlineStyle: NSUnderlineStyle.single.rawValue,
+         .underlineColor: Theme.ink.withAlphaComponent(0.55), .cursor: NSCursor.pointingHand]
+    }
+
+    /// A pointing hand over each link, before and while the text is selected.
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        let text = attributedStringValue
+        guard text.length > 0, bounds.width > 4 else { return }
+        var ranges: [NSRange] = []
+        text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { v, r, _ in if v != nil { ranges.append(r) } }
+        guard !ranges.isEmpty else { return }
+        let storage = NSTextStorage(attributedString: text)
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: bounds.width - 4, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 2
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        layout.ensureLayout(for: container)
+        for r in ranges {
+            let glyphs = layout.glyphRange(forCharacterRange: r, actualCharacterRange: nil)
+            layout.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: container) { rect, _ in
+                var x = rect.offsetBy(dx: 2, dy: 0)
+                if !self.isFlipped { x.origin.y = self.bounds.height - x.maxY }
+                self.addCursorRect(x, cursor: .pointingHand)
+            }
+        }
+    }
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        (currentEditor() as? NSTextView)?.linkTextAttributes = LinkField.style
+        return ok
+    }
+    override func layout() { super.layout(); window?.invalidateCursorRects(for: self) }
     @objc(textView:clickedOnLink:atIndex:)
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         let url = (link as? URL) ?? (link as? String).flatMap { URL(string: $0) }
@@ -80,6 +117,26 @@ func addFull(_ v: NSView, to stack: NSStackView) {
 /// A borderless button with a symbol and optional title; runs `action` when clicked.
 final class ActionButton: NSButton {
     private var handler: (() -> Void)?
+    private lazy var states = HoverStates(self)
+    /// Shown by HoverTip under the button, not by AppKit (whose tips drifted in scrolled rows).
+    override var toolTip: String? {
+        get { states.tip }
+        set { states.tip = newValue; super.toolTip = nil; setAccessibilityHelp(newValue) }
+    }
+    override var intrinsicContentSize: NSSize {
+        let s = super.intrinsicContentSize
+        return imagePosition == .imageOnly ? NSSize(width: max(s.width + 8, 22), height: max(s.height + 6, 22)) : NSSize(width: s.width + 10, height: s.height + 4)
+    }
+    override func updateTrackingAreas() { super.updateTrackingAreas(); states.update() }
+    override func mouseEntered(with e: NSEvent) { states.entered() }
+    override func mouseExited(with e: NSEvent) { states.exited() }
+    override func mouseDown(with e: NSEvent) {
+        HoverTip.shared.hide()
+        states.down = true
+        super.mouseDown(with: e)
+        states.down = false
+    }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window == nil { HoverTip.shared.hide(for: self); states.inside = false } }
     convenience init(_ title: String, symbol name: String? = nil, size: CGFloat = 12, tint: NSColor = Theme.inkSoft, _ action: @escaping () -> Void) {
         self.init(frame: .zero)
         self.title = title.isEmpty ? "" : (name == nil ? title : " " + title)
@@ -236,4 +293,12 @@ final class ResizeHandle: NSView {
         Theme.inkSoft.withAlphaComponent(0.35).setFill()
         NSBezierPath(roundedRect: NSRect(x: bounds.midX - 1.5, y: bounds.midY - 18, width: 3, height: 36), xRadius: 1.5, yRadius: 1.5).fill()
     }
+}
+
+/// A sheet with one OK button.
+func showAlert(_ title: String, _ message: String, in window: NSWindow?) {
+    let a = NSAlert()
+    a.messageText = title
+    a.informativeText = message
+    if let w = window { a.beginSheetModal(for: w) } else { a.runModal() }
 }

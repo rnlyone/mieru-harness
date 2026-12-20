@@ -116,12 +116,13 @@ final class ComposerView: NSView {
         access.setAccessibilityLabel("Access mode")
         preset.setAccessibilityLabel("Agent preset")
         model.setAccessibilityLabel("Model")
-        access.toolTip = "Access mode: what Mieru may do without asking"
+        access.toolTip = "Ask First: every change waits for you. Auto Mode: edits in the folder go ahead, risky commands ask. Always Allow: nothing waits for review."
         preset.toolTip = "Agent preset for this session"
 
-        let bar = hstack([plus, access, preset, NSView(), model, send], spacing: 6)
+        // Access mode and preset live on the line under the box (MainWindow's footer).
+        let bar = hstack([plus, NSView(), model, send], spacing: 6)
         // In a narrow column the pickers shorten their titles instead of widening the window.
-        for (v, p) in [(model, 300), (preset, 290), (access, 280)] as [(NSView, Float)] {
+        for (v, p) in [(model, 300)] as [(NSView, Float)] {
             v.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(p), for: .horizontal)
         }
         let column = vstack([chips, textScroll, bar], spacing: 6)

@@ -209,6 +209,13 @@ final class SessionModel {
     var onChange: (() -> Void)?
     var onLive: (() -> Void)?
     var onFailure: ((APIError) -> Void)?
+    /// Files the agent presented in a turn that just ended live (not from history).
+    var onPresented: (([J]) -> Void)?
+    /// A Markdown file the agent started writing (path, content), and its write finishing.
+    var onNoteWrite: ((String, String) -> Void)?
+    var onNoteDone: ((String) -> Void)?
+    private var noteCalls: [String: String] = [:]
+    private var turnFiles: [J] = []
 
     /// `api` is nil for a session fed by another engine (see ante.swift) through `feed`.
     init(api: DSHAPI?, sessionId: String, address: J? = nil) {
@@ -249,6 +256,23 @@ final class SessionModel {
             if let seq = e.int("seq"), let last = events.last?.int("seq"), seq <= last { return }
             events.append(e)
             cursor = max(cursor, e.int("seq") ?? cursor)
+            switch e.str("type") {
+            case "deliverables/presented": turnFiles += e.obj("data")?.objs("files") ?? []
+            case "assistant/message":
+                for b in e.at("data.message.content") as? [J] ?? [] where b.str("type") == "tool-call" && ["write", "edit"].contains(b.str("name") ?? "") {
+                    guard let a = parseJSON(b.str("arguments") ?? "") as? J, let p = a.str("file_path") ?? a.str("path"),
+                          LocalViewer.markdown.contains((p as NSString).pathExtension.lowercased()) else { continue }
+                    noteCalls[b.str("id") ?? ""] = p
+                    onNoteWrite?(p, b.str("name") == "write" ? (a.str("content") ?? "") : "")
+                }
+            case "tool/result":
+                if let id = e.at("data.message.toolCallId") as? String, let p = noteCalls.removeValue(forKey: id) { onNoteDone?(p) }
+            case "turn/end":
+                let files = turnFiles
+                turnFiles = []
+                if !files.isEmpty, (e.at("data.reason.kind") as? String ?? "completed") == "completed" { onChange?(); onPresented?(files); return }
+            default: break
+            }
             onChange?()
         case "assistant-stream":
             guard let fr = f.obj("frame"), let aid = fr.str("attemptId") else { return }
@@ -489,7 +513,9 @@ enum ToolText {
         case "web_fetch": return ("Fetch", s("url") ?? "")
         case "todo_write": return ("Update to-dos", "")
         case "ask_user_question": return ("Question", "")
-        case "subagent", "subagent_fork": return ("Subagent", s("description") ?? "")
+        case "subagent", "subagent_fork":
+            let kind = s("subagent_type").flatMap { $0.isEmpty || $0 == "general-purpose" ? nil : humanize($0) }
+            return (kind.map { "Subagent · " + $0 } ?? "Subagent", s("description") ?? "")
         case "send_message": return ("Message agent", s("agent_id") ?? "")
         case "present": return ("Present", ((a["files"] as? [Any])?.count).map { "\($0) file(s)" } ?? "")
         case "skill": return ("Skill", s("name") ?? "")

@@ -477,6 +477,10 @@ final class Compat {
                         "meta": ["title": name == "mieru" ? "Mieru" : name,
                                  "description": name == "mieru" ? "Shows the files the engine makes as cards, and creates automation tasks." : (c["url"] != nil ? "MCP server over HTTP" : "MCP server")] as J]
             if name == "mieru" { p["readOnlyReason"] = "built-in" }
+            if let u = c.str("url") {
+                p["url"] = u
+                p["signedIn"] = McpAuth.isSignedIn(name)
+            }
             return p
         }
     }

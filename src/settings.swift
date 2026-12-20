@@ -31,8 +31,8 @@ final class SettingsWindow: PagedWindow {
     private var account: J = [:]
     private var accountStream: RemoteStream?
     /// The everyday pages. Every other harness setting lives under Advanced.
-    enum Page: Int { case account, providers, permissions, general, advanced }
-    private let fixed = ["Account", "Models & Providers", "Permissions", "General", "Advanced"]
+    enum Page: Int { case account, deepseek, providers, permissions, general, appearance, advanced }
+    private let fixed = ["Antix Account", "DeepSeek API", "Models & Providers", "Permissions", "General", "Appearance", "Advanced"]
     /// The section Advanced shows, by namespace name.
     private var advancedNs: String?
     private var addSheet: AddProviderSheet?
@@ -76,9 +76,11 @@ final class SettingsWindow: PagedWindow {
     override func showPage(_ i: Int) {
         switch Page(rawValue: i) {
         case .account: accountPage()
+        case .deepseek: deepSeekPage()
         case .providers: providersPage()
         case .permissions: permissionsPage()
         case .general: generalPage()
+        case .appearance: appearancePage()
         case .advanced: advancedPage()
         case nil: break
         }
@@ -119,20 +121,74 @@ final class SettingsWindow: PagedWindow {
             body.append(pushButton("Sign In with Antix", primary: true) { [weak self] in self?.signIn() })
         }
         views.append(card(body))
-        if let links = account.obj("links") {
-            // The DeepSeek key's balance, beside DeepSeek's own pages.
-            let balance = makeLabel("", size: 12, color: Theme.inkSoft)
-            api?.call("account/getBalance", ["client": clientMeta()]) { r in
-                if case .success(let v) = r, let b = v as? J {
-                    balance.stringValue = "Balance: " + b.map { "\($0.key) \(($0.value as? String) ?? jsonText($0.value))" }.sorted().joined(separator: ", ")
-                }
-            }
-            var l: [NSView] = [balance]
-            if let u = links.str("usageUrl"), let url = URL(string: u) { l.append(ActionButton("Usage", symbol: "chart.bar", size: 12) { NSWorkspace.shared.open(url) }) }
-            if let u = links.str("topUpUrl"), let url = URL(string: u) { l.append(ActionButton("Top Up", symbol: "creditcard", size: 12) { NSWorkspace.shared.open(url) }) }
-            views.append(hstack(l, spacing: 16))
-        }
+        views.append(card([selectable(plain("An Antix account is separate from a DeepSeek API key: Antix bills its own plan, and the DeepSeek API bills the balance on platform.deepseek.com. Either one is enough to chat; set up the key under DeepSeek API.", size: 11.5, color: Theme.inkSoft))]))
         setPage(views)
+    }
+
+    // -- DeepSeek API ------------------------------------------------------------------
+
+    private func deepSeekPage() {
+        let hasKey = Keys.get("DEEPSEEK_API_KEY") != nil
+        var views: [NSView] = [heading("DeepSeek API", "Your own key from platform.deepseek.com. Requests are billed to the balance on that account.")]
+        let keyState = makeLabel(hasKey ? "API key saved on this Mac" : "No API key yet", size: 13, weight: .semibold)
+        let keyNote = makeLabel(hasKey ? "Stored in a file only your user can read. It is sent only to DeepSeek." : "Create one at platform.deepseek.com/api_keys, then paste it here.", size: 11.5, color: Theme.inkSoft)
+        var buttons: [NSView] = [pushButton(hasKey ? "Replace Key…" : "Add Key…", primary: !hasKey) { [weak self] in
+            self?.setCredential { self?.showPage(Page.deepseek.rawValue) }
+        }]
+        if hasKey {
+            buttons.append(pushButton("Remove Key") { [weak self] in
+                guard let self = self else { return }
+                confirm("Remove the DeepSeek API key?", "Sessions that use DeepSeek models stop working until you add a key again.", button: "Remove", in: self.window) {
+                    self.api?.call("credentials/unset", ["ref": "DEEPSEEK_API_KEY"]) { _ in
+                        NotificationCenter.default.post(name: ModelMenu.changed, object: nil)
+                        self.showPage(Page.deepseek.rawValue)
+                    }
+                }
+            })
+        }
+        buttons.append(NSView())
+        buttons.append(ActionButton("API Keys", symbol: "key", size: 12) { NSWorkspace.shared.open(URL(string: "https://platform.deepseek.com/api_keys")!) })
+        views.append(card([keyState, keyNote, hstack(buttons, spacing: 8)]))
+
+        guard hasKey else { setPage(views); return }
+        let figures = hstack([makeLabel("Loading balance…", size: 12, color: Theme.inkSoft)], spacing: 24)
+        figures.alignment = .top
+        let chart = BalanceChart()
+        chart.heightAnchor.constraint(equalToConstant: 150).isActive = true
+        let caption = makeLabel("", size: 11, color: Theme.inkSoft)
+        let refresh = ActionButton("Refresh", symbol: "arrow.clockwise", size: 12) { [weak self] in self?.showPage(Page.deepseek.rawValue) }
+        let actions = hstack([caption, NSView(), refresh,
+                              ActionButton("Usage", symbol: "chart.bar", size: 12) { NSWorkspace.shared.open(URL(string: "https://platform.deepseek.com/usage")!) },
+                              ActionButton("Top Up", symbol: "creditcard", size: 12) { NSWorkspace.shared.open(URL(string: "https://platform.deepseek.com/top_up")!) }], spacing: 4)
+        views.append(card([makeLabel("Balance", size: 13, weight: .semibold), figures, chart, actions]))
+        setPage(views)
+
+        api?.call("account/getBalance", ["client": clientMeta()]) { r in
+            figures.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            switch r {
+            case .failure(let e):
+                figures.addArrangedSubview(makeLabel("Couldn't read the balance: " + e.message, size: 12, color: .systemRed))
+            case .success(let v):
+                let j = v as? J ?? [:]
+                let balances = j.objs("balances")
+                for b in balances {
+                    let cur = b.str("currency") ?? ""
+                    func money(_ x: Double) -> String { String(format: cur == "CNY" ? "¥%.2f" : cur == "USD" ? "$%.2f" : "%.2f " + cur, x) }
+                    let big = makeLabel(money(b.num("total") ?? 0), size: 24, weight: .semibold)
+                    let parts = makeLabel("Topped up \(money(b.num("toppedUp") ?? 0))  ·  Granted \(money(b.num("granted") ?? 0))", size: 11.5, color: Theme.inkSoft)
+                    figures.addArrangedSubview(vstack([makeLabel(cur, size: 11, weight: .medium, color: Theme.inkSoft), big, parts], spacing: 2))
+                }
+                if j["available"] as? Bool == false {
+                    figures.addArrangedSubview(makeLabel("The balance is too low for new requests.", size: 12, color: .systemOrange))
+                }
+                let cur = balances.first?.str("currency") ?? ""
+                let points = j.objs("history").filter { $0.str("c") == cur }.map { (t: $0.num("t") ?? 0, v: $0.num("v") ?? 0) }
+                chart.points = points
+                chart.currency = cur
+                caption.stringValue = points.count < 2 ? "The chart fills in as Mieru reads the balance (every hour while it runs)."
+                    : "\(points.count) readings since \(DateFormatter.localizedString(from: Date(timeIntervalSince1970: points[0].t), dateStyle: .medium, timeStyle: .none))"
+            }
+        }
     }
 
     private func signIn() {
@@ -380,6 +436,12 @@ final class SettingsWindow: PagedWindow {
         links.action = #selector(ClosureTarget.fire)
         objc_setAssociatedObject(links, "target", target, .OBJC_ASSOCIATION_RETAIN)
         let row = hstack([makeLabel("Open chat links in", size: 13), NSView(), links], spacing: 8)
+        let auto = NSButton(checkboxWithTitle: "Preview the files a reply ends with in the side panel", target: nil, action: nil)
+        auto.state = MainWindow.autoPreviewOutputs ? .on : .off
+        let autoTarget = ClosureTarget { MainWindow.autoPreviewOutputs = auto.state == .on }
+        auto.target = autoTarget
+        auto.action = #selector(ClosureTarget.fire)
+        objc_setAssociatedObject(auto, "target", autoTarget, .OBJC_ASSOCIATION_RETAIN)
         let crashes = NSPopUpButton(frame: .zero, pullsDown: false)
         let policies: [Reporter.CrashPolicy] = [.ask, .always, .never]
         crashes.addItems(withTitles: ["Ask Each Time", "Send Automatically", "Never Send"])
@@ -402,10 +464,43 @@ final class SettingsWindow: PagedWindow {
         fonts.action = #selector(ClosureTarget.fire)
         objc_setAssociatedObject(fonts, "target", fontTarget, .OBJC_ASSOCIATION_RETAIN)
         let fontRow = hstack([makeLabel("Interface font", size: 13), NSView(), fontNote, fonts], spacing: 8)
+        _ = fontRow
         setPage([heading("General", "How Mieru behaves on this Mac."),
-                 card([fontRow, selectable(plain("Lexend is a typeface made for easy reading. Code always stays in a monospaced font.", size: 11.5, color: Theme.inkSoft))]),
                  card([row, selectable(plain("In-App Sidebar opens web links in a Browser tab of the side panel. Hold ⌘ while clicking to use your default browser once.", size: 11.5, color: Theme.inkSoft))]),
+                 card([auto, selectable(plain("When the agent finishes with a document, sheet, picture or video, it opens in the side panel right away.", size: 11.5, color: Theme.inkSoft))]),
                  card([crashRow, selectable(plain("When Mieru or its harness quits unexpectedly, a report with the technical details goes to the Mieru developers. Conversations, your user name, e-mail addresses and keys are never included. Failures in a chat have a Report Bug button.", size: 11.5, color: Theme.inkSoft))])])
+    }
+
+    private func appearancePage() {
+        let fonts = NSPopUpButton(frame: .zero, pullsDown: false)
+        fonts.addItems(withTitles: ["System", "Lexend"])
+        fonts.selectItem(at: InterfaceFont.lexend ? 1 : 0)
+        let fontNote = makeLabel("", size: 11.5, color: Theme.inkSoft)
+        let wasLexend = InterfaceFont.lexend
+        let fontTarget = ClosureTarget {
+            InterfaceFont.lexend = fonts.indexOfSelectedItem == 1
+            fontNote.stringValue = InterfaceFont.lexend == wasLexend ? "" : "Applies the next time Mieru opens."
+        }
+        fonts.target = fontTarget
+        fonts.action = #selector(ClosureTarget.fire)
+        objc_setAssociatedObject(fonts, "target", fontTarget, .OBJC_ASSOCIATION_RETAIN)
+        let fontRow = hstack([makeLabel("Interface font", size: 13), NSView(), fontNote, fonts], spacing: 8)
+
+        let panel = NSPopUpButton(frame: .zero, pullsDown: false)
+        panel.addItems(withTitles: ["Divider", "Card"])
+        panel.selectItem(at: MainWindow.panelCards ? 1 : 0)
+        let panelTarget = ClosureTarget {
+            UserDefaults.standard.set(panel.indexOfSelectedItem == 1 ? "card" : "divider", forKey: "sidePanelStyle")
+            NotificationCenter.default.post(name: MainWindow.panelStyleChanged, object: nil)
+        }
+        panel.target = panelTarget
+        panel.action = #selector(ClosureTarget.fire)
+        objc_setAssociatedObject(panel, "target", panelTarget, .OBJC_ASSOCIATION_RETAIN)
+        let panelRow = hstack([makeLabel("Side panel", size: 13), NSView(), panel], spacing: 8)
+
+        setPage([heading("Appearance", "How Mieru looks."),
+                 card([panelRow, selectable(plain("Divider puts the side panel flush against the conversation behind one thin line, which leaves the most room. Card floats it as a rounded card with a margin.", size: 11.5, color: Theme.inkSoft))]),
+                 card([fontRow, selectable(plain("Lexend is a typeface made for easy reading. Code always stays in a monospaced font.", size: 11.5, color: Theme.inkSoft))])])
     }
 
     private func permissionsPage() {
@@ -567,9 +662,9 @@ final class ClosureTarget: NSObject {
 
 func accessTitle(_ v: String) -> String {
     switch v {
-    case "read-only": return "Read Only"
-    case "workspace-write": return "Workspace Write"
-    case "danger-full-access": return "Full Access"
+    case "read-only": return "Ask First"
+    case "workspace-write": return "Auto Mode"
+    case "danger-full-access": return "Always Allow"
     default: return humanize(v)
     }
 }
@@ -685,8 +780,24 @@ final class PluginsWindow: PagedWindow {
                 }
                 toggle.target = tgt; toggle.action = #selector(ClosureTarget.fire)
                 objc_setAssociatedObject(toggle, "t", tgt, .OBJC_ASSOCIATION_RETAIN)
-                let row = hstack([toggle, selectable(t)], spacing: 8)
+                var parts: [NSView] = [toggle, selectable(t)]
+                // A remote server: Mieru signs in to it itself (the callback comes back to Mieru).
+                if let url = p.str("url") {
+                    let signed = p.bool("signedIn")
+                    let b = pushButton(signed ? "Sign Out" : "Sign In…") { [weak self] in
+                        if signed { McpAuth.signOut(id); self?.plugins(); return }
+                        McpAuth.signIn(id, url: url) { r in
+                            if case .failure(let f) = r { showAlert("Could not sign in to \(id)", f.message, in: self?.window) }
+                            self?.plugins()
+                        }
+                    }
+                    b.controlSize = .small
+                    b.toolTip = signed ? "Forget Mieru's sign-in for this server" : "Sign in to this server in your browser"
+                    parts += [NSView(), b]
+                }
+                let row = hstack(parts, spacing: 8)
                 row.alignment = .top
+                if parts.count > 2 { row.widthAnchor.constraint(greaterThanOrEqualToConstant: 420).isActive = true }
                 views.append(row)
             }
             self.setPage(views)
@@ -913,6 +1024,25 @@ final class AddProviderSheet: NSObject {
     /// route path, profile, credential name, key.
     var onAdd: (([String], J, String, String) -> Void)?
 
+    /// Providers DSH offered that Ante's catalog has no entry for: OpenAI-compatible
+    /// endpoints, added like "Other" with the address filled in. (name, address, protocol, needs a key)
+    static let presets: [(String, String, String, Bool)] = [
+        ("Groq", "https://api.groq.com/openai/v1", "openai-completions", true),
+        ("Mistral", "https://api.mistral.ai/v1", "openai-completions", true),
+        ("Cerebras", "https://api.cerebras.ai/v1", "openai-completions", true),
+        ("Moonshot (Kimi)", "https://api.moonshot.ai/v1", "openai-completions", true),
+        ("Together AI", "https://api.together.xyz/v1", "openai-completions", true),
+        ("Fireworks AI", "https://api.fireworks.ai/inference/v1", "openai-completions", true),
+        ("DeepInfra", "https://api.deepinfra.com/v1/openai", "openai-completions", true),
+        ("Hugging Face", "https://router.huggingface.co/v1", "openai-completions", true),
+        ("NVIDIA NIM", "https://integrate.api.nvidia.com/v1", "openai-completions", true),
+        ("Perplexity", "https://api.perplexity.ai", "openai-completions", true),
+        ("SiliconFlow", "https://api.siliconflow.com/v1", "openai-completions", true),
+        ("Vercel AI Gateway", "https://ai-gateway.vercel.sh/v1", "openai-completions", true),
+        ("Ollama (this Mac)", "http://localhost:11434/v1", "openai-completions", false),
+        ("LM Studio (this Mac)", "http://localhost:1234/v1", "openai-completions", false),
+    ]
+
     init(catalog: [J], taken: Set<String>, api: DSHAPI?) {
         self.catalog = catalog
         self.taken = taken
@@ -921,6 +1051,12 @@ final class AddProviderSheet: NSObject {
         super.init()
         for p in catalog { picker.addItem(withTitle: p.str("displayName") ?? p.str("provider") ?? "") }
         if !catalog.isEmpty { picker.menu?.addItem(.separator()) }
+        let known = Set(catalog.compactMap { ($0.str("displayName") ?? "").lowercased() })
+        for p in AddProviderSheet.presets where !known.contains(p.0.lowercased()) && !taken.contains(AddProviderSheet.route(p.0)) {
+            picker.addItem(withTitle: p.0)
+            picker.lastItem?.representedObject = p.0
+        }
+        picker.menu?.addItem(.separator())
         picker.addItem(withTitle: "Other (OpenAI- or Anthropic-compatible)…")
         picker.target = self
         picker.action = #selector(changed)
@@ -961,10 +1097,32 @@ final class AddProviderSheet: NSObject {
     }
 
     private var isCustom: Bool { picker.indexOfSelectedItem >= catalog.count || catalog.isEmpty }
+    private var preset: (String, String, String, Bool)? {
+        guard let n = picker.selectedItem?.representedObject as? String else { return nil }
+        return AddProviderSheet.presets.first { $0.0 == n }
+    }
+
+    static func route(_ display: String) -> String {
+        var r = display.lowercased().replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        if let f = r.first, !f.isLetter { r = "p-" + r }
+        return r
+    }
 
     @objc private func changed() {
         custom.isHidden = !isCustom
         status.stringValue = ""
+        if let p = preset {
+            name.stringValue = p.0
+            baseURL.stringValue = p.1
+            proto.selectItem(at: AddProviderSheet.protocols.firstIndex { $0.0 == p.2 } ?? 0)
+            models.stringValue = ""
+            key.placeholderString = p.3 ? "API key" : "No key needed"
+            status.stringValue = p.3 ? "Paste the key, then Find Models." : "Start \(p.0.components(separatedBy: " (").first ?? p.0) first, then Find Models."
+        } else if isCustom {
+            key.placeholderString = "API key"
+            if AddProviderSheet.presets.contains(where: { $0.0 == name.stringValue }) { name.stringValue = ""; baseURL.stringValue = "" }
+        }
         if !isCustom, let env = (catalog[picker.indexOfSelectedItem].at("nativeAuth.env") as? [String])?.first {
             status.stringValue = "Leave the key empty to use \(env) from your environment."
         }
@@ -1014,9 +1172,7 @@ final class AddProviderSheet: NSObject {
             return
         }
         let display = name.stringValue.trimmingCharacters(in: .whitespaces)
-        var route = display.lowercased().replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-        if let f = route.first, !f.isLetter { route = "p-" + route }
+        let route = AddProviderSheet.route(display)
         let url = baseURL.stringValue.trimmingCharacters(in: .whitespaces)
         let ids = models.stringValue.split(whereSeparator: { $0 == "," || $0 == "\n" || $0 == " " }).map(String.init).filter { !$0.isEmpty }
         if route.isEmpty { fail("Give the provider a name."); return }
@@ -1028,5 +1184,63 @@ final class AddProviderSheet: NSObject {
         if !keyValue.isEmpty { profile["apiKeyEnv"] = ref }
         addButton.isEnabled = false
         onAdd?(["providers", route], profile, ref, keyValue)
+    }
+}
+
+/// The DeepSeek balance over time: a line with a soft fill, the first and last value
+/// marked, dates along the bottom.
+final class BalanceChart: NSView {
+    var points: [(t: Double, v: Double)] = [] { didSet { needsDisplay = true } }
+    var currency = ""
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirty: NSRect) {
+        let r = bounds.insetBy(dx: 4, dy: 8)
+        let plot = NSRect(x: r.minX + 44, y: r.minY, width: r.width - 48, height: r.height - 18)
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: Theme.inkSoft]
+        // Grid: three lines.
+        Theme.hairline.setStroke()
+        for i in 0...2 {
+            let y = plot.minY + plot.height * CGFloat(i) / 2
+            let p = NSBezierPath(); p.move(to: NSPoint(x: plot.minX, y: y)); p.line(to: NSPoint(x: plot.maxX, y: y)); p.lineWidth = 1; p.stroke()
+        }
+        guard points.count >= 2 else {
+            let s = NSAttributedString(string: points.isEmpty ? "No readings yet" : "One reading so far", attributes: attrs)
+            s.draw(at: NSPoint(x: plot.midX - s.size().width / 2, y: plot.midY - 6))
+            return
+        }
+        let t0 = points.first!.t, t1 = max(points.last!.t, t0 + 1)
+        var lo = points.map { $0.v }.min()!, hi = points.map { $0.v }.max()!
+        if hi - lo < 0.01 { lo -= 1; hi += 1 }
+        let pad = (hi - lo) * 0.1; lo = max(0, lo - pad); hi += pad
+        func pt(_ p: (t: Double, v: Double)) -> NSPoint {
+            NSPoint(x: plot.minX + plot.width * CGFloat((p.t - t0) / (t1 - t0)), y: plot.maxY - plot.height * CGFloat((p.v - lo) / (hi - lo)))
+        }
+        for (i, v) in [hi, (hi + lo) / 2, lo].enumerated() {
+            let s = NSAttributedString(string: String(format: "%.2f", v), attributes: attrs)
+            s.draw(at: NSPoint(x: plot.minX - 6 - s.size().width, y: plot.minY + plot.height * CGFloat(i) / 2 - 7))
+        }
+        let line = NSBezierPath()
+        line.move(to: pt(points[0]))
+        for p in points.dropFirst() { line.line(to: pt(p)) }
+        let fill = line.copy() as! NSBezierPath
+        fill.line(to: NSPoint(x: pt(points.last!).x, y: plot.maxY))
+        fill.line(to: NSPoint(x: pt(points[0]).x, y: plot.maxY))
+        fill.close()
+        NSColor.controlAccentColor.withAlphaComponent(0.14).setFill()
+        fill.fill()
+        NSColor.controlAccentColor.setStroke()
+        line.lineWidth = 1.8
+        line.lineJoinStyle = .round
+        line.stroke()
+        let last = pt(points.last!)
+        NSColor.controlAccentColor.setFill()
+        NSBezierPath(ovalIn: NSRect(x: last.x - 3, y: last.y - 3, width: 6, height: 6)).fill()
+        let df = DateFormatter()
+        df.dateFormat = t1 - t0 < 2 * 86400 ? "HH:mm" : "d MMM"
+        let a = NSAttributedString(string: df.string(from: Date(timeIntervalSince1970: t0)), attributes: attrs)
+        let b = NSAttributedString(string: df.string(from: Date(timeIntervalSince1970: t1)), attributes: attrs)
+        a.draw(at: NSPoint(x: plot.minX, y: plot.maxY + 4))
+        b.draw(at: NSPoint(x: plot.maxX - b.size().width, y: plot.maxY + 4))
     }
 }

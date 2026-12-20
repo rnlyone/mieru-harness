@@ -17,6 +17,10 @@ final class TranscriptView: NSView {
     /// Message actions.
     var onFeedback: ((Item, String) -> Void)?
     var onFork: ((Item) -> Void)?
+    /// Rewind actions: Retry a reply, Edit or Rewind to a message of the user's.
+    var onRetry: ((Item) -> Void)?
+    var onEdit: ((Item) -> Void)?
+    var onRewind: ((Item) -> Void)?
     /// Pins the message as a chapter (or unpins it): chapters list in the Info panel.
     var onPinChapter: ((Item) -> Void)?
     var chapterSeqs: Set<Int> = []
@@ -423,10 +427,14 @@ final class RowView: NSView {
         let pinned = owner?.chapterSeqs.contains(it.seq) ?? false
         let pinButton = ActionButton("", symbol: pinned ? "bookmark.fill" : "bookmark", size: 11) { [weak self] in self?.owner?.onPinChapter?(it) }
         pinButton.toolTip = pinned ? "Unpin chapter" : "Pin as a chapter"
+        let edit = ActionButton("", symbol: "pencil", size: 11) { [weak self] in self?.owner?.onEdit?(it) }
+        edit.toolTip = "Edit and send again"
+        let rewind = ActionButton("", symbol: "arrow.uturn.backward", size: 11) { [weak self] in self?.owner?.onRewind?(it) }
+        rewind.toolTip = "Rewind: remove this message and what came after"
         var meta: [NSView] = []
         if it.time > 0 { meta.append(makeLabel(relativeTime(it.time) == "now" ? "just now" : relativeTime(it.time) + " ago", size: 11.5, color: Theme.inkSoft)) }
-        meta += [copy, fork, pinButton]
-        column.addArrangedSubview(hstack(meta, spacing: 8))
+        meta += [copy, edit, rewind, fork, pinButton]
+        column.addArrangedSubview(hstack(meta, spacing: 2))
         column.translatesAutoresizingMaskIntoConstraints = false
         addSubview(column)
         NSLayoutConstraint.activate([
@@ -437,6 +445,8 @@ final class RowView: NSView {
         ])
         bubble?.menu = makeMenu([
             ClosureMenuItem("Copy", symbol: "doc.on.doc") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(it.text, forType: .string) },
+            ClosureMenuItem("Edit…", symbol: "pencil") { [weak self] in self?.owner?.onEdit?(it) },
+            ClosureMenuItem("Rewind to Here", symbol: "arrow.uturn.backward") { [weak self] in self?.owner?.onRewind?(it) },
             ClosureMenuItem("Fork from Here", symbol: "arrow.triangle.branch") { [weak self] in self?.owner?.onFork?(it) },
             ClosureMenuItem(pinned ? "Unpin Chapter" : "Pin as a Chapter", symbol: "bookmark") { [weak self] in self?.owner?.onPinChapter?(it) },
         ])
@@ -486,7 +496,9 @@ final class RowView: NSView {
             let pinned = owner?.chapterSeqs.contains(it.seq) ?? false
             let pinButton = ActionButton("", symbol: pinned ? "bookmark.fill" : "bookmark", size: 11) { [weak self] in self?.owner?.onPinChapter?(it) }
             pinButton.toolTip = pinned ? "Unpin chapter" : "Pin as a chapter"
-            stack.addArrangedSubview(hstack([copy, up, down, fork, pinButton], spacing: 12))
+            let retry = ActionButton("", symbol: "arrow.clockwise", size: 11) { [weak self] in self?.owner?.onRetry?(it) }
+            retry.toolTip = "Retry: ask for this reply again"
+            stack.addArrangedSubview(hstack([copy, retry, up, down, fork, pinButton], spacing: 2))
         }
         pin(stack, in: self)
     }
@@ -509,14 +521,14 @@ final class RowView: NSView {
                 path = owner?.resolvePath?(path) ?? path
                 attrs[.link] = URL(fileURLWithPath: path) as Any
             }
-            attrs[.foregroundColor] = NSColor.linkColor
+            for (k, v) in LinkField.style { attrs[k] = v }
             m.replaceCharacters(in: match.range, with: NSAttributedString(string: label, attributes: attrs))
         }
         let bare = try! NSRegularExpression(pattern: "https?://[^\\s<>()\\[\\]\"'`]+[^\\s<>()\\[\\]\"'`.,;:!?]")
         for match in bare.matches(in: m.string, range: NSRange(location: 0, length: m.length)) {
             guard m.attribute(.link, at: match.range.location, effectiveRange: nil) == nil,
                   let u = URL(string: (m.string as NSString).substring(with: match.range)) else { continue }
-            m.addAttributes([.link: u, .foregroundColor: NSColor.linkColor], range: match.range)
+            m.addAttributes(LinkField.style.merging([.link: u]) { a, _ in a }, range: match.range)
         }
         let f = selectable(m)
         return f

@@ -68,6 +68,8 @@ enum Keys {
     static func all() -> [String: String] {
         var out: [String: String] = [:]
         for name in AnteCatalog.keyNames { if let v = get(name) { out[name] = v } }
+        // Tokens of MCP servers Mieru signed in to (McpAuth), filled into their headers by Ante.
+        for (k, v) in load() where k.hasPrefix("MIERU_MCP_") { out[k] = v }
         return out
     }
 }
@@ -306,6 +308,13 @@ final class AnteTranslator {
             return a.map { x -> String in (x as? J)?.str("text") ?? resultText(x) }.joined(separator: "\n")
         }
         guard let j = v as? J else { return jsonText(v, pretty: true) }
+        // A subagent's result: its report, with what it took.
+        if let report = j.str("report") {
+            var meta: [String] = []
+            if let n = j.int("tool_use_count") { meta.append(n == 1 ? "1 tool use" : "\(n) tool uses") }
+            if let ms = j.num("total_duration_ms") { meta.append(ms >= 60000 ? String(format: "%.1f min", ms / 60000) : String(format: "%.0f s", ms / 1000)) }
+            return (meta.isEmpty ? "" : "_" + meta.joined(separator: " · ") + "_\n\n") + report
+        }
         if j["stdout"] != nil || j["stderr"] != nil || j["exit_code"] != nil {
             var parts: [String] = []
             if let o = j.str("stdout"), !o.isEmpty { parts.append(o) }

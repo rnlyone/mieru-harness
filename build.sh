@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-APP="Mieru.app"
+APP="${APP:-Mieru.app}"
 EXE="Mieru"
 
 rm -rf "$APP" build
@@ -52,6 +52,28 @@ mkdir -p "$APP/Contents/Resources/ante"
 lipo -create -output "$APP/Contents/Resources/ante/ante" build/ante-arm64/ante build/ante-x86_64/ante
 cp third_party/ante-LICENSE "$APP/Contents/Resources/ante/LICENSE"   # Apache 2.0 asks for it
 echo "  bundled $("$APP/Contents/Resources/ante/ante" --version)"
+
+# mieru-kit (kit/, Rust): spreadsheets and Markdown for the Browser tab. Without cargo the
+# app still builds; the Browser tab then falls back to Mieru's own simpler readers.
+if command -v cargo >/dev/null 2>&1; then
+    echo "== building mieru-kit =="
+    export MACOSX_DEPLOYMENT_TARGET=11.0
+    KITS=()
+    for T in aarch64-apple-darwin x86_64-apple-darwin; do
+        if cargo build --manifest-path kit/Cargo.toml --release --target "$T" --target-dir build/kit 2>build/kit-$T.err; then
+            KITS+=("build/kit/$T/release/mieru-kit")
+        else
+            echo "  mieru-kit for $T failed:"; tail -5 "build/kit-$T.err" || true
+        fi
+    done
+    if [ ${#KITS[@]} -gt 0 ]; then
+        mkdir -p "$APP/Contents/Resources/kit"
+        lipo -create -output "$APP/Contents/Resources/kit/mieru-kit" "${KITS[@]}"
+        echo "  bundled mieru-kit ($(lipo -archs "$APP/Contents/Resources/kit/mieru-kit"))"
+    fi
+else
+    echo "== mieru-kit skipped (no cargo) =="
+fi
 
 echo "== ad-hoc signing =="
 codesign --force --deep --sign - "$APP"

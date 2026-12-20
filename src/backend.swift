@@ -113,7 +113,43 @@ final class Backend {
         writeMCPConfig()
         _ = compat   // catalog.json before anything reads the catalog
         refreshSignIns()
+        extensionWatch = ExtensionWatch(backend: self)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in self?.startBalanceWatch() }
+        // MCP tokens that run out soon are renewed; sessions pick the new one up on reload.
+        tokenTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            DispatchQueue.global(qos: .utility).async {
+                guard McpAuth.refreshDue() else { return }
+                DispatchQueue.main.async { self?.hosts.values.forEach { $0.reloadExtensions(added: []) } }
+            }
+        }
     }
+    private var tokenTimer: Timer?
+
+    /// A remote MCP server just added that answers 401: sign in to it in the browser.
+    func signInIfNeeded(_ names: [String]) {
+        let s = AnteSettings.read()
+        var all: J = (JSONFile.read(AnteEngine.home() + "/mcp.json") as? J)?.obj("mcpServers") ?? [:]
+        for (k, v) in s.obj("mcp_servers") ?? [:] { all[k] = v }
+        for n in names {
+            guard let c = all.obj(n), let url = c.str("url"), c.obj("headers")?.str("Authorization") == nil, !McpAuth.isSignedIn(n) else { continue }
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                guard McpAuth.needsSignIn(url) else { return }
+                DispatchQueue.main.async {
+                    self?.hosts.values.forEach { $0.say("\(n) needs a sign-in: Mieru opened it in your browser. Come back here when it says you're signed in.") }
+                    McpAuth.signIn(n, url: url) { r in
+                        let text: String
+                        switch r {
+                        case .success: text = "Signed in to \(n). Its tools are ready in this session."
+                        case .failure(let f): text = "Could not sign in to \(n): \(f.message) Try again from Session > Plugins."
+                        }
+                        self?.hosts.values.forEach { $0.say(text) }
+                    }
+                }
+            }
+        }
+    }
+
+    private var extensionWatch: ExtensionWatch?
 
     private func save() {
         JSONFile.write(data + "/workspaces.json", ["items": workspaces, "archived": archived, "pinned": pinned,
@@ -373,6 +409,15 @@ final class Backend {
             ok([:] as J)
         case "session/page":
             ok(["records": [] as [J], "hasMore": false] as J)
+        case "session/rewind":
+            guard let h = needHost(req.str("sessionId")) else { return }
+            switch h.rewind(toSeq: req.int("atSeq") ?? Int.max) {
+            case .success(let t): ok(["text": t] as J)
+            case .failure(let e): done(.failure(e))
+            }
+        case "session/contextReport":
+            hosts[req.str("sessionId") ?? ""]?.reportContext()
+            ok([:] as J)
         case "session/modelCatalog":
             ok(modelCatalog())
         case "session/pinChapter":
@@ -597,6 +642,9 @@ final class Backend {
     func providerConfigured(_ p: J) -> Bool {
         if let k = AnteCatalog.keyName(p), Keys.get(k) != nil { return true }
         if let o = AnteCatalog.oauthProfile(p), signedIn.contains(o) { return true }
+        // A provider added without a key (Ollama, LM Studio): it is there to be used.
+        if AnteCatalog.keyName(p) == nil, AnteCatalog.oauthProfile(p) == nil, let id = p.str("id"),
+           CatalogFile.read().obj("providers")?[id] != nil, p.str("base_url") != nil { return true }
         return false
     }
 
@@ -732,20 +780,53 @@ final class Backend {
         guard let url = URL(string: base.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/user/balance") else { return }
         var r = URLRequest(url: url, timeoutInterval: 15)
         r.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
-        URLSession.shared.dataTask(with: r) { d, resp, err in
+        URLSession.shared.dataTask(with: r) { [weak self] d, resp, err in
             DispatchQueue.main.async {
                 guard let d = d, (resp as? HTTPURLResponse)?.statusCode == 200, let j = try? JSONSerialization.jsonObject(with: d) as? J else {
                     done(.failure(APIError(code: "balance-failed", message: err?.localizedDescription ?? "DeepSeek did not return a balance.")))
                     return
                 }
-                var out: J = [:]
-                for b in j.objs("balance_infos") {
-                    out["DeepSeek " + (b.str("currency") ?? "")] = (b.str("total_balance") ?? "\(b["total_balance"] ?? "")")
+                func num(_ v: Any?) -> Double { (v as? Double) ?? Double((v as? String) ?? "") ?? 0 }
+                let balances: [J] = j.objs("balance_infos").map { b in
+                    ["currency": b.str("currency") ?? "", "total": num(b["total_balance"]),
+                     "granted": num(b["granted_balance"]), "toppedUp": num(b["topped_up_balance"])] as J
                 }
-                done(.success(out.isEmpty ? j : out))
+                let history = self?.recordBalance(balances) ?? []
+                done(.success(["available": j["is_available"] as? Bool ?? true, "balances": balances, "history": history] as J))
             }
         }.resume()
     }
+
+    /// Each reading, kept for the balance chart in Settings: one point per currency at most
+    /// every ten minutes, the last 90 days.
+    private func recordBalance(_ balances: [J]) -> [J] {
+        let path = data + "/balance-history.json"
+        var all = (JSONFile.read(path) as? [J]) ?? []
+        let now = Date().timeIntervalSince1970
+        for b in balances {
+            let cur = b.str("currency") ?? ""
+            let total = b.num("total") ?? 0
+            if let i = all.lastIndex(where: { $0.str("c") == cur }), now - (all[i].num("t") ?? 0) < 600 {
+                all[i] = ["t": now, "c": cur, "v": total]
+            } else {
+                all.append(["t": now, "c": cur, "v": total])
+            }
+        }
+        all.removeAll { now - ($0.num("t") ?? 0) > 90 * 86400 }
+        JSONFile.write(path, all)
+        return all
+    }
+
+    /// Reads the balance every hour while Mieru runs, so the chart has points between visits.
+    func startBalanceWatch() {
+        balanceTimer?.invalidate()
+        guard Keys.get("DEEPSEEK_API_KEY") != nil else { return }
+        deepSeekBalance { _ in }
+        balanceTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
+            self?.deepSeekBalance { _ in }
+        }
+    }
+    private var balanceTimer: Timer?
 
     // -- the Mieru MCP server Ante starts for every session --------------------------------------
 
@@ -930,14 +1011,26 @@ final class SessionHost {
             if name.hasPrefix("mcp__mieru__schedule") { self?.backend.schedules.reload() }
         }
         translator.onContextReport = { [weak self] r in
+            guard let self = self else { return }
             var b: J = [:]
             for (k, label) in [("system_prompt_tokens", "systemPrompt"), ("system_tools_tokens", "tools"), ("mcp_tools_tokens", "mcpTools"),
                                ("memory_tokens", "memory"), ("skills_tokens", "skills"), ("messages_tokens", "messages")] {
                 if let n = r.num(k) { b[label] = n }
             }
-            self?.set("contextBreakdown", b)
             let used = r.num("used_tokens") ?? 0, limit = r.num("limit_tokens") ?? 0
-            self?.notice("Context: \(formatTokens(used)) of \(formatTokens(limit)) used. " +
+            // The context popover under the message box reads this; /context also says it.
+            var full = b
+            full["used"] = used
+            full["limit"] = limit
+            if let n = r.num("compact_buffer_tokens") { full["compactBuffer"] = n }
+            full["skillCount"] = self.translator.extensions.objs("skills").count
+            full["mcpServers"] = self.translator.extensions.objs("mcp_servers").map { $0.str("name") ?? "" }
+            full["subagents"] = self.translator.extensions.objs("subagents").count
+            full["at"] = nowMs()
+            self.set("contextBreakdown", full)
+            guard self.contextNotice else { return }
+            self.contextNotice = false
+            self.notice("Context: \(formatTokens(used)) of \(formatTokens(limit)) used. " +
                          b.sorted { $0.key < $1.key }.map { "\(humanize($0.key)) \(formatTokens(($0.value as? NSNumber)?.doubleValue ?? 0))" }.joined(separator: ", "), error: false)
         }
     }
@@ -1032,7 +1125,13 @@ final class SessionHost {
     You are running inside Mieru, a macOS app. When you create or change files the user should look at \
     (documents, PDFs, images, spreadsheets, slides, reports, archives), call mcp__mieru__present_files \
     with their absolute paths at the end of your turn, so they appear as cards the user can open. \
-    To run something later or on a schedule, use mcp__mieru__schedule_create.
+    To run something later or on a schedule, use mcp__mieru__schedule_create. \
+    The user works in Mieru's window, not in a terminal: never tell them to run `ante` commands, open a \
+    terminal, or start a new session to use something. Skills and MCP servers you add are reloaded by \
+    Mieru within seconds and work in this same session; say they are ready. Point to Mieru's own controls \
+    instead: the / menu for skills and commands, Session > Plugins for plugins and MCP servers (Mieru \
+    handles their sign-in), Settings for providers and API keys. When a remote MCP server needs OAuth \
+    sign-in, ask the user to add it from Session > Plugins rather than starting a sign-in flow yourself.
     """
 
     /// A new session: StartSession, then the id Ante gives it.
@@ -1183,8 +1282,17 @@ final class SessionHost {
     }
 
     func cancel() {
-        guard engine != nil else { return }
-        if running || approvals != nil || question != nil { send("Interrupt") }
+        guard let e = engine else { return }
+        guard running || approvals != nil || question != nil else { return }
+        send("Interrupt")
+        // A step that ignores the interrupt (a command that never returns) is ended with its
+        // process: the turn closes as stopped, and the session resumes on the next message.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            guard let self = self, self.engine === e, self.translator.running else { return }
+            self.translator.abandon("Stopped.")
+            self.terminate()
+            if !self.id.isEmpty { self.backend.sessionChanged(self.id, running: false) }
+        }
     }
 
     private func turnEnded(_ reason: J) {
@@ -1202,8 +1310,34 @@ final class SessionHost {
             publishQueue()
             run(next.str("text") ?? "")
         }
-        scheduleIdleStop()
+        if reloadPending { DispatchQueue.main.async { [weak self] in self?.reloadExtensions(added: []) } }
+        else { scheduleIdleStop() }
     }
+
+    /// Skills or MCP servers changed on disk (Plugins, or the agent itself installed one):
+    /// Ante reads them when its process starts, so an idle session's process is restarted
+    /// at once and a busy one's after its turn. The conversation goes on in the same session.
+    private var reloadPending = false
+    func reloadExtensions(added: [String]) {
+        guard engine != nil, !id.isEmpty else { return }
+        if running || approvals != nil || question != nil || !waiting.isEmpty {
+            reloadPending = true
+            if !added.isEmpty { pendingAdded += added }
+            return
+        }
+        reloadPending = false
+        let names = pendingAdded + added
+        pendingAdded = []
+        terminate()
+        ensureEngine {}
+        if !names.isEmpty {
+            notice("Ready in this session: " + names.joined(separator: ", ") + ".", error: false)
+        }
+    }
+    private var pendingAdded: [String] = []
+
+    /// A notice in this session's transcript, for live sessions only.
+    func say(_ text: String) { if engine != nil, !id.isEmpty { notice(text, error: false) } }
 
     /// No present_files this turn: files the reply names, made or changed during the turn, become cards.
     private func presentFallback() {
@@ -1374,6 +1508,21 @@ final class SessionHost {
         done(.success(["sessionId": nid] as J))
     }
 
+    /// Rewinds to just before the user message at `seq` (or the last one before it, for a
+    /// reply's seq): that message and everything after it go. Answers with its text, for
+    /// Edit (back into the box), Retry (sent again) and Rewind.
+    func rewind(toSeq s: Int) -> Result<String, APIError> {
+        guard !running else { return .failure(APIError(code: "busy", message: "Wait for the turn to finish, or stop it.")) }
+        loadHistory()
+        guard let rec = records.last(where: { ($0.int("seq") ?? 0) <= s && $0.str("type") == "user/message" }),
+              let turn = rec.obj("data")?.str("turnId") else {
+            return .failure(APIError(code: "not-found", message: "There is no message to go back to."))
+        }
+        let text = rec.obj("data")?.objs("content").compactMap { $0.str("text") }.joined(separator: "\n") ?? ""
+        ensureEngine { [weak self] in self?.send(["RewindSession": ["to": turn] as J]) }
+        return .success(text)
+    }
+
     private func rewindLast() -> String? {
         guard !running else { return "Wait for the turn to finish." }
         loadHistory()
@@ -1417,6 +1566,13 @@ final class SessionHost {
 
     // -- slash commands --------------------------------------------------------------------------------
 
+    /// /context posts its numbers as a notice; the popover asks quietly.
+    private var contextNotice = false
+    func reportContext() {
+        guard !blank || !records.isEmpty || engine != nil else { return }
+        ensureEngine { [weak self] in self?.send("ContextReport") }
+    }
+
     func command(_ line: String, _ done: @escaping (Result<Any, APIError>) -> Void) {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
         let parts = trimmed.dropFirst().split(separator: " ", maxSplits: 1).map(String.init)
@@ -1429,6 +1585,7 @@ final class SessionHost {
             ensureEngine { [weak self] in self?.send(["Compact": rest.isEmpty ? [:] as J : ["instructions": rest] as J]) }
             text("")
         case "context":
+            contextNotice = true
             ensureEngine { [weak self] in self?.send("ContextReport") }
             text("")
         case "goal":
@@ -1458,5 +1615,77 @@ final class SessionHost {
             ensureEngine { [weak self] in self?.send(["SlashCommand": ["name": name, "args": rest] as J]) }
             text("")
         }
+    }
+}
+
+/// Polls the places Ante reads skills and MCP servers from, every two seconds; a change
+/// reloads the live sessions. Polling a few small folders is cheaper than it sounds, and
+/// works for folders that do not exist yet.
+final class ExtensionWatch {
+    private weak var backend: Backend?
+    private var timer: Timer?
+    private var last: [String: Double] = [:]
+    private var lastNames: Set<String> = []
+    private var lastPlaces: Set<String> = []
+
+    init(backend: Backend) {
+        self.backend = backend
+        (last, lastNames) = scan()
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.tick() }
+        timer?.tolerance = 0.5
+    }
+
+    private func places() -> [String] {
+        let home = NSHomeDirectory(), ante = AnteEngine.home()
+        var p = [ante + "/settings.json", ante + "/mcp.json", ante + "/skills", home + "/.agents/skills", home + "/.claude/skills"]
+        for c in Set(backend?.hosts.values.map { $0.cwd } ?? []) {
+            p += [c + "/.ante/settings.json", c + "/.ante/mcp.json", c + "/.ante/skills", c + "/.claude/skills", c + "/.agents/skills", c + "/.mcp.json"]
+        }
+        return p
+    }
+
+    /// Modification times of the files and of each skill folder's SKILL.md; and the names
+    /// found (skill folders, MCP server keys), to say what is new.
+    private func scan() -> ([String: Double], Set<String>) {
+        let fm = FileManager.default
+        var stamps: [String: Double] = [:]
+        var names: Set<String> = []
+        func mtime(_ p: String) -> Double? { (try? fm.attributesOfItem(atPath: p)[.modificationDate] as? Date)?.timeIntervalSince1970 }
+        for p in places() {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: p, isDirectory: &isDir) else { continue }
+            if isDir.boolValue {
+                stamps[p] = mtime(p)
+                for n in (try? fm.contentsOfDirectory(atPath: p)) ?? [] where !n.hasPrefix(".") {
+                    let md = p + "/" + n + "/SKILL.md"
+                    if let t = mtime(md) { stamps[md] = t; names.insert("skill /" + n) }
+                }
+            } else {
+                stamps[p] = mtime(p)
+                if let j = JSONFile.read(p) as? J {
+                    for key in ["mcp_servers", "mcpServers"] { for k in (j.obj(key) ?? [:]).keys where k != "mieru" { names.insert("MCP server " + k) } }
+                }
+            }
+        }
+        return (stamps, names)
+    }
+
+    private func tick() {
+        let watched = Set(places())
+        let (now, names) = scan()
+        // A session opened in another folder adds places to watch: a new baseline, not a change.
+        if watched != lastPlaces {
+            lastPlaces = watched
+            last = now
+            lastNames = names
+            return
+        }
+        guard now != last else { return }
+        let added = names.subtracting(lastNames).sorted()
+        last = now
+        lastNames = names
+        let servers = added.filter { $0.hasPrefix("MCP server ") }.map { String($0.dropFirst(11)) }
+        if !servers.isEmpty { backend?.signInIfNeeded(servers) }
+        for h in backend?.hosts.values ?? [:].values { h.reloadExtensions(added: added) }
     }
 }

@@ -285,3 +285,7 @@ footer { position: relative; }
 @media (prefers-reduced-motion: reduce) {
   .js .metric .track i { width: max(var(--w), 3px); transition: none; }
 }
+
+/* the other builds under a download button */
+.alt { margin: 8px 0 0; font-size: 12px; color: var(--soft, #667); }
+.alt a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }

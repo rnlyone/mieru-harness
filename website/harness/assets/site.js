@@ -15,17 +15,59 @@
   /* ---------- release info: everything comes from the feed ---------- */
   const mb = n => Math.round(n / 1e6) + " MB";
   const pretty = v => v.replace(/-preview\.(\d+(?:\.\d+)*)$/, " Preview $1");
-  fetch(FEED, { cache: "no-cache" }).then(r => r.json()).then(({ latest: L }) => {
-    const key = "macos-universal", url = L.downloads[key], file = url.split("/").pop();
+  // Which chip this Mac has, so nobody downloads the wrong build. Chromium says so
+  // outright; Safari and Firefox always claim "Intel" in the user agent, so the GPU tells:
+  // Apple silicon GPUs decode ASTC textures, Intel and AMD Mac GPUs don't.
+  async function chip() {
+    if (!/Macintosh|Mac OS X/.test(navigator.userAgent)) return null;
+    try {
+      const h = navigator.userAgentData && await navigator.userAgentData.getHighEntropyValues(["architecture"]);
+      if (h && h.architecture === "arm") return "arm64";
+      if (h && h.architecture === "x86") return "x64";
+    } catch (_) {}
+    try {
+      const gl = document.createElement("canvas").getContext("webgl");
+      if (!gl) return null;
+      const info = gl.getExtension("WEBGL_debug_renderer_info");
+      const gpu = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : "";
+      if (/Apple M\d/i.test(gpu)) return "arm64";
+      if (/Intel|AMD|Radeon|NVIDIA/i.test(gpu)) return "x64";
+      return gl.getExtension("WEBGL_compressed_texture_astc") ? "arm64" : "x64";
+    } catch (_) { return null; }
+  }
+
+  Promise.all([fetch(FEED, { cache: "no-cache" }).then(r => r.json()), chip()]).then(([{ latest: L }, mine]) => {
+    const has = k => L.downloads && L.downloads[k];
+    const key = mine && has("macos-" + mine) ? "macos-" + mine : "macos-universal";
+    const url = L.downloads[key], file = url.split("/").pop();
+    const label = k => T["chip_" + k.replace("macos-", "")] || k;
     $$("[data-dmg]").forEach(a => a.href = url);
-    $$("[data-dl-text]").forEach(e => e.textContent = fill(T.download, { v: pretty(L.version) }));
+    $$("[data-dl-text]").forEach(e => e.textContent = key === "macos-universal"
+      ? fill(T.download, { v: pretty(L.version) })
+      : fill(T.dl_for, { chip: label(key) }) + " · " + pretty(L.version));
+    $$("[data-arch]").forEach(e => e.textContent = key === "macos-universal" ? T.universal : label(key));
+    // The other builds, one click away, under each download button.
+    const others = ["macos-arm64", "macos-x64", "macos-universal"].filter(k => k !== key && has(k));
+    if (others.length) $$(".actions").forEach(box => {
+      if (!box.querySelector("[data-dmg]") || box.nextElementSibling?.classList.contains("alt")) return;
+      const p = document.createElement("p");
+      p.className = "alt mono";
+      p.append(T.other_builds + " ");
+      others.forEach((k, i) => {
+        const a = Object.assign(document.createElement("a"), { href: L.downloads[k], textContent: label(k) });
+        if (L.size && L.size[k]) a.title = mb(L.size[k]);
+        if (i) p.append(" · ");
+        p.append(a);
+      });
+      box.after(p);
+    });
     $$("[data-version]").forEach(e => e.textContent = pretty(L.version));
     $$("[data-version-label]").forEach(e => e.textContent = fill(T.version, { v: pretty(L.version) }));
     const size = L.size && L.size[key];
     if (size) $$("[data-size]").forEach(e => e.textContent = mb(size));
     const min = fill(T.min, { m: (L.minMacOS || "11").replace(/\.0$/, "") });
     $$("[data-min]").forEach(e => e.textContent = min);
-    $$("[data-meta]").forEach(e => e.textContent = [min, T.universal, size && mb(size)].filter(Boolean).join(" · "));
+    $$("[data-meta]").forEach(e => e.textContent = [min, key === "macos-universal" ? T.universal : fill(T.chip_note, { chip: label(key) }), size && mb(size)].filter(Boolean).join(" · "));
     // Notes come from the page's own release history; the feed's notes are Indonesian,
     // so a version the history does not know yet shows them only on the Indonesian page.
     const notes = T.notes[L.version] || (T.feedNotes && L.notes ? [L.notes.replace(/^Mieru [\d.]+:\s*/, "")] : null);

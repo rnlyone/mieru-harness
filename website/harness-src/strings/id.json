@@ -288,5 +288,11 @@
       "Instruksi dan daftar alat yang dikirim di awal giliran. Makin sedikit yang dikirim, makin sedikit token yang dibayar."
     ]
   ],
-  "pf_method": "Diukur pada Desember 2026 di Mac Apple M1 dengan memori 8 GB, macOS 26.2. Kedua engine menjawab tiruan DeepSeek lokal yang sama, dengan jawaban dan jeda yang sama, jadi kecepatan jaringan dan model tidak ikut terhitung. Setiap angka adalah median dari lima kali percobaan."
+  "pf_method": "Diukur pada Desember 2026 di Mac Apple M1 dengan memori 8 GB, macOS 26.2. Kedua engine menjawab tiruan DeepSeek lokal yang sama, dengan jawaban dan jeda yang sama, jadi kecepatan jaringan dan model tidak ikut terhitung. Setiap angka adalah median dari lima kali percobaan.",
+  "chip_arm64": "Apple silicon",
+  "chip_x64": "Intel",
+  "dl_for": "Unduh untuk {chip}",
+  "other_builds": "Mac lain:",
+  "chip_universal": "Universal",
+  "chip_note": "Dipilih untuk Mac ini ({chip})."
 }

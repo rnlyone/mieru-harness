@@ -17,6 +17,11 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private let statusText = makeLabel("", size: 11.5, color: Theme.inkSoft)
     private let spinner = NSProgressIndicator()
     private let usageText = makeLabel("", size: 11.5, color: Theme.inkSoft)
+    private let contextMeter = ContextMeter()
+    private lazy var footerFolder = ActionButton("Folder", symbol: "folder", size: 11.5) { [weak self] in self?.folderClicked() }
+    private let footerBranch = ActionButton("main", symbol: "arrow.triangle.branch", size: 11.5) {}
+    private var contextPopover: NSPopover?
+    private let contextView = ContextPopoverView()
     private var rightPanel: GlassPanel!
     private var sidePanel: SolidPanel!
     private var backdrop: NSView!
@@ -101,7 +106,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         }
 
         backdrop = back
-        let side = SolidPanel(radius: 16)
+        let side = SolidPanel(radius: 0)
         sidePanel = side
         side.translatesAutoresizingMaskIntoConstraints = false
         pin(sidebar, in: side.content)
@@ -168,6 +173,15 @@ final class MainWindow: NSObject, NSWindowDelegate {
         transcript.empty.addArrangedSubview(helloSub)
         transcript.onFeedback = { [weak self] it, rating in self?.giveFeedback(it, rating) }
         transcript.onFork = { [weak self] it in self?.fork(atSeq: it.seq) }
+        transcript.onRetry = { [weak self] it in self?.rewind(it, then: .resend) }
+        transcript.onRewind = { [weak self] it in self?.rewind(it, then: .intoBox) }
+        transcript.onEdit = { [weak self] it in
+            guard let self = self else { return }
+            prompt("Edit message", value: it.text, in: self.window) { [weak self] text in
+                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                self?.rewind(it, then: .send(text))
+            }
+        }
         transcript.onPinChapter = { [weak self] it in self?.pinChapter(it) }
         transcript.onOpenPath = { [weak self] p in self?.openPath(p) }
         transcript.resolvePath = { [weak self] p in
@@ -181,7 +195,21 @@ final class MainWindow: NSObject, NSWindowDelegate {
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
-        let footer = hstack([spinner, statusText, NSView(), usageText], spacing: 6)
+        // Under the message box, one clean line: access mode, preset, folder and branch on the
+        // left; status and the context meter on the right.
+        footerFolder.toolTip = "The folder this session works in"
+        footerBranch.toolTip = "Git branch"
+        footerBranch.isHidden = true
+        contextMeter.target = self
+        contextMeter.action = #selector(showContext)
+        for p in [composer.access, composer.preset] {
+            p.isBordered = false
+            p.font = .systemFont(ofSize: 11.5, weight: .medium)
+            p.contentTintColor = Theme.inkSoft
+            p.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(280), for: .horizontal)
+        }
+        for v in [footerFolder, footerBranch] as [NSView] { v.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(240), for: .horizontal) }
+        let footer = hstack([composer.access, composer.preset, footerFolder, footerBranch, spinner, statusText, NSView(), contextMeter], spacing: 4)
         statusText.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         main.addSubview(footer)
         main.addSubview(composer)
@@ -239,7 +267,16 @@ final class MainWindow: NSObject, NSWindowDelegate {
         sideWidth = side.widthAnchor.constraint(equalToConstant: sw)
         rightOn = back.trailingAnchor.constraint(equalTo: rightPanel.trailingAnchor, constant: MainWindow.edge)
         rightOff = rightPanel.leadingAnchor.constraint(equalTo: back.trailingAnchor, constant: 4)
-        sideOn = side.leadingAnchor.constraint(equalTo: back.leadingAnchor, constant: MainWindow.edge)
+        sideOn = side.leadingAnchor.constraint(equalTo: back.leadingAnchor)
+        rightTop = rightPanel.topAnchor.constraint(equalTo: back.topAnchor, constant: MainWindow.edge)
+        rightBottom = back.bottomAnchor.constraint(equalTo: rightPanel.bottomAnchor, constant: MainWindow.edge)
+        rightRule.translatesAutoresizingMaskIntoConstraints = false
+        rightRule.wantsLayer = true
+        back.addSubview(rightRule)
+        applyPanelStyle()
+        NotificationCenter.default.addObserver(forName: MainWindow.panelStyleChanged, object: nil, queue: .main) { [weak self] _ in
+            self?.applyPanelStyle()
+        }
         sideOff = back.leadingAnchor.constraint(equalTo: side.trailingAnchor, constant: 4)
         rightPanel.isHidden = !rightShown
         side.isHidden = !sideShown
@@ -257,13 +294,17 @@ final class MainWindow: NSObject, NSWindowDelegate {
         let e = MainWindow.edge
         headerClear = header.leadingAnchor.constraint(greaterThanOrEqualTo: back.leadingAnchor, constant: 84)
         NSLayoutConstraint.activate([
-            side.topAnchor.constraint(equalTo: back.topAnchor, constant: e),
-            rightPanel.topAnchor.constraint(equalTo: back.topAnchor, constant: e),
+            side.topAnchor.constraint(equalTo: back.topAnchor),
+            rightTop,
+            rightRule.topAnchor.constraint(equalTo: back.topAnchor),
+            rightRule.bottomAnchor.constraint(equalTo: back.bottomAnchor),
+            rightRule.widthAnchor.constraint(equalToConstant: 1),
+            rightRule.trailingAnchor.constraint(equalTo: rightPanel.leadingAnchor, constant: -e / 2 + 1),
             main.topAnchor.constraint(equalTo: back.topAnchor, constant: e),
             headerClear,
             sideShown ? sideOn : sideOff, sideWidth, rightShown ? rightOn : rightOff, rightWidth,
-            side.bottomAnchor.constraint(equalTo: back.bottomAnchor, constant: -e),
-            rightPanel.bottomAnchor.constraint(equalTo: back.bottomAnchor, constant: -e),
+            side.bottomAnchor.constraint(equalTo: back.bottomAnchor),
+            rightBottom,
             main.leadingAnchor.constraint(equalTo: side.trailingAnchor, constant: e),
             main.trailingAnchor.constraint(equalTo: rightPanel.leadingAnchor, constant: -e),
             sideHandle.centerXAnchor.constraint(equalTo: side.trailingAnchor, constant: e / 2),
@@ -275,7 +316,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
             rightHandle.bottomAnchor.constraint(equalTo: rightPanel.bottomAnchor, constant: -12),
             rightHandle.widthAnchor.constraint(equalToConstant: 10),
             main.bottomAnchor.constraint(equalTo: back.bottomAnchor, constant: -e),
-            header.centerYAnchor.constraint(equalTo: back.topAnchor, constant: 26),
+            { let c = header.centerYAnchor.constraint(equalTo: back.topAnchor, constant: 26); headerY = c; return c }(),
             header.leadingAnchor.constraint(equalTo: main.leadingAnchor, constant: 12),
             header.trailingAnchor.constraint(equalTo: main.trailingAnchor, constant: -8),
             transcript.topAnchor.constraint(equalTo: back.topAnchor, constant: 52),
@@ -293,15 +334,16 @@ final class MainWindow: NSObject, NSWindowDelegate {
             composer.widthAnchor.constraint(lessThanOrEqualToConstant: 820),
             { let c = composer.widthAnchor.constraint(equalTo: main.widthAnchor, constant: -32); c.priority = NSLayoutConstraint.Priority(490); return c }(),
             composer.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -6),
-            footer.leadingAnchor.constraint(equalTo: main.leadingAnchor, constant: 22),
-            footer.trailingAnchor.constraint(equalTo: main.trailingAnchor, constant: -22),
-            footer.bottomAnchor.constraint(equalTo: main.bottomAnchor, constant: -2),
-            footer.heightAnchor.constraint(equalToConstant: 18),
+            footer.leadingAnchor.constraint(equalTo: composer.leadingAnchor, constant: 4),
+            footer.trailingAnchor.constraint(equalTo: composer.trailingAnchor, constant: -2),
+            footer.bottomAnchor.constraint(equalTo: main.bottomAnchor, constant: -4),
+            footer.heightAnchor.constraint(equalToConstant: 24),
             overlay.centerXAnchor.constraint(equalTo: transcript.centerXAnchor),
             overlay.centerYAnchor.constraint(equalTo: transcript.centerYAnchor),
             overlay.widthAnchor.constraint(lessThanOrEqualTo: transcript.widthAnchor, constant: -80),
         ])
         composer.isHidden = true
+        DispatchQueue.main.async { [weak self] in self?.alignToWindowButtons() }
     }
 
     private var moreMenu: NSMenu?
@@ -454,6 +496,12 @@ final class MainWindow: NSObject, NSWindowDelegate {
         model = m
         m.onChange = { [weak self, weak m] in if self?.model === m { self?.renderSoon() } }
         m.onLive = { [weak self, weak m] in if self?.model === m { self?.renderSoon() } }
+        m.onPresented = { [weak self, weak m] files in if self?.model === m { self?.autoPreview(files) } }
+        m.onNoteWrite = { [weak self, weak m] path, text in if self?.model === m { self?.showNote(path, text) } }
+        m.onNoteDone = { [weak self] path in
+            let root = self?.current().flatMap { self?.workspaces?.workspace(of: $0)?.path } ?? self?.model?.header.str("cwd")
+            NoteBridge.shared.finish(path.hasPrefix("/") ? path : ((root ?? NSHomeDirectory()) as NSString).appendingPathComponent(path))
+        }
         m.onFailure = { [weak self] e in
             if e.code.contains("not-found") {
                 UserDefaults.standard.removeObject(forKey: "lastSession")
@@ -766,6 +814,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
             titleLabel.stringValue = "New Session"
             subtitle.stringValue = ""
             window.title = "New Session"
+            refreshFooter()
             return
         }
         guard let id = currentId else { return }
@@ -777,6 +826,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         if let w = ws { sub.append(w.title.isEmpty ? (w.path as NSString).lastPathComponent : w.title) }
         if let p = presetName(currentPreset()) { sub.append(p) }
         subtitle.stringValue = sub.joined(separator: " · ")
+        refreshFooter()
     }
 
     /// Folders not archived, in the sidebar's order.
@@ -834,9 +884,65 @@ final class MainWindow: NSObject, NSWindowDelegate {
             if input > 0 { parts.append("cache hit \(Int(100 * (u.num("cacheReadTokens") ?? 0) / input))%") }
         }
         if let c = p.get(id, "contextPressure") as? J, let w = c.num("contextWindow"), w > 0 {
-            parts.append("context \(Int(100 * (c.num("pressureTokens") ?? c.num("projectedTokens") ?? 0) / w))%")
-        }
+            contextMeter.fraction = (c.num("pressureTokens") ?? c.num("projectedTokens") ?? 0) / w
+            contextMeter.known = true
+        } else { contextMeter.known = false }
         usageText.stringValue = parts.joined(separator: " · ")
+        contextMeter.toolTipText = parts.isEmpty ? "Context window: what the model sees" : "Context window · " + parts.joined(separator: " · ")
+        if contextPopover?.isShown == true { fillContext() }
+    }
+
+    @objc private func showContext() {
+        if let p = contextPopover, p.isShown { p.close(); return }
+        let p = NSPopover()
+        p.behavior = .transient
+        let vc = NSViewController()
+        vc.view = contextView
+        p.contentViewController = vc
+        contextView.onCompact = { [weak self, weak p] in
+            p?.close()
+            self?.runCommand("/compact", quiet: true)
+        }
+        contextPopover = p
+        fillContext()
+        p.show(relativeTo: contextMeter.bounds, of: contextMeter, preferredEdge: .maxY)
+        if let id = current() { api?.call("session/contextReport", ["sessionId": id]) }
+    }
+
+    private func fillContext() {
+        guard let id = current(), let p = projections else { contextView.show(breakdown: nil, pressure: nil, usage: nil, running: false); fitContext(); return }
+        contextView.show(breakdown: p.get(id, "contextBreakdown") as? J, pressure: p.get(id, "contextPressure") as? J,
+                         usage: p.get(id, "tokenUsage") as? J, running: composer.running)
+        fitContext()
+    }
+    private func fitContext() {
+        contextView.layoutSubtreeIfNeeded()
+        contextPopover?.contentSize = NSSize(width: 340, height: contextView.fittingSize.height)
+    }
+
+    /// The footer's folder: shows it in the Files tab.
+    private func folderClicked() {
+        if draft { pickWorkspace(); return }
+        right.show(.files)
+        if !rightShown { toggleRight(nil) }
+    }
+
+    /// Folder name and git branch on the footer line.
+    private func refreshFooter() {
+        let path = draft ? draftWorkspace.flatMap { workspaces?.workspaces[$0]?.path } : current().flatMap { workspaces?.workspace(of: $0)?.path } ?? model?.header.str("cwd")
+        let name = path.map { ($0 as NSString).lastPathComponent } ?? "Folder"
+        footerFolder.title = " " + name
+        footerFolder.toolTip = path ?? "The folder this session works in"
+        footerFolder.invalidateIntrinsicContentSize()
+        guard let dir = path else { footerBranch.isHidden = true; return }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let b = gitBranch(dir)
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.footerBranch.isHidden = b == nil
+                if let b = b { self.footerBranch.title = " " + b; self.footerBranch.invalidateIntrinsicContentSize() }
+            }
+        }
     }
 
     // -- composer controls ---------------------------------------------------------
@@ -1329,6 +1435,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
         }
         for item in sessionMenu(id).items.dropFirst() { item.menu?.removeItem(item); menu.addItem(item) }
         menu.addItem(.separator())
+        menu.addItem(ClosureMenuItem("Side Chat", symbol: "bubble.left.and.bubble.right") { [weak self] in self?.openSideChat(nil) })
+        menu.addItem(.separator())
         menu.addItem(ClosureMenuItem("Compact Conversation", symbol: "rectangle.compress.vertical") { [weak self] in self?.runCommand("/compact") })
         menu.addItem(ClosureMenuItem("Toggle Plan Mode", symbol: "list.bullet.rectangle") { [weak self] in self?.runCommand("/plan") })
         menu.addItem(ClosureMenuItem("Set Goal…", symbol: "target") { [weak self] in
@@ -1450,8 +1558,68 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     /// Width the main column would get with these panels shown.
     private func mainWidth(side: Bool, right: Bool) -> CGFloat {
-        backdrop.bounds.width - (side ? sideWidth.constant + 2 * MainWindow.edge : 4) - (right ? rightWidth.constant + 2 * MainWindow.edge : 4)
+        backdrop.bounds.width - (side ? sideWidth.constant + MainWindow.edge : 4) - (right ? rightWidth.constant + MainWindow.edge + rightOn.constant : 4)
     }
+
+    static let panelStyleChanged = Notification.Name("MieruPanelStyleChanged")
+    /// The side panel as a card (glass, inset) or, by default, straight on the window with
+    /// one divider line: more room, and no card inside a card.
+    static var panelCards: Bool { UserDefaults.standard.string(forKey: "sidePanelStyle") == "card" }
+    private var rightTop: NSLayoutConstraint!
+    private var rightBottom: NSLayoutConstraint!
+    private let rightRule = RuleView()
+
+    private func applyPanelStyle() {
+        let cards = MainWindow.panelCards
+        rightPanel.plain = !cards
+        rightRule.isHidden = cards || !rightShown
+        let e = MainWindow.edge
+        rightOn.constant = cards ? e : 0
+        rightTop.constant = cards ? e : 0
+        rightBottom.constant = cards ? e : 0
+    }
+
+    /// Keeps the panels inside the window while it gets narrower: the side panel gives up
+    /// width first, then the sidebar, then the side panel closes. Before, the conversation's
+    /// minimum width won and pushed the side panel past the window's right edge.
+    private func fitPanels() {
+        guard backdrop != nil, sideWidth != nil, rightWidth != nil else { return }
+        var short = MainWindow.mainMinWidth - mainWidth(side: sideShown, right: rightShown)
+        guard short > 0 else { return }
+        if rightShown {
+            let take = min(short, max(0, rightWidth.constant - ResizeHandle.rightMin))
+            rightWidth.constant -= take
+            short -= take
+        }
+        if short > 0, sideShown {
+            let take = min(short, max(0, sideWidth.constant - ResizeHandle.sideMin))
+            sideWidth.constant -= take
+            short -= take
+        }
+        if short > 0, rightShown { setPanels(side: sideShown, right: false, opening: .right) }
+        else if short > 0, sideShown { setPanels(side: false, right: rightShown, opening: .side) }
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        fitPanels()
+        alignToWindowButtons()
+    }
+
+    /// The sidebar button and title sit on the window buttons' line, one button-gap after
+    /// the green button, wherever the system puts them (they move between macOS versions).
+    private func alignToWindowButtons() {
+        guard let back = backdrop, let zoom = window.standardWindowButton(.zoomButton),
+              let mini = window.standardWindowButton(.miniaturizeButton), zoom.superview != nil else { return }
+        let z = zoom.convert(zoom.bounds, to: nil), m = mini.convert(mini.bounds, to: nil)
+        let gap = max(6, z.minX - m.maxX)
+        let fromTop = back.bounds.height - back.convert(z, from: nil).midY
+        if !window.styleMask.contains(.fullScreen) { headerClear.constant = z.maxX + gap - 4 }
+        headerY?.constant = max(14, fromTop)
+        // The logo beside the buttons, on their centre line.
+        let close = window.standardWindowButton(.closeButton).map { $0.convert($0.bounds, to: nil) } ?? z
+        sidebar.logoY.constant = max(12, window.contentView.map { $0.bounds.height - close.midY } ?? fromTop)
+    }
+    private var headerY: NSLayoutConstraint?
 
     /// Shows or hides the side panels with a slide. The window never changes size:
     /// when opening one panel would leave the conversation too narrow, the other closes.
@@ -1478,6 +1646,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         guard !moving.isEmpty else { return }
         for c in moving where c.show { c.panel.isHidden = false; c.panel.alphaValue = 0 }
         for c in moving { c.handle.isHidden = true }
+        if right && !MainWindow.panelCards { rightRule.isHidden = false }
         backdrop.layoutSubtreeIfNeeded()
         let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         NSAnimationContext.runAnimationGroup({ ctx in
@@ -1498,6 +1667,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
                 c.panel.alphaValue = 1
                 c.handle.isHidden = !shown
             }
+            self.rightRule.isHidden = MainWindow.panelCards || !self.rightShown
         })
     }
 
@@ -1564,6 +1734,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         if reveal { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: abs)]); return }
         // Video and audio play in a browser tab.
         if RightPanel.mediaExtensions.contains((abs as NSString).pathExtension.lowercased()), FileManager.default.fileExists(atPath: abs) {
+            if !rightShown { toggleRight(nil) }
             right.show(.browser)
             right.browser.openLocal(URL(fileURLWithPath: abs))
             return
@@ -1572,6 +1743,56 @@ final class MainWindow: NSObject, NSWindowDelegate {
         if let r = root, abs.hasPrefix(r + "/") {
             right.preview(String(abs.dropFirst(r.count + 1)))
         } else { NSWorkspace.shared.open(URL(fileURLWithPath: abs)) }
+    }
+
+    /// The file a turn ended with opens in the side panel by itself (Settings ▸ General).
+    /// Only files that preview there: nothing opens in another app unasked.
+    static var autoPreviewOutputs: Bool {
+        get { UserDefaults.standard.object(forKey: "autoPreviewOutputs") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "autoPreviewOutputs") }
+    }
+
+    /// The agent writing a Markdown note: it shows in the side panel as it arrives.
+    private func showNote(_ path: String, _ text: String) {
+        let root = current().flatMap { workspaces?.workspace(of: $0)?.path } ?? model?.header.str("cwd")
+        let abs = path.hasPrefix("/") ? path : ((root ?? NSHomeDirectory()) as NSString).appendingPathComponent(path)
+        guard MainWindow.autoPreviewOutputs else { return }
+        if !rightShown { toggleRight(nil) }
+        right.show(.browser)
+        right.browser.openNote(URL(fileURLWithPath: abs))
+        if text.isEmpty { NoteBridge.shared.finish(abs) } else { NoteBridge.shared.write(abs, text) }
+    }
+
+    private func autoPreview(_ files: [J]) {
+        guard MainWindow.autoPreviewOutputs, window.isKeyWindow || window.isVisible else { return }
+        let root = current().flatMap { workspaces?.workspace(of: $0)?.path } ?? model?.header.str("cwd")
+        let paths = files.compactMap { $0.str("path") }.map { p -> String in
+            p.hasPrefix("/") ? p : ((root ?? NSHomeDirectory()) as NSString).appendingPathComponent(p)
+        }.filter { FileManager.default.fileExists(atPath: $0) }
+        let rank = ["md", "pdf", "html", "htm", "xlsx", "csv", "docx", "pptx", "png", "jpg", "jpeg", "svg", "mp4", "mov"]
+        guard let pick = paths.min(by: { (rank.firstIndex(of: ($0 as NSString).pathExtension.lowercased()) ?? 99) < (rank.firstIndex(of: ($1 as NSString).pathExtension.lowercased()) ?? 99) }) else { return }
+        let ext = (pick as NSString).pathExtension.lowercased()
+        if RightPanel.mediaExtensions.contains(ext) || LocalViewer.markdown.contains(ext) {
+            if !rightShown { toggleRight(nil) }
+            right.show(.browser)
+            right.browser.openLocal(URL(fileURLWithPath: pick))
+        } else if let r = root, pick.hasPrefix(r + "/") {
+            if !rightShown { toggleRight(nil) }
+            right.preview(String(pick.dropFirst(r.count + 1)))
+        }
+    }
+
+    private var sideChat: SideChat?
+
+    /// A side chat beside this session: a fork that stays out of the sidebar.
+    @objc func openSideChat(_ sender: Any?) {
+        if let s = sideChat { s.focus(); return }
+        guard let id = current(), let api = api else { NSSound.beep(); return }
+        let chat = SideChat(api: api, parent: window, from: id, title: sessions?.title(id) ?? "Session")
+        chat.onClose = { [weak self] in self?.sideChat = nil }
+        chat.onOpenSession = { [weak self] nid in self?.sessions?.reload(); self?.open(nid) }
+        chat.onOpenPath = { [weak self] p in self?.openPath(p) }
+        sideChat = chat
     }
 
     func windowWillClose(_ notification: Notification) {}
@@ -1591,6 +1812,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     }
     func windowDidExitFullScreen(_ notification: Notification) {
         if let tb = savedToolbar { window.toolbar = tb }
+        alignToWindowButtons()
     }
 }
 
@@ -1642,5 +1864,68 @@ enum ModelMenu {
             .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold), .foregroundColor: NSColor.secondaryLabelColor, .kern: 0.4])
         i.isEnabled = false
         return i
+    }
+}
+
+/// The current branch of the git repository at `dir`, read from .git/HEAD (no git process).
+func gitBranch(_ dir: String) -> String? {
+    var d = URL(fileURLWithPath: dir)
+    let home = NSHomeDirectory()
+    for _ in 0..<12 {
+        // A home folder that is itself a repository says nothing about the folders in it.
+        if d.path == home || d.path == "/" { return nil }
+        let git = d.appendingPathComponent(".git")
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: git.path, isDirectory: &isDir) {
+            var headPath = git.appendingPathComponent("HEAD").path
+            if !isDir.boolValue, let s = try? String(contentsOf: git, encoding: .utf8), s.hasPrefix("gitdir:") {
+                let gd = s.dropFirst(7).trimmingCharacters(in: .whitespacesAndNewlines)
+                headPath = ((gd.hasPrefix("/") ? gd : d.appendingPathComponent(gd).path) as NSString).appendingPathComponent("HEAD")
+            }
+            guard let head = try? String(contentsOfFile: headPath, encoding: .utf8) else { return nil }
+            let h = head.trimmingCharacters(in: .whitespacesAndNewlines)
+            if h.hasPrefix("ref: refs/heads/") { return String(h.dropFirst(16)) }
+            return String(h.prefix(7))
+        }
+        d.deleteLastPathComponent()
+    }
+    return nil
+}
+
+extension MainWindow {
+    enum AfterRewind { case resend, intoBox, send(String) }
+
+    /// Rewinds the session to before the message `it` (a reply: the message it answered),
+    /// then sends it again, puts it back in the box, or sends the edited text.
+    func rewind(_ it: Item, then after: AfterRewind) {
+        guard let id = current() else { return }
+        if composer.running { NSSound.beep(); return }
+        api?.call("session/rewind", ["sessionId": id, "atSeq": it.seq]) { [weak self] r in
+            guard let self = self else { return }
+            switch r {
+            case .failure(let e): showAlert("Can't rewind", e.message, in: self.window)
+            case .success(let v):
+                let old = (v as? J)?.str("text") ?? ""
+                switch after {
+                case .resend: if !old.isEmpty { self.send(old, []) }
+                case .send(let t): self.send(t, [])
+                case .intoBox:
+                    self.composer.text.string = old
+                    self.composer.text.didChangeText()
+                    self.window.makeFirstResponder(self.composer.text)
+                }
+            }
+        }
+    }
+}
+
+/// Session ▸ Stop only while something runs; Rename and Export only for a saved session.
+extension MainWindow: NSMenuItemValidation {
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(stop(_:)): return current() != nil && composer.running
+        case #selector(renameCurrent), #selector(exportSession(_:)), #selector(openSideChat(_:)): return current() != nil
+        default: return true
+        }
     }
 }

@@ -110,7 +110,8 @@ enum Updater {
 
         let downloads = latest["downloads"] as? [String: String] ?? [:]
         let hashes = latest["sha256"] as? [String: String] ?? [:]
-        let key = ["macos-universal", "macos-\(machineArch())"].first { downloads[$0] != nil }
+        // The build for this Mac's chip first (smaller), the universal one otherwise.
+        let key = ["macos-\(machineArch())", "macos-universal"].first { downloads[$0] != nil }
         let url = key.flatMap { downloads[$0] }.flatMap { URL(string: $0) }
         return UpdateInfo(version: version,
                           notes: latest["notes"] as? String,
@@ -256,6 +257,42 @@ enum Updater {
         return staged
     }
 
+    /// Puts the staged app where the running one is, now: the running copy keeps working
+    /// from memory until it relaunches. The previous version is kept until the move worked.
+    static func replaceInPlace(staged: URL) throws -> URL {
+        let fm = FileManager.default
+        let current = Bundle.main.bundleURL
+        var dest = current
+        if current.lastPathComponent == "DeepSeek.app" {
+            let renamed = current.deletingLastPathComponent().appendingPathComponent("Mieru.app")
+            if !fm.fileExists(atPath: renamed.path) { dest = renamed }
+        }
+        let old = current.deletingLastPathComponent().appendingPathComponent(".\(current.lastPathComponent).old-\(getpid())")
+        try? fm.removeItem(at: old)
+        try fm.moveItem(at: current, to: old)
+        do {
+            try fm.moveItem(at: staged, to: dest)
+        } catch {
+            try? fm.moveItem(at: old, to: current)
+            throw UpdateError("Couldn't put the new version in place: \(error.localizedDescription)")
+        }
+        try? fm.removeItem(at: old)
+        try? fm.removeItem(at: staged.deletingLastPathComponent())
+        note("replaced \(current.path) with the new version at \(dest.path)")
+        return dest
+    }
+
+    /// Opens the app at `path` once this process has quit.
+    static func relaunch(_ path: URL) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "while kill -0 \(getpid()) 2>/dev/null; do sleep 0.2; done; open \"$0\"", path.path]
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try? p.run()
+    }
+
     /// Starts the script that waits for `pids` to exit and then swaps the bundles.
     static func launchInstaller(staged: URL, waitFor pids: [Int32], relaunch: Bool) throws {
         let script = """
@@ -327,51 +364,67 @@ final class StageProgress {
     }
 }
 
-/// One blocking, cancellable download with progress.
-final class UpdateDownload: NSObject, URLSessionDownloadDelegate {
+/// One blocking, cancellable download with progress, by /usr/bin/curl: it follows
+/// redirects, retries, and resumes a dropped connection, where URLSession left updates
+/// stuck. Progress is the file's size against the length the server announced.
+final class UpdateDownload {
+    private let url: URL
     private let dest: URL
     private let onProgress: (Int64, Int64) -> Void
-    private let done = DispatchSemaphore(value: 0)
-    private var failure: Error?
-    private var task: URLSessionDownloadTask!
+    private var process: Process?
+    private var cancelled = false
 
     init(from url: URL, to dest: URL, onProgress: @escaping (Int64, Int64) -> Void) {
+        self.url = url
         self.dest = dest
         self.onProgress = onProgress
-        super.init()
-        let session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
-        task = session.downloadTask(with: url)
-        session.finishTasksAndInvalidate()
+    }
+
+    /// The size the server gives for `url`, following redirects; 0 when it says nothing.
+    static func length(of url: URL) -> Int64 {
+        let r = runSync("/usr/bin/curl", ["-sSIL", "--max-time", "20", url.absoluteString])
+        let lengths = r.stdout.components(separatedBy: "\n").compactMap { line -> Int64? in
+            let l = line.lowercased()
+            guard l.hasPrefix("content-length:") else { return nil }
+            return Int64(l.dropFirst(15).trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return lengths.last ?? 0
     }
 
     func run() throws {
-        task.resume()
-        done.wait()
-        if let failure = failure { throw failure }
-    }
-
-    func cancel() { task.cancel() }
-
-    func urlSession(_ s: URLSession, downloadTask: URLSessionDownloadTask, didWriteData: Int64,
-                    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        onProgress(totalBytesWritten, totalBytesExpectedToWrite)
-    }
-
-    func urlSession(_ s: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo tmp: URL) {
-        let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else {
-            failure = UpdateError("The download failed with HTTP \(status).")
-            return
+        let total = UpdateDownload.length(of: url)
+        try? FileManager.default.removeItem(at: dest)
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+        p.arguments = ["-fsSL", "--retry", "4", "--retry-delay", "2", "--retry-all-errors", "--connect-timeout", "20",
+                       "-C", "-", "-o", dest.path, url.absoluteString]
+        let err = Pipe()
+        p.standardError = err
+        p.standardOutput = FileHandle.nullDevice
+        process = p
+        try p.run()
+        let watch = DispatchSource.makeTimerSource(queue: .global())
+        watch.schedule(deadline: .now(), repeating: 0.3)
+        watch.setEventHandler { [weak self] in
+            guard let self = self else { return }
+            let got = ((try? FileManager.default.attributesOfItem(atPath: self.dest.path)[.size]) as? NSNumber)?.int64Value ?? 0
+            self.onProgress(got, total)
         }
-        do {
-            try? FileManager.default.removeItem(at: dest)
-            try FileManager.default.moveItem(at: tmp, to: dest)
-        } catch { failure = error }
+        watch.resume()
+        p.waitUntilExit()
+        watch.cancel()
+        if cancelled { throw URLError(.cancelled) }
+        guard p.terminationStatus == 0 else {
+            let why = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            throw UpdateError("The download failed" + (why.isEmpty ? " (curl \(p.terminationStatus))." : ": " + why))
+        }
+        let got = ((try? FileManager.default.attributesOfItem(atPath: dest.path)[.size]) as? NSNumber)?.int64Value ?? 0
+        onProgress(got, max(total, got))
     }
 
-    func urlSession(_ s: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let error = error { failure = error }
-        done.signal()
+    func cancel() {
+        cancelled = true
+        process?.terminate()
     }
 }
 
@@ -398,6 +451,7 @@ final class UpdateController: NSObject {
     /// `userInitiated` false = the quiet check at launch: only speaks up for an update.
     func check(userInitiated: Bool) {
         if let ready = ready { return askToRelaunch(ready.version) }
+        if installed != nil { return askToRelaunch("update") }
         if busy { panel?.makeKeyAndOrderFront(nil); return }
         busy = true
         DispatchQueue.global(qos: .utility).async {
@@ -496,6 +550,9 @@ final class UpdateController: NSObject {
                 if automatic {
                     let app = try Updater.stage(dmg, info, progress: stage)
                     try? FileManager.default.removeItem(at: dmg)
+                    stage.set("Installing…", 0.98)
+                    // Replaced where it is now; if that fails, at quit as before.
+                    if let placed = try? Updater.replaceInPlace(staged: app) { return placed }
                     return app
                 }
                 let dest = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
@@ -519,7 +576,11 @@ final class UpdateController: NSObject {
                     Updater.note("failed: \(error.localizedDescription)")
                     self.failed(info, error.localizedDescription)
                 case .success(let app) where automatic:
-                    self.ready = (info.version, app)
+                    if !app.path.hasPrefix(Updater.workDir) {
+                        self.installed = app
+                    } else {
+                        self.ready = (info.version, app)
+                    }
                     self.askToRelaunch(info.version)
                 case .success(let file):
                     NSWorkspace.shared.open(file)
@@ -530,14 +591,20 @@ final class UpdateController: NSObject {
         }
     }
 
+    /// The new version already in place (replaced while running): only a relaunch is left.
+    private var installed: URL?
+
     private func askToRelaunch(_ version: String) {
         let a = NSAlert()
         a.messageText = "Mieru \(version) is ready"
-        a.informativeText = "Relaunching stops any task that is still running in Mieru."
+        a.informativeText = installed != nil
+            ? "It is installed. Relaunch to start using it; running tasks stop."
+            : "Relaunching stops any task that is still running in Mieru."
         a.addButton(withTitle: "Relaunch Now")
-        a.addButton(withTitle: "Install When I Quit")
+        a.addButton(withTitle: installed != nil ? "Later" : "Install When I Quit")
         if a.runModal() == .alertFirstButtonReturn {
             relaunch = true
+            if let app = installed { Updater.relaunch(app) }
             NSApplication.shared.terminate(nil)
         }
     }
@@ -632,12 +699,16 @@ func runUpdateCommand(install: Bool) -> Int32 {
         try Updater.resetWorkDir()
         let dmg = URL(fileURLWithPath: Updater.workDir + "/update.dmg")
         print("Downloading \(url.absoluteString)")
-        try UpdateDownload(from: url, to: dmg) { _, _ in }.run()
+        let download = UpdateDownload(from: url, to: dmg) { got, total in
+            if total > 0 { print(String(format: "\r  %.0f%%", 100 * Double(got) / Double(total)), terminator: "") }
+        }
+        try download.run()
+        print("")
         try Updater.verifyChecksum(dmg, info)
         print("Checksum OK. Unpacking…")
         let app = try Updater.stage(dmg, info)
-        try Updater.launchInstaller(staged: app, waitFor: [getpid()], relaunch: false)
-        print("Installing \(info.version). Log: \(Updater.logPath)")
+        let placed = try Updater.replaceInPlace(staged: app)
+        print("Installed \(info.version) at \(placed.path). Log: \(Updater.logPath)")
         return 0
     } catch {
         try? FileManager.default.removeItem(atPath: Updater.workDir)

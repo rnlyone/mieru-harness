@@ -152,10 +152,15 @@ final class GlassPanel: AdaptiveView {
     private let fillView = NSView()
     private let rim = CAGradientLayer()
     private let rimMask = CAShapeLayer()
-    private let radius: CGFloat
+    private var radius: CGFloat
+    private let cardRadius: CGFloat
+    /// No card: the panel's content sits straight on the window, set apart by a divider
+    /// line drawn by its owner (Settings ▸ General ▸ Side panel).
+    var plain = false { didSet { radius = plain ? 0 : cardRadius; for v in [frost, fillView, content] { v.layer?.cornerRadius = radius }; needsLayout = true; refresh() } }
 
     init(radius: CGFloat) {
         self.radius = radius
+        self.cardRadius = radius
         super.init(frame: .zero)
         frost.material = .popover
         frost.blendingMode = .withinWindow
@@ -193,12 +198,15 @@ final class GlassPanel: AdaptiveView {
     }
     override func applyColors() {
         let solid = Theme.reduceTransparency
-        frost.isHidden = solid
+        frost.isHidden = solid || plain
+        fillView.isHidden = plain
+        rim.isHidden = plain
+        layer?.shadowOpacity = plain ? 0 : 0.16
+        guard !plain else { return }
         fillView.layer?.backgroundColor = (solid ? Theme.solid : Theme.fill).cgColor
         rim.colors = solid ? [Theme.hairline.cgColor, Theme.hairline.cgColor]
                            : [Theme.rimLit.cgColor, Theme.rimDim.cgColor, Theme.rimLit.withAlphaComponent(0.35).cgColor]
         layer?.shadowColor = NSColor.black.cgColor
-        layer?.shadowOpacity = 0.16
         layer?.shadowRadius = 18
         layer?.shadowOffset = CGSize(width: 0, height: -6)
     }
@@ -401,9 +409,29 @@ final class SolidPanel: AdaptiveView {
     }
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    override func layout() { super.layout(); content.frame = bounds }
+    private let edgeRule = CALayer()
+    override func layout() {
+        super.layout()
+        content.frame = bounds
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        edgeRule.frame = NSRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height)
+        CATransaction.commit()
+    }
     override func applyColors() {
         layer?.backgroundColor = Theme.sidebar.cgColor
+        // Flush with the window (radius 0): no card, so no rim to fit inside the window's
+        // own rounded corners; one straight line sets it apart from the conversation.
+        let flush = radius == 0
+        layer?.borderWidth = flush ? 0 : 1
         layer?.borderColor = Theme.sidebarRim.cgColor
+        if flush && edgeRule.superlayer == nil { layer?.addSublayer(edgeRule) }
+        edgeRule.backgroundColor = Theme.hairline.cgColor
+        edgeRule.zPosition = 10
     }
+}
+
+/// A one-point divider line in the hairline colour.
+final class RuleView: AdaptiveView {
+    override func applyColors() { layer?.backgroundColor = Theme.hairline.cgColor }
 }

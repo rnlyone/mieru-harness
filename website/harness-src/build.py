@@ -11,7 +11,7 @@ from datetime import datetime
 
 SRC = pathlib.Path(__file__).resolve().parent
 OUT = SRC.parent / "harness"
-ASSET_V = "8"
+ASSET_V = "9"
 LANGS = {
     "en": {"prefix": "", "html": "en", "label": "EN"},
     "id": {"prefix": "/id", "html": "id", "label": "ID"},
@@ -185,7 +185,7 @@ MAIN = """
         <dl class="facts mono">
           <dt>{{f_system}}</dt><dd data-min>{{min_text}}</dd>
           <dt>{{f_size}}</dt><dd data-size>{{size}}</dd>
-          <dt>{{f_arch}}</dt><dd>Universal</dd>
+          <dt>{{f_arch}}</dt><dd data-arch>Universal</dd>
         </dl>
         <div>
           <p class="mono label">SHA-256</p>
@@ -381,7 +381,8 @@ def build(lang):
     s["steps"] = "\n".join(
         f'          <li data-in style="--d:{i}"><h3>{h}</h3><p>{t}</p></li>'
         for i, (h, t) in enumerate(s.pop("steps_data")))
-    i18n = {k: s[k] for k in ("download", "version", "min", "universal", "released", "locale", "copy", "copied", "touch")}
+    i18n = {k: s[k] for k in ("download", "version", "min", "universal", "released", "locale", "copy", "copied", "touch",
+                              "chip_arm64", "chip_x64", "chip_universal", "dl_for", "other_builds", "chip_note")}
     i18n["feedNotes"] = lang == "id"
     i18n["notes"] = {r["version"]: r["notes"][lang] for r in releases}
     i18n["relH3"] = rel_h3_raw

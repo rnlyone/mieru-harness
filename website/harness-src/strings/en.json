@@ -288,5 +288,11 @@
       "The instructions and tool list sent at the start of a turn. Less to send means fewer tokens to pay for."
     ]
   ],
-  "pf_method": "Measured in December 2026 on an Apple M1 Mac with 8 GB of memory, macOS 26.2. Both engines answered the same local stand-in for DeepSeek, with the same replies and pauses, so network and model speed are left out. Each figure is the median of five runs."
+  "pf_method": "Measured in December 2026 on an Apple M1 Mac with 8 GB of memory, macOS 26.2. Both engines answered the same local stand-in for DeepSeek, with the same replies and pauses, so network and model speed are left out. Each figure is the median of five runs.",
+  "chip_arm64": "Apple silicon",
+  "chip_x64": "Intel",
+  "dl_for": "Download for {chip}",
+  "other_builds": "Other Macs:",
+  "chip_universal": "Universal",
+  "chip_note": "Picked for this Mac ({chip})."
 }

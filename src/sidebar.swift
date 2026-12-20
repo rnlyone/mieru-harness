@@ -47,7 +47,9 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
     let search = SidebarSearchRow()
     private var roots: [SidebarNode] = []
     private var syncing = false
-    let accountButton = NSButton()
+    let accountButton = SidebarButton()
+    /// The logo's centre, from the top: MainWindow lines it up with the window buttons.
+    var logoY: NSLayoutConstraint!
     let connection = makeLabel("", size: 11, color: Theme.inkSoft)
     var showArchived = false
     var collapsed = Set<String>()
@@ -85,6 +87,7 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
         super.init(frame: frame)
         // The plain white mark, beside the window buttons (dark in light mode).
         let logo = NSImageView()
+        logoY = logo.centerYAnchor.constraint(equalTo: topAnchor, constant: 18)
         logoLead = logo.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 84)
         if let path = Bundle.main.path(forResource: "mieru-mark", ofType: "png"), let img = NSImage(contentsOfFile: path) {
             img.isTemplate = true
@@ -190,7 +193,7 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
         for v in [navs, wsBar, scroll, archiveRow, rule, foot] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         NSLayoutConstraint.activate([
             logoLead,
-            logo.centerYAnchor.constraint(equalTo: topAnchor, constant: 18),
+            logoY,
             logo.heightAnchor.constraint(equalToConstant: 17),
             logo.widthAnchor.constraint(equalToConstant: 22),
 
@@ -437,15 +440,19 @@ final class SidebarRow: NSView {
         area = a
     }
     override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
-    override func mouseDown(with event: NSEvent) {}
+    override func mouseExited(with event: NSEvent) { hovering = false; pressed = false }
+    private var pressed = false { didSet { needsDisplay = true } }
+    override func mouseDown(with event: NSEvent) { pressed = true }
+    override func mouseDragged(with event: NSEvent) { pressed = bounds.contains(convert(event.locationInWindow, from: nil)) }
     override func mouseUp(with event: NSEvent) {
-        if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
+        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        pressed = false
+        if inside { action() }
     }
     override func accessibilityPerformPress() -> Bool { action(); return true }
     override func draw(_ dirtyRect: NSRect) {
-        guard hovering else { return }
-        Theme.rowHover.setFill()
+        guard hovering || pressed else { return }
+        (pressed ? Theme.fillStrong : Theme.rowHover).setFill()
         NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill()
     }
 }
@@ -552,5 +559,41 @@ final class SidebarSearchRow: NSView, NSTextFieldDelegate {
         path.lineWidth = focused ? 1.5 : 1
         (focused ? NSColor.controlAccentColor.withAlphaComponent(0.7) : Theme.hairline).setStroke()
         path.stroke()
+    }
+}
+
+/// The Settings row at the foot of the sidebar: a button that lights up under the pointer
+/// and darkens while pressed, like the rows above it.
+final class SidebarButton: NSButton {
+    private lazy var states: HoverStates = {
+        let h = HoverStates(self)
+        h.radius = 7
+        return h
+    }()
+    override func updateTrackingAreas() { super.updateTrackingAreas(); states.update() }
+    override func mouseEntered(with event: NSEvent) { states.entered() }
+    override func mouseExited(with event: NSEvent) { states.exited() }
+    override func mouseDown(with event: NSEvent) {
+        states.down = true
+        super.mouseDown(with: event)   // tracks until the button is let go
+        states.down = false
+    }
+    override var intrinsicContentSize: NSSize {
+        let s = super.intrinsicContentSize
+        return NSSize(width: s.width + 12, height: max(30, s.height + 10))
+    }
+    /// Text and symbol sit inside the rounded fill, not on its edge.
+    override func draw(_ dirtyRect: NSRect) {
+        NSGraphicsContext.saveGraphicsState()
+        let t = NSAffineTransform()
+        t.translateX(by: 6, yBy: 0)
+        t.concat()
+        super.draw(dirtyRect)
+        NSGraphicsContext.restoreGraphicsState()
+    }
+    /// Mieru's own tooltip, under the button (AppKit's drifted to the window corner).
+    override var toolTip: String? {
+        get { states.tip }
+        set { states.tip = newValue; super.toolTip = nil; setAccessibilityHelp(newValue) }
     }
 }

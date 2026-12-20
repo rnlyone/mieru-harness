@@ -2,7 +2,8 @@
 # Builds a release and fills website/public, which is what gets uploaded.
 #   1. raise CFBundleShortVersionString (and CFBundleVersion) in Info.plist
 #   2. ./release.sh "What changed"
-#   3. upload website/public, the DMG first and update.json last
+#   3. upload website/public, the DMGs first and update.json last
+# The app is built in build/release, so the Mieru.app in the repo (maybe running) is left alone.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -20,25 +21,33 @@ if [ -e "$PUBLIC/downloads/$DMG" ] && [ "${FORCE:-}" != 1 ]; then
     exit 1
 fi
 
-./build.sh
-./create-dmg.sh
+APP="${APP:-build/release/Mieru.app}" ./build.sh
+APP="${APP:-build/release/Mieru.app}" ./create-dmg.sh
 
 mkdir -p "$PUBLIC/downloads"
-cp "$DMG" "$PUBLIC/downloads/$DMG"
-SHA="$(shasum -a 256 "$PUBLIC/downloads/$DMG" | cut -d' ' -f1)"
+ARGS=()
+for KEY in universal arm64 x64; do
+    F="Mieru-${VERSION}-macos.dmg"; [ "$KEY" != universal ] && F="Mieru-${VERSION}-macos-$KEY.dmg"
+    [ -f "$F" ] || continue
+    cp "$F" "$PUBLIC/downloads/$F"
+    ARGS+=("macos-$KEY" "$SITE/downloads/$F" "$(shasum -a 256 "$F" | cut -d' ' -f1)" "$(stat -f %z "$F")")
+done
 
-python3 - "$PUBLIC/update.json" "$VERSION" "$NOTES" "$(plist LSMinimumSystemVersion)" \
-    "$SITE/downloads/$DMG" "$SHA" "$(stat -f %z "$DMG")" <<'PY'
+python3 - "$PUBLIC/update.json" "$VERSION" "$NOTES" "$(plist LSMinimumSystemVersion)" "${ARGS[@]}" <<'PY'
 import datetime, json, sys
-path, version, notes, min_os, url, sha, size = sys.argv[1:]
+path, version, notes, min_os, *rest = sys.argv[1:]
+downloads, sha, size = {}, {}, {}
+for i in range(0, len(rest), 4):
+    key, url, digest, n = rest[i:i + 4]
+    downloads[key], sha[key], size[key] = url, digest, int(n)
 feed = {"schemaVersion": 1, "latest": {
     "version": version,
     "notes": notes,
     "releasedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     "minMacOS": min_os,
-    "downloads": {"macos-universal": url},
-    "sha256": {"macos-universal": sha},
-    "size": {"macos-universal": int(size)},
+    "downloads": downloads,
+    "sha256": sha,
+    "size": size,
 }}
 with open(path, "w", encoding="utf-8") as f:
     json.dump(feed, f, indent=2, ensure_ascii=False)

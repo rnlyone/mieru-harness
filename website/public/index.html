@@ -57,13 +57,40 @@
 </main>
 <script>
   // Everything about the release comes from update.json, so this page needs no edits per release.
-  fetch("update.json", { cache: "no-cache" }).then(r => r.json()).then(({ latest }) => {
-    const $ = id => document.getElementById(id), key = "macos-universal";
+  // Chip of this Mac: Chromium says it; Safari and Firefox don't, but Apple silicon GPUs
+  // decode ASTC textures and Intel Mac GPUs don't.
+  async function chip() {
+    try {
+      const h = navigator.userAgentData && await navigator.userAgentData.getHighEntropyValues(["architecture"]);
+      if (h && h.architecture === "arm") return "arm64";
+      if (h && h.architecture === "x86") return "x64";
+    } catch (_) {}
+    try {
+      const gl = document.createElement("canvas").getContext("webgl");
+      if (!gl) return null;
+      const info = gl.getExtension("WEBGL_debug_renderer_info");
+      const gpu = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : "";
+      if (/Apple M\d/i.test(gpu)) return "arm64";
+      if (/Intel|AMD|Radeon|NVIDIA/i.test(gpu)) return "x64";
+      return gl.getExtension("WEBGL_compressed_texture_astc") ? "arm64" : "x64";
+    } catch (_) { return null; }
+  }
+  const names = { "macos-arm64": "Apple silicon", "macos-x64": "Intel", "macos-universal": "Universal" };
+  Promise.all([fetch("update.json", { cache: "no-cache" }).then(r => r.json()), chip()]).then(([{ latest }, mine]) => {
+    const $ = id => document.getElementById(id);
+    const key = mine && latest.downloads["macos-" + mine] ? "macos-" + mine : "macos-universal";
     $("download").href = latest.downloads[key];
-    $("download").textContent = "Unduh versi " + latest.version;
+    $("download").textContent = "Unduh versi " + latest.version + (key === "macos-universal" ? "" : " untuk " + names[key]);
     const size = latest.size && latest.size[key];
-    $("meta").textContent = ["Apple silicon dan Intel", latest.minMacOS && "macOS " + latest.minMacOS + " atau lebih baru",
-      size && Math.round(size / 1e6) + " MB"].filter(Boolean).join(", ");
+    $("meta").textContent = [key === "macos-universal" ? "Apple silicon dan Intel" : "Dipilih untuk Mac ini (" + names[key] + ")",
+      latest.minMacOS && "macOS " + latest.minMacOS + " atau lebih baru", size && Math.round(size / 1e6) + " MB"].filter(Boolean).join(", ");
+    const others = Object.keys(names).filter(k => k !== key && latest.downloads[k]);
+    if (others.length) {
+      const p = document.createElement("p");
+      p.append("Mac lain: ");
+      others.forEach((k, i) => { if (i) p.append(" · "); p.append(Object.assign(document.createElement("a"), { href: latest.downloads[k], textContent: names[k] })); });
+      $("download").after(p);
+    }
     if (latest.notes) { $("notes").textContent = latest.notes; $("release").hidden = false; }
     if (latest.sha256 && latest.sha256[key]) { $("sha").textContent = latest.sha256[key]; $("check").hidden = false; }
   }).catch(() => { document.getElementById("meta").textContent = "Info rilis gagal dimuat. Muat ulang halaman ini."; });

@@ -55,7 +55,8 @@ final class RightPanel: NSView {
     var onReveal: (() -> Void)?
     /// The current session's workspace folder, for files given relative to it.
     var workspaceRoot: (() -> String?)?
-    static let mediaExtensions: Set<String> = ["mp4", "m4v", "mov", "webm", "mp3", "m4a", "wav", "aac", "ogg", "oga", "flac"]
+    /// Files that open in a Browser tab: media in a player, spreadsheets in the grid.
+    static let mediaExtensions: Set<String> = LocalViewer.media.union(LocalViewer.sheets)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -185,6 +186,7 @@ final class RightPanel: NSView {
         // Video and audio play in a browser tab, which has a player; the preview tab reads text.
         if RightPanel.mediaExtensions.contains((path as NSString).pathExtension.lowercased()), let root = workspaceRoot?() {
             let abs = path.hasPrefix("/") ? path : (root as NSString).appendingPathComponent(path)
+            onReveal?()
             show(.browser)
             browser.openLocal(URL(fileURLWithPath: abs))
             return
