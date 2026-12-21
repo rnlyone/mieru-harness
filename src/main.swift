@@ -118,6 +118,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         main.window.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate(ignoringOtherApps: true)
         start()
+        // For screenshots and demos: sends this text in a new session once the engine is up.
+        if let demo = ProcessInfo.processInfo.environment["MIERU_DEMO_PROMPT"], !demo.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.main.demoSend(demo) }
+        }
         updates.check(userInitiated: false)
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in Reporter.checkCrashes(in: self?.main.window) }
     }

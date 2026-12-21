@@ -11,7 +11,7 @@ from datetime import datetime
 
 SRC = pathlib.Path(__file__).resolve().parent
 OUT = SRC.parent / "harness"
-ASSET_V = "9"
+ASSET_V = "10"
 LANGS = {
     "en": {"prefix": "", "html": "en", "label": "EN"},
     "id": {"prefix": "/id", "html": "id", "label": "ID"},
@@ -128,6 +128,15 @@ MAIN = """
         <div class="cap mono"><span>{{cap}}</span><span data-lens-hint>{{lens_hint}}</span></div>
       </div>
     </div>
+    <figure class="shot">
+      <div class="pane">
+        <picture>
+          <source type="image/webp" srcset="/assets/mieru-app-1000.webp 1000w, /assets/mieru-app-1600.webp 1600w" sizes="(max-width: 1480px) 92vw, 1320px">
+          <img src="/assets/mieru-app.png" width="1600" height="959" alt="{{shot_alt}}" loading="lazy" decoding="async">
+        </picture>
+      </div>
+      <figcaption class="mono"><span>{{shot_cap}}</span><span>{{shot_meta}}</span></figcaption>
+    </figure>
   </section>
 
   <section id="performance" aria-labelledby="t-perf">

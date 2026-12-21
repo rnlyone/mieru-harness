@@ -289,3 +289,12 @@ footer { position: relative; }
 /* the other builds under a download button */
 .alt { margin: 8px 0 0; font-size: 12px; color: var(--soft, #667); }
 .alt a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+
+/* ---------- the app, under the hero ---------- */
+.shot { margin: 0; border-top: 1px solid var(--rule); background: var(--well); }
+.shot .pane { padding: clamp(24px, 5vw, 72px) var(--m) clamp(20px, 3.5vw, 48px); }
+.shot img { display: block; width: 100%; max-width: 1320px; height: auto; margin: 0 auto;
+  filter: drop-shadow(0 28px 56px rgba(0,0,0,.55)) drop-shadow(0 2px 6px rgba(0,0,0,.35)); }
+.shot figcaption { display: flex; justify-content: space-between; gap: 16px; padding: 14px var(--m); border-top: 1px solid var(--rule); color: var(--faint); }
+.shot figcaption span:first-child { color: var(--soft); text-transform: none; letter-spacing: .01em; }
+@media (max-width: 760px) { .shot figcaption { flex-direction: column; gap: 6px; } }

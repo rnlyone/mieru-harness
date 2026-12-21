@@ -612,6 +612,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
         }
     }
 
+    func demoSend(_ text: String) { newSession(in: nil); send(text, []) }
+
     private func send(_ text: String, _ attachments: [ComposerView.Attachment]) {
         // Slash commands run directly.
         if text.hasPrefix("/") {

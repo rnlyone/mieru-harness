@@ -991,6 +991,21 @@ final class TableBlockView: NSView {
         for r in rows { for (i, c) in r.enumerated() { weight[i] = max(weight[i], min(CGFloat(c.length), 60)) } }
         weight = weight.map { max($0, 8) }
         let total = weight.reduce(0, +)
+        // No column narrower than its longest word, so a header like "Likelihood" never
+        // breaks in the middle while a wide column has room to give.
+        var floorWidth = [CGFloat](repeating: 0, count: cols)
+        for r in rows {
+            for (i, c) in r.enumerated() {
+                let ns = c.string as NSString
+                var at = 0
+                for word in c.string.components(separatedBy: .whitespacesAndNewlines) where !word.isEmpty {
+                    let range = ns.range(of: word, options: [], range: NSRange(location: at, length: ns.length - at))
+                    guard range.location != NSNotFound else { continue }
+                    at = range.location + range.length
+                    floorWidth[i] = max(floorWidth[i], ceil(c.attributedSubstring(from: range).size().width) + 2)
+                }
+            }
+        }
         let stack = vstack([], spacing: 0)
         for (n, r) in rows.enumerated() {
             let row = NSView()
@@ -1010,6 +1025,9 @@ final class TableBlockView: NSView {
                 let w = f.widthAnchor.constraint(equalTo: row.widthAnchor, multiplier: weight[i] / total, constant: -(12 + 16 * CGFloat(cols - 1) + 12) * weight[i] / total)
                 w.priority = .defaultHigh
                 w.isActive = true
+                let least = f.widthAnchor.constraint(greaterThanOrEqualToConstant: min(floorWidth[i], 220))
+                least.priority = NSLayoutConstraint.Priority(NSLayoutConstraint.Priority.defaultHigh.rawValue + 1)
+                least.isActive = true
                 prev = f
             }
             if let p = prev { p.trailingAnchor.constraint(lessThanOrEqualTo: row.trailingAnchor, constant: -12).isActive = true }

@@ -173,8 +173,20 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
     }
 
     /// A media file from the workspace (video, audio), played by WebKit's own player.
+    /// The same file, however the path was spelled (/tmp and /private/tmp are one folder).
+    private func same(_ a: URL?, _ b: URL) -> Bool {
+        guard let a = a else { return false }
+        guard a.isFileURL, b.isFileURL else { return a == b }
+        return a.resolvingSymlinksInPath().path == b.resolvingSymlinksInPath().path
+    }
+
     func openLocal(_ file: URL) {
-        if let i = tabs.firstIndex(where: { $0.url == file }) { select(i); return }
+        if let i = tabs.firstIndex(where: { same($0.url, file) || same($0.viewing, file) }) {
+            select(i)
+            let t = tabs[i]
+            if t.web == nil { load(file, in: t) }
+            return
+        }
         if let t = currentTab, t.url == nil, t.web == nil {
             load(file, in: t)
         } else {
@@ -189,11 +201,18 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
     /// A note the agent is writing: its editor page, live, in a tab of its own (or the tab
     /// already showing that file).
     func openNote(_ file: URL) {
-        if let i = tabs.firstIndex(where: { $0.url == file || $0.viewing == file }) {
+        if let i = tabs.firstIndex(where: { same($0.url, file) || same($0.viewing, file) }) {
             select(i)
-            // Reloaded live, so the writing shows from the start.
+            // Reloaded live, so the writing shows from the start. A tab brought back from
+            // the last launch has no page yet: it gets one here.
             let t = tabs[i]
-            t.web?.loadFileURL(LocalViewer.livePage(for: file), allowingReadAccessTo: URL(fileURLWithPath: "/"))
+            t.url = file
+            t.viewing = file
+            t.restored = false
+            let w = webView(for: t)
+            w.isHidden = false
+            w.loadFileURL(LocalViewer.livePage(for: file), allowingReadAccessTo: URL(fileURLWithPath: "/"))
+            refresh()
             return
         }
         let tab = BrowserTab(url: nil, title: file.lastPathComponent)
@@ -398,7 +417,8 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         if ["about", "blob", "data"].contains(scheme), action.targetFrame?.isMainFrame == false { decisionHandler(.allow); return }
         if scheme == "about" { decisionHandler(.allow); return }
         // Media opened from the workspace: only that file itself.
-        if scheme == "file", let tab = tabs.first(where: { $0.web === webView }), tab.url?.isFileURL == true, u.path == tab.url?.path {
+        if scheme == "file", let tab = tabs.first(where: { $0.web === webView }), tab.url?.isFileURL == true,
+           same(u, tab.url!) || tab.viewing.map({ same(u, $0) }) == true || LocalViewer.isViewerPage(u) {
             decisionHandler(.allow); return
         }
         guard scheme == "http" || scheme == "https" else {

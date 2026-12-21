@@ -1,5 +1,29 @@
 [
   {
+    "version": "1.5.0-preview.0.3",
+    "date": "2026-12-21T03:44:23Z",
+    "size": 37773980,
+    "sha256": "b81c034fd473d7d09f58e1cd4a52f2d785dcb474ca6dfd0bd642ba1ef50dcef1",
+    "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.3-macos.dmg",
+    "notes": {
+      "en": [
+        "Markdown notes the agent writes, and Markdown files and spreadsheets you open, now show in the Browser tab. In 0.2 their page was blocked and the tab stayed empty.",
+        "A file opened twice no longer gets two tabs, even when its path is spelled differently (/tmp and /private/tmp).",
+        "Table columns in replies are never narrower than their longest word, so headers like “Likelihood” no longer break in the middle."
+      ],
+      "id": [
+        "Catatan Markdown yang ditulis agen, serta file Markdown dan spreadsheet yang Anda buka, kini tampil di tab Browser. Di 0.2 halamannya tertahan dan tab tetap kosong.",
+        "File yang dibuka dua kali tidak lagi mendapat dua tab, walau path-nya ditulis berbeda (/tmp dan /private/tmp).",
+        "Kolom tabel di balasan tidak pernah lebih sempit dari kata terpanjangnya, jadi judul seperti “Likelihood” tidak lagi terpotong di tengah."
+      ],
+      "jp": [
+        "エージェントが書く Markdown のノート、開いた Markdown ファイルとスプレッドシートが、ブラウザタブに表示されるようになりました。0.2 ではページが止められ、タブが空のままでした。",
+        "同じファイルを二度開いても、パスの書き方が違っても（/tmp と /private/tmp）、タブが二つにならなくなりました。",
+        "返信内の表の列幅が最長の単語より狭くならなくなり、「Likelihood」のような見出しが途中で折り返されなくなりました。"
+      ]
+    }
+  },
+  {
     "version": "1.5.0-preview.0.2",
     "date": "2026-12-20T18:25:20Z",
     "size": 37760788,

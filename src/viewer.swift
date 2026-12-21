@@ -91,6 +91,11 @@ enum LocalViewer {
         return f
     }
 
+    /// A page Mieru wrote to show a local file (Markdown, a sheet, media).
+    static func isViewerPage(_ u: URL) -> Bool {
+        u.isFileURL && u.resolvingSymlinksInPath().path.hasPrefix(pagesDir.resolvingSymlinksInPath().path + "/")
+    }
+
     static var pagesDir: URL {
         let d = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("mieru-viewer", isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)

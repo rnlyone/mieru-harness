@@ -1,24 +1,24 @@
 {
   "schemaVersion": 1,
   "latest": {
-    "version": "1.5.0-preview.0.2",
-    "notes": "Mieru 1.5.0 Preview 0.2: Side Chat, Edit/Retry/Rewind pesan, popup konteks, mode akses di bawah kotak teks (termasuk Always Allow), panel samping bergaris pemisah (bisa diganti ke kartu di Appearance), skill dan MCP langsung aktif di sesi yang sama, login MCP lewat Mieru, editor Markdown langsung di panel kanan, spreadsheet bisa dilihat dan diedit di Browser, halaman DeepSeek API dengan grafik saldo, lebih banyak provider, updater lewat curl, dan build terpisah untuk Apple silicon dan Intel.",
-    "releasedAt": "2026-12-20T18:25:20Z",
+    "version": "1.5.0-preview.0.3",
+    "notes": "Mieru 1.5.0 Preview 0.3: catatan Markdown yang ditulis agen, file Markdown dan spreadsheet kini benar-benar tampil di tab Browser (di 0.2 halamannya tertahan dan kosong), file yang sama tidak lagi terbuka di dua tab, dan judul kolom tabel tidak lagi terpotong di tengah kata.",
+    "releasedAt": "2026-12-21T03:44:23Z",
     "minMacOS": "11.0",
     "downloads": {
-      "macos-universal": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.2-macos.dmg",
-      "macos-arm64": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.2-macos-arm64.dmg",
-      "macos-x64": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.2-macos-x64.dmg"
+      "macos-universal": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.3-macos.dmg",
+      "macos-arm64": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.3-macos-arm64.dmg",
+      "macos-x64": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.3-macos-x64.dmg"
     },
     "sha256": {
-      "macos-universal": "440eb49b801e7d594c2129c8f2e07537b61ce04671ef6478483913a208a5e5a7",
-      "macos-arm64": "d2e6691340e07c3c7632078a6444678315bd9362b6de2e00472ecc647befacc2",
-      "macos-x64": "8ce19cf4f9b85c8ff442916ee3cba99a36d0dd7e8f9008e1e5f6de43fb708747"
+      "macos-universal": "b81c034fd473d7d09f58e1cd4a52f2d785dcb474ca6dfd0bd642ba1ef50dcef1",
+      "macos-arm64": "cf9fcb94f5498dce8bdda121655ab81a0b76c74c7f087028ca3e016c325dcd56",
+      "macos-x64": "f56c4455813e3318f07781d4c7c7db5dcf0797e834c13b8cfe3fb3bcea395852"
     },
     "size": {
-      "macos-universal": 37760788,
-      "macos-arm64": 17611507,
-      "macos-x64": 19699918
+      "macos-universal": 37773980,
+      "macos-arm64": 17615552,
+      "macos-x64": 19700978
     }
   }
 }

@@ -294,5 +294,8 @@
   "dl_for": "{chip} 版をダウンロード",
   "other_builds": "その他の Mac：",
   "chip_universal": "ユニバーサル",
-  "chip_note": "この Mac（{chip}）向けを選びました。"
+  "chip_note": "この Mac（{chip}）向けを選びました。",
+  "shot_cap": "エージェントが launch-plan.md を書くと、書いている途中からチャットの横にノートが開きます。",
+  "shot_meta": "Mieru 1.5",
+  "shot_alt": "Mieru のウィンドウ：アプリのリリース計画を立てたセッション。チャットにリスクの表、右パネルにエージェントが書いた Markdown のノート。"
 }

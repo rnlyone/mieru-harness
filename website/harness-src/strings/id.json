@@ -294,5 +294,8 @@
   "dl_for": "Unduh untuk {chip}",
   "other_builds": "Mac lain:",
   "chip_universal": "Universal",
-  "chip_note": "Dipilih untuk Mac ini ({chip})."
+  "chip_note": "Dipilih untuk Mac ini ({chip}).",
+  "shot_cap": "Agen menulis launch-plan.md, dan catatannya terbuka di samping chat selagi ditulis.",
+  "shot_meta": "Mieru 1.5",
+  "shot_alt": "Jendela Mieru: sesi yang merencanakan peluncuran aplikasi, dengan tabel risiko di chat dan catatan Markdown yang ditulis agen terbuka di panel kanan."
 }
