@@ -1,6 +1,6 @@
 {
   "title": "Mieru Harness for macOS",
-  "desc": "Mieru は Swift と Rust 製エンジンで作られた、AI コーディングエージェントのための Mac ネイティブアプリです。セッションは 0.03 秒で起動し、待機中のエンジンは約 19 MB。ひとつのユニバーサルアプリが macOS 11 Big Sur 以降の Intel と Apple シリコンで動きます。",
+  "desc": "Mieru は Swift と Rust 製エンジンで作られた、AI コーディングエージェントのための Mac ネイティブアプリです。セッションは 0.03 秒で起動し、待機中のエンジンは約 19 MB。ひとつのユニバーサルアプリが macOS 10.15 Catalina 以降の Intel と Apple シリコンで動きます。",
   "nav_label": "ページ内の項目",
   "lang_label": "言語",
   "nav_features": "機能",
@@ -9,7 +9,7 @@
   "get": "ダウンロード",
   "hero_label": "01 / Mieru Harness",
   "h1": "どの Mac でも、軽く動く。",
-  "lede": "<strong>Mieru</strong> は Swift と Rust 製エンジンで作られた、AI コーディングエージェントのための Mac ネイティブアプリです。セッションは 0.03 秒で起動し、待機中のエンジンは約 19 MB。{dmg_mb} のダウンロードひとつで、macOS 11 Big Sur 以降の Intel と Apple シリコンの両方で動きます。",
+  "lede": "<strong>Mieru</strong> は Swift と Rust 製エンジンで作られた、AI コーディングエージェントのための Mac ネイティブアプリです。セッションは 0.03 秒で起動し、待機中のエンジンは約 19 MB。{dmg_mb} のダウンロードひとつで、macOS 10.15 Catalina 以降の Intel と Apple シリコンの両方で動きます。",
   "btn_install": "インストール方法",
   "note": "<b>ダウンロードは一度だけ。</b>次のバージョンからはアプリ内の Check for Updates で、SHA-256 と署名を確認したうえで更新されます。",
   "cap": "見える · mieru · to be seen",
@@ -135,13 +135,13 @@
   "nav_old": "互換性",
   "nav_ent": "法人向け",
   "old_label": "03 / 互換性",
-  "old_meta": "macOS 11 Big Sur 以降",
+  "old_meta": "macOS 10.15 Catalina 以降",
   "old_h2": "今の Mac も、今の環境も、そのままで。",
   "old_p": "Mieru は、いま使っている macOS のまま最新の AI コーディングエージェントを使えるようにします。Intel でも Apple シリコンでも、使い慣れたモデル、スキル、ツールのままで。",
   "old_data": [
     [
-      "macOS 11 Big Sur 以降",
-      "Big Sur、Monterey、Ventura とそれ以降。Monterey の Intel MacBook Pro で動作確認済みです。"
+      "macOS 10.15 Catalina 以降",
+      "Catalina、Big Sur、Monterey、Ventura とそれ以降。Monterey の Intel MacBook Pro で動作確認済みです。"
     ],
     [
       "Intel と Apple シリコン",
@@ -190,7 +190,7 @@
     ],
     [
       "古いMac",
-      "macOS 11 以降。OpenCore Legacy Patcher も、保護機能の無効化も不要です。"
+      "macOS 10.15 以降。OpenCore Legacy Patcher も、保護機能の無効化も不要です。"
     ],
     [
       "プロバイダとモデル",
@@ -213,6 +213,7 @@
   ],
   "f_os": "使用中の最も古い macOS",
   "f_os_opts": [
+    "macOS 10.15 Catalina",
     "macOS 11 Big Sur",
     "macOS 12 Monterey",
     "macOS 13 Ventura",
@@ -297,5 +298,21 @@
   "chip_note": "この Mac（{chip}）向けを選びました。",
   "shot_cap": "エージェントが launch-plan.md を書くと、書いている途中からチャットの横にノートが開きます。",
   "shot_meta": "Mieru 1.5",
-  "shot_alt": "Mieru のウィンドウ：アプリのリリース計画を立てたセッション。チャットにリスクの表、右パネルにエージェントが書いた Markdown のノート。"
+  "shot_alt": "Mieru のウィンドウ：アプリのリリース計画を立てたセッション。チャットにリスクの表、右パネルにエージェントが書いた Markdown のノート。",
+  "nav_donate": "寄付",
+  "dn_title": "Mieru を支援する：寄付",
+  "dn_desc": "Mieru は無料のオープンソースで、ひとりの開発者が作っています。PayPal、Saweria、GitHub Sponsors で支援できます。",
+  "dn_label": "支援",
+  "dn_meta": "無料・オープンソース",
+  "dn_h1": "Mieru を無料のままに。",
+  "dn_lede": "Mieru はひとりの開発者が作り、無料のオープンソースとして公開しています。寄付はテスト用の Mac、署名、そして各リリースにかかる時間に使われます。金額は問いません。一回でも毎月でも。",
+  "dn_where": "寄付の方法",
+  "dn_paypal": "カードや PayPal 残高で、どの国からでも。",
+  "dn_saweria": "QRIS、電子ウォレット、銀行振込（インドネシア向け）。",
+  "dn_github": "GitHub アカウントから、毎月または一回。",
+  "dn_open": "{name} を開く",
+  "dn_other": "ほかの応援方法",
+  "dn_other_1": "GitHub でリポジトリにスターを付ける",
+  "dn_other_2": "アプリからバグを報告する：Help › Report a Problem",
+  "dn_other_3": "古い Mac でコードを書く友人に教える"
 }

@@ -17,7 +17,8 @@ COMMON=(-O -swift-version 5 -sdk "$SDK" -module-cache-path "$PWD/build/module-ca
 echo "== compiling arm64 =="
 swiftc src/*.swift "${COMMON[@]}" -target arm64-apple-macos11.0 -o build/dsh-native-arm64
 
-if swiftc src/*.swift "${COMMON[@]}" -target x86_64-apple-macos11.0 -o build/dsh-native-x64 2>build/x64.err; then
+# Intel Macs back to macOS 10.15 Catalina (Apple silicon starts at macOS 11).
+if swiftc src/*.swift "${COMMON[@]}" -target x86_64-apple-macos10.15 -o build/dsh-native-x64 2>build/x64.err; then
     lipo -create -output build/dsh-native build/dsh-native-arm64 build/dsh-native-x64
     echo "== universal (arm64 + x86_64) =="
 else
@@ -55,13 +56,15 @@ echo "  bundled $("$APP/Contents/Resources/ante/ante" --version)"
 
 # mieru-kit (kit/, Rust): spreadsheets and Markdown for the Browser tab. Without cargo the
 # app still builds; the Browser tab then falls back to Mieru's own simpler readers.
+# rustup puts cargo in ~/.cargo/bin, which a fresh shell may not have on its PATH.
+[ -x "$HOME/.cargo/bin/cargo" ] && export PATH="$HOME/.cargo/bin:$PATH"
 if command -v cargo >/dev/null 2>&1; then
     echo "== building mieru-kit =="
-    export MACOSX_DEPLOYMENT_TARGET=11.0
+    export MACOSX_DEPLOYMENT_TARGET=10.15
     KITS=()
     for T in aarch64-apple-darwin x86_64-apple-darwin; do
-        if cargo build --manifest-path kit/Cargo.toml --release --target "$T" --target-dir build/kit 2>build/kit-$T.err; then
-            KITS+=("build/kit/$T/release/mieru-kit")
+        if cargo build --manifest-path kit/Cargo.toml --release --target "$T" --target-dir kit/target 2>build/kit-$T.err; then
+            KITS+=("kit/target/$T/release/mieru-kit")
         else
             echo "  mieru-kit for $T failed:"; tail -5 "build/kit-$T.err" || true
         fi
@@ -74,6 +77,11 @@ if command -v cargo >/dev/null 2>&1; then
 else
     echo "== mieru-kit skipped (no cargo) =="
 fi
+
+# macOS 10.15 has no SF Symbols: the ones the app names go in as template images.
+echo "== symbols for macOS 10.15 =="
+swiftc tools/export-symbols.swift -O -sdk "$SDK" -module-cache-path "$PWD/build/module-cache" -target arm64-apple-macos11.0 -o build/export-symbols
+build/export-symbols "$APP/Contents/Resources/symbols" src/*.swift
 
 echo "== ad-hoc signing =="
 codesign --force --deep --sign - "$APP"

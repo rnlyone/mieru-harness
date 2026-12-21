@@ -55,6 +55,8 @@ final class RightPanel: NSView {
     var onReveal: (() -> Void)?
     /// The current session's workspace folder, for files given relative to it.
     var workspaceRoot: (() -> String?)?
+    /// A review draft made in a preview's annotation mode, to attach to the next message.
+    var onDraftAttachment: ((URL) -> Void)? { didSet { browser.onDraftAttachment = onDraftAttachment } }
     /// Files that open in a Browser tab: media in a player, spreadsheets in the grid.
     static let mediaExtensions: Set<String> = LocalViewer.media.union(LocalViewer.sheets)
 
@@ -197,11 +199,15 @@ final class RightPanel: NSView {
         onReveal?()
         if tabs.first(where: { $0.id == id }) == nil {
             let v = FilePreview(api: api, scope: s, path: path)
+            v.absolutePath = path.hasPrefix("/") ? path : workspaceRoot?().map { ($0 as NSString).appendingPathComponent(path) }
+            v.onDraft = { [weak self] u in self?.onDraftAttachment?(u) }
             tabs.append(Tab(id: id, kind: .preview, title: (path as NSString).lastPathComponent, view: v))
             rebuildStrip()
         }
         select(id)
     }
+
+    func demoAnnotate() { (tabs.first { $0.id == selected }?.view as? FilePreview)?.demoAnnotate() }
 
     func close(_ id: String) {
         guard let i = tabs.firstIndex(where: { $0.id == id }) else { return }
@@ -1170,12 +1176,201 @@ final class FilePreview: NSView {
         }
     }
 
+    // -- annotation mode -------------------------------------------------------------------
+
+    /// The file on disk, for placing comments back in it (slide, paragraph, cell).
+    var absolutePath: String?
+    var onDraft: ((URL) -> Void)?
+    private struct Note { let page: Int; let quote: String; let comment: String; let marks: [PDFAnnotation] }
+    private var notes: [Note] = []
+    private var annotating = false
+    private weak var pdf: AnnotatingPDFView?
+    private let annotateButton = NSButton()
+    private let notesButton = NSPopUpButton(frame: .zero, pullsDown: true)
+    private let draftButton = NSButton()
+    private var commentPopover: NSPopover?
+
     private func showPDF(_ doc: PDFDocument) {
-        let v = PDFView()
+        let v = AnnotatingPDFView()
         v.document = doc
         v.autoScales = true
         v.backgroundColor = .clear
+        v.onSelectionDone = { [weak self] in self?.selectionDone() }
+        pdf = v
         show(v)
+        addToolbar(above: v)
+    }
+
+    /// Annotate, the comments made so far, and Draft as Attachment, over the document.
+    private func addToolbar(above v: NSView) {
+        guard let card = v.superview else { return }
+        annotateButton.title = " Annotate"
+        annotateButton.image = symbol("highlighter", "Annotate", size: 12)
+        annotateButton.imagePosition = .imageLeading
+        annotateButton.setButtonType(.pushOnPushOff)
+        annotateButton.bezelStyle = .recessed
+        annotateButton.font = .systemFont(ofSize: 12, weight: .medium)
+        annotateButton.target = self
+        annotateButton.action = #selector(toggleAnnotate)
+        annotateButton.toolTip = "Select text in the document, then comment on it"
+        notesButton.isBordered = false
+        notesButton.font = .systemFont(ofSize: 12)
+        (notesButton.cell as? NSPopUpButtonCell)?.arrowPosition = .arrowAtBottom
+        draftButton.title = "Draft as Attachment"
+        draftButton.bezelStyle = .recessed
+        draftButton.font = .systemFont(ofSize: 12, weight: .medium)
+        draftButton.target = self
+        draftButton.action = #selector(draftNotes)
+        draftButton.toolTip = "Write the comments into a review file and attach it to your next message"
+        let hint = makeLabel("Select text to comment on it", size: 11.5, color: Theme.inkSoft)
+        hint.identifier = NSUserInterfaceItemIdentifier("hint")
+        let bar = hstack([annotateButton, hint, NSView(), notesButton, draftButton], spacing: 8)
+        bar.alignment = .centerY
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(bar)
+        // The card moves down to make room for the bar.
+        for c in constraints where (c.firstItem as? NSView) === card && c.firstAttribute == .top { c.isActive = false }
+        NSLayoutConstraint.activate([
+            bar.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            bar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            card.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 6),
+        ])
+        refreshToolbar()
+    }
+
+    private func refreshToolbar() {
+        annotateButton.state = annotating ? .on : .off
+        annotateButton.contentTintColor = annotating ? .controlAccentColor : Theme.ink
+        (annotateButton.superview?.subviews.first { $0.identifier?.rawValue == "hint" })?.isHidden = !annotating || !notes.isEmpty
+        notesButton.isHidden = notes.isEmpty
+        draftButton.isHidden = notes.isEmpty
+        notesButton.removeAllItems()
+        notesButton.addItem(withTitle: "\(notes.count) comment\(notes.count == 1 ? "" : "s")")
+        for (i, n) in notes.enumerated() {
+            let title = "p. \(n.page): " + (n.comment.isEmpty ? "“" + n.quote.prefix(40) + "”" : String(n.comment.prefix(60)))
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+            sub.addItem(ClosureMenuItem("Go to Comment") { [weak self] in
+                guard let self = self, let mark = self.notes[safe: i]?.marks.first, let page = mark.page else { return }
+                self.pdf?.go(to: mark.bounds, on: page)
+            })
+            sub.addItem(ClosureMenuItem("Remove Comment") { [weak self] in self?.removeNote(i) })
+            item.submenu = sub
+            notesButton.menu?.addItem(item)
+        }
+        if notes.count > 1 {
+            notesButton.menu?.addItem(.separator())
+            notesButton.menu?.addItem(ClosureMenuItem("Remove All Comments") { [weak self] in
+                guard let self = self else { return }
+                while !self.notes.isEmpty { self.removeNote(0) }
+            })
+        }
+    }
+
+    /// Turns annotation on, comments on one phrase and opens the box for another (visual checks).
+    func demoAnnotate() {
+        guard let doc = pdf?.document else { return }
+        toggleAnnotate()
+        if let a = doc.findString("cara hidup", withOptions: .caseInsensitive).first { addNote(a, quote: a.string ?? "", comment: "Make this the title.") }
+        if let b = doc.findString("120 shops in the city", withOptions: .caseInsensitive).first { pdf?.setCurrentSelection(b, animate: false); selectionDone() }
+    }
+
+    @objc private func toggleAnnotate() {
+        annotating.toggle()
+        pdf?.annotating = annotating
+        refreshToolbar()
+    }
+
+    private func removeNote(_ i: Int) {
+        guard notes.indices.contains(i) else { return }
+        for m in notes[i].marks { m.page?.removeAnnotation(m) }
+        notes.remove(at: i)
+        refreshToolbar()
+    }
+
+    /// Text selected while annotating: ask for the comment beside it.
+    private func selectionDone() {
+        guard annotating, let v = pdf, let sel = v.currentSelection, let page = sel.pages.first,
+              let quote = sel.string?.trimmingCharacters(in: .whitespacesAndNewlines), !quote.isEmpty else { return }
+        commentPopover?.close()
+        let field = NSTextField(string: "")
+        field.placeholderString = "What should change here?"
+        field.font = .systemFont(ofSize: 13)
+        field.widthAnchor.constraint(equalToConstant: 280).isActive = true
+        let quoteLabel = makeLabel("“" + String(quote.prefix(140)) + (quote.count > 140 ? "…”" : "”"), size: 11.5, color: Theme.inkSoft)
+        quoteLabel.maximumNumberOfLines = 3
+        quoteLabel.preferredMaxLayoutWidth = 280
+        let pop = NSPopover()
+        pop.behavior = .transient
+        let add = pushButton("Comment", primary: true) { [weak self, weak pop] in
+            self?.addNote(sel, quote: quote, comment: field.stringValue)
+            pop?.close()
+        }
+        add.keyEquivalent = "\r"
+        let cancel = pushButton("Cancel") { [weak pop] in pop?.close() }
+        let box = vstack([quoteLabel, field, hstack([NSView(), cancel, add], spacing: 8)], spacing: 8)
+        box.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        let vc = NSViewController()
+        vc.view = box
+        pop.contentViewController = vc
+        let rect = v.convert(sel.bounds(for: page), from: page)
+        pop.show(relativeTo: rect.insetBy(dx: -2, dy: -2), of: v, preferredEdge: .maxY)
+        commentPopover = pop
+        DispatchQueue.main.async { field.window?.makeFirstResponder(field) }
+    }
+
+    private func addNote(_ sel: PDFSelection, quote: String, comment: String) {
+        guard let doc = pdf?.document else { return }
+        var marks: [PDFAnnotation] = []
+        for line in sel.selectionsByLine() {
+            guard let page = line.pages.first else { continue }
+            let mark = PDFAnnotation(bounds: line.bounds(for: page), forType: .highlight, withProperties: nil)
+            mark.color = NSColor.systemYellow.withAlphaComponent(0.45)
+            if !comment.isEmpty { mark.contents = comment }
+            page.addAnnotation(mark)
+            marks.append(mark)
+        }
+        let first = sel.pages.first.map { doc.index(for: $0) + 1 } ?? 1
+        notes.append(Note(page: first, quote: quote, comment: comment.trimmingCharacters(in: .whitespacesAndNewlines), marks: marks))
+        pdf?.clearSelection()
+        refreshToolbar()
+    }
+
+    /// The comments as a review file (Rust places each in the source file), then attached.
+    @objc private func draftNotes() {
+        guard !notes.isEmpty else { return }
+        let file = absolutePath ?? path
+        let name = (file as NSString).lastPathComponent
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let out = mieruDataDir() + "/annotations/\((name as NSString).deletingPathExtension) review \(stamp.prefix(19)).md"
+        let input: J = ["out": out, "notes": notes.map { ["page": $0.page, "quote": $0.quote, "comment": $0.comment] as J }]
+        draftButton.isEnabled = false
+        let notes = self.notes
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var made: String?
+            if case .success(let d) = Kit.run(["annotate", file], input: Data(jsonText(input, pretty: false).utf8), timeout: 30),
+               let j = try? JSONSerialization.jsonObject(with: d) as? J { made = j.str("path") }
+            // Without the kit, the same draft with pages only.
+            if made == nil { made = FilePreview.writeDraft(file: file, notes: notes.map { ($0.page, $0.quote, $0.comment) }, to: out) }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.draftButton.isEnabled = true
+                guard let p = made else { NSSound.beep(); return }
+                self.onDraft?(URL(fileURLWithPath: p))
+            }
+        }
+    }
+
+    static func writeDraft(file: String, notes: [(Int, String, String)], to out: String) -> String? {
+        var md = "# Review notes: \((file as NSString).lastPathComponent)\n\nFile: `\(file)`\n\nComments made on this file in the preview. Use them to revise it.\n"
+        for (i, n) in notes.enumerated() {
+            let quote: String = n.1.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n")
+            let comment: String = n.2.isEmpty ? "(No comment: revisit this part.)" : n.2
+            md += "\n## \(i + 1). Page \(n.0)\n\n\(quote)\n\n\(comment)\n"
+        }
+        try? FileManager.default.createDirectory(atPath: (out as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        return (try? md.write(toFile: out, atomically: true, encoding: .utf8)) == nil ? nil : out
     }
 
     private func show(_ v: NSView) {
@@ -1197,6 +1392,16 @@ final class FilePreview: NSView {
             v.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
             v.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -8),
         ])
+    }
+}
+
+/// A PDF view that says when a selection made with the mouse is finished.
+final class AnnotatingPDFView: PDFView {
+    var annotating = false
+    var onSelectionDone: (() -> Void)?
+    override func mouseUp(with event: NSEvent) {
+        super.mouseUp(with: event)
+        if annotating { onSelectionDone?() }
     }
 }
 
@@ -1229,15 +1434,14 @@ final class RoundedClip: NSView {
 
 func fileIcon(_ name: String, isDir: Bool) -> NSImage {
     let img: NSImage
-    if isDir {
-        img = NSWorkspace.shared.icon(for: .folder)
+    let ext = (name as NSString).pathExtension
+    if #available(macOS 11.0, *) {
+        if isDir { img = NSWorkspace.shared.icon(for: .folder) }
+        else if !ext.isEmpty, let t = UTType(filenameExtension: ext) { img = NSWorkspace.shared.icon(for: t) }
+        else { img = NSWorkspace.shared.icon(for: .data) }
     } else {
-        let ext = (name as NSString).pathExtension
-        if #available(macOS 11.0, *), !ext.isEmpty, let t = UTType(filenameExtension: ext) {
-            img = NSWorkspace.shared.icon(for: t)
-        } else {
-            img = NSWorkspace.shared.icon(for: .data)
-        }
+        // 10.15: the same icons by file type.
+        img = NSWorkspace.shared.icon(forFileType: isDir ? NSFileTypeForHFSTypeCode(OSType(kGenericFolderIcon)) : (ext.isEmpty ? "public.data" : ext))
     }
     img.size = NSSize(width: 18, height: 18)
     return img

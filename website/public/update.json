@@ -1,24 +1,24 @@
 {
   "schemaVersion": 1,
   "latest": {
-    "version": "1.5.0-preview.0.3.1",
-    "notes": "Mieru 1.5.0 Preview 0.3.1: pesan pertama di sesi baru tidak lagi hilang; ↑ memanggil pesan terakhir; layar New Session baru ala DSH; Agent Presets (Standard, PTC, Minimal, Creator) dan Built-in Plugins di Settings, dengan opsi mulai dalam Plan mode; persetujuan (Always Ask, Auto Mode, Always Allow) kini terpisah dari sandbox (Read Only, Workspace Write, Full Access); spreadsheet tampil lengkap dengan gaya aslinya dan agen tidak lagi membuka Excel; pratinjau gambar dalam lightbox; mode Light/Dark dan gaya sidebar kiri dan panel kanan yang terpisah; scroll lebih halus; Restart tidak lagi mengosongkan obrolan.",
-    "releasedAt": "2026-12-21T06:31:44Z",
-    "minMacOS": "11.0",
+    "version": "1.5.0-preview.0.4",
+    "notes": "Mieru 1.5.0 Preview 0.4: membuka obrolan lama kini mulus dengan spinner hanya bila lewat 0,5 detik; agen bisa memakai Browser Mieru dengan kursornya sendiri (membuka halaman, membaca, mengklik, mengetik, menggulir) sambil Anda menonton, dengan tombol Stop; mode Annotate untuk PDF, DOCX, PPTX dan XLSX: beri komentar lalu jadikan lampiran untuk pesan berikutnya; pilih teks di obrolan untuk Ask in side chat atau Quote; menu / bisa dipakai di mana saja dalam pesan; waktu relatif di samping ikon balasan; chat yang diarsipkan kini jelas berbeda di sidebar; klik dua kali di title bar memperbesar jendela; jarak logo sidebar dirapikan; dialog pasang plugin tidak lagi berulang; Stop lalu Rewind kini berhasil; timer Thinking tidak lagi salah; mendukung macOS 10.15 Catalina; menu Support Mieru (Donate); alamat update pindah ke update.harness.mieru.or.id.",
+    "releasedAt": "2026-12-21T12:38:09Z",
+    "minMacOS": "10.15",
     "downloads": {
-      "macos-universal": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.3.1-macos.dmg",
-      "macos-arm64": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.3.1-macos-arm64.dmg",
-      "macos-x64": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.3.1-macos-x64.dmg"
+      "macos-universal": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.4-macos.dmg",
+      "macos-arm64": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.4-macos-arm64.dmg",
+      "macos-x64": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.4-macos-x64.dmg"
     },
     "sha256": {
-      "macos-universal": "6a3473c8be1339b54d9b522448726dfe8ccae1351fa82fe0f29b6bbf17d1da27",
-      "macos-arm64": "afd2871dd2c6c0df4f49c5dca46f58f7b78ad28b2331b5b04e2467499e1f6c51",
-      "macos-x64": "5f6538b46af6a0792d01f9dcdd85e8b245de1e023239888f32111fe31af559de"
+      "macos-universal": "774d4a01a401a64351c5dce49a776a600b2d6c9fa1f495d2366795a76b50296a",
+      "macos-arm64": "881b5203030d05f94253458cdd498ec448f746b43cecf33b9de1aed8971a900e",
+      "macos-x64": "e6342fa5ef6002f8d5b42266c0cdb15d6d62067802f50c9b163a21c084c1a318"
     },
     "size": {
-      "macos-universal": 38755745,
-      "macos-arm64": 17742284,
-      "macos-x64": 19851805
+      "macos-universal": 41022241,
+      "macos-arm64": 19050507,
+      "macos-x64": 21145110
     }
   }
 }

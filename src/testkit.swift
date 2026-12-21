@@ -27,7 +27,7 @@ func runBackendTest(_ args: [String]) -> Never {
         print(failures.isEmpty ? "PASS" : "FAILED: " + failures.joined(separator: "; "))
         exit(failures.isEmpty ? 0 : 1)
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 120) { print("timed out"); failures.append("timeout"); finish() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 180) { print("timed out"); failures.append("timeout"); finish() }
 
     // Approvals: allow every one.
     var asked = 0
@@ -51,7 +51,7 @@ func runBackendTest(_ args: [String]) -> Never {
             case "event":
                 guard let e = f.obj("event") else { return }
                 records[id, default: []].append(e)
-                print("  [\(id.suffix(6))] \(e.str("type") ?? "")")
+                print("  [\(id.suffix(6))] \(e.str("type") ?? "")" + (e.str("type") == "notice" ? " " + String(jsonText(e["data"] ?? "", pretty: false).prefix(300)) : ""))
                 if e.str("type") == "turn/end" {
                     turnEnds[id, default: 0] += 1
                     let ready = waiters.filter { $0.0 == id && $0.1 <= turnEnds[id]! }
@@ -159,7 +159,7 @@ func runBackendTest(_ args: [String]) -> Never {
                                                     api.call("credentials/unset", ["ref": "OPENROUTER_API_KEY"]) { _ in
                                                         check(Keys.get("OPENROUTER_API_KEY") == nil, "a key is removed")
                                                         let hooks = TestHooks(folder: folder, prompt: { prompt(sid, $0) }, afterTurns: { afterTurns(sid, $0, $1) },
-                                                                              turns: { turnEnds[sid] ?? 0 }, asked: { asked })
+                                                                              turns: { turnEnds[sid] ?? 0 }, asked: { asked }, records: { records[sid] ?? [] })
                                                         runCompatTests(api, session: sid, hooks: hooks, check: check) { finish() }
                                                     }
                                                 }
@@ -186,6 +186,7 @@ private struct TestHooks {
     let afterTurns: (Int, @escaping () -> Void) -> Void
     let turns: () -> Int
     let asked: () -> Int
+    let records: () -> [J]
 }
 
 /// The 1.4 Settings and Plugins calls, answered from Ante.
@@ -387,6 +388,31 @@ private func runCompatTests(_ api: DSHAPI, session sid: String, hooks: TestHooks
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+    print("== stop before the reply, then rewind")
+    step { next in
+        let n = hooks.turns()
+        hooks.prompt("Slow: take your time")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            backend.host(sid)?.cancel()
+            hooks.afterTurns(n + 1) {
+                let rs = hooks.records()
+                let end = rs.last { $0.str("type") == "turn/end" }
+                check((end?.at("data.reason.kind") as? String) != "error", "Stop ends the turn as stopped, not as an error: \(end?.at("data.reason.kind") ?? "-")")
+                guard let msg = rs.last(where: { $0.str("type") == "user/message" }), let seq = msg.int("seq") else { check(false, "the stopped message is there"); next(); return }
+                api.call("session/rewind", ["sessionId": sid, "atSeq": seq]) { r in
+                    check((try? r.get()) != nil, "rewind to the stopped message is accepted")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                        let after = hooks.records()
+                        for nrec in after where nrec.str("type") == "notice" { print("  notice: \(jsonText(nrec, pretty: false).prefix(400))") }
+                        let texts = after.filter { $0.str("type") == "user/message" }.map { jsonText($0, pretty: false) }
+                        check(!texts.contains { $0.contains("Slow: take your time") }, "the stopped message is gone after rewind")
+                        check(!after.contains { jsonText($0, pretty: false).contains("out of reach") }, "no 'out of reach' error")
+                        next()
                     }
                 }
             }

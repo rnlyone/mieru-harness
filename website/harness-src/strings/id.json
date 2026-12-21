@@ -1,6 +1,6 @@
 {
   "title": "Mieru Harness untuk macOS",
-  "desc": "Mieru adalah aplikasi Mac native untuk agen coding AI, dibuat dengan Swift dan engine yang ditulis dengan Rust. Sesi mulai dalam 0,03 detik, engine yang diam memakai sekitar 19 MB, dan satu aplikasi universal jalan di macOS 11 Big Sur ke atas, Intel maupun Apple silicon.",
+  "desc": "Mieru adalah aplikasi Mac native untuk agen coding AI, dibuat dengan Swift dan engine yang ditulis dengan Rust. Sesi mulai dalam 0,03 detik, engine yang diam memakai sekitar 19 MB, dan satu aplikasi universal jalan di macOS 10.15 Catalina ke atas, Intel maupun Apple silicon.",
   "nav_label": "Bagian halaman",
   "lang_label": "Bahasa",
   "nav_features": "Isi",
@@ -9,7 +9,7 @@
   "get": "Unduh",
   "hero_label": "01 / Mieru Harness",
   "h1": "Cukup ringan untuk Mac apa pun.",
-  "lede": "<strong>Mieru</strong> adalah aplikasi Mac native untuk agen coding AI, dibuat dengan Swift dan engine yang ditulis dengan Rust. Sesi mulai dalam 0,03 detik, engine yang diam memakai sekitar 19 MB, dan satu unduhan {dmg_mb} jalan di macOS 11 Big Sur ke atas, di Intel maupun Apple silicon.",
+  "lede": "<strong>Mieru</strong> adalah aplikasi Mac native untuk agen coding AI, dibuat dengan Swift dan engine yang ditulis dengan Rust. Sesi mulai dalam 0,03 detik, engine yang diam memakai sekitar 19 MB, dan satu unduhan {dmg_mb} jalan di macOS 10.15 Catalina ke atas, di Intel maupun Apple silicon.",
   "btn_install": "Cara memasang",
   "note": "<b>Satu unduhan, lalu selesai.</b> Versi berikutnya dipasang dari dalam aplikasi lewat Check for Updates, lengkap dengan cek SHA-256 dan tanda tangan.",
   "cap": "見える · mieru · terlihat",
@@ -135,13 +135,13 @@
   "nav_old": "Kompatibilitas",
   "nav_ent": "Enterprise",
   "old_label": "03 / Kompatibilitas",
-  "old_meta": "macOS 11 Big Sur ke atas",
+  "old_meta": "macOS 10.15 Catalina ke atas",
   "old_h2": "Tetap pakai Mac Anda, tetap pakai setup Anda.",
   "old_p": "Mieru membawa agen coding AI terkini ke macOS yang sudah ada di Mac Anda, di Intel maupun Apple silicon, dengan model, skill dan alat yang sudah Anda pakai.",
   "old_data": [
     [
-      "macOS 11 Big Sur ke atas",
-      "Big Sur, Monterey, Ventura dan yang lebih baru. Diuji di MacBook Pro Intel dengan Monterey."
+      "macOS 10.15 Catalina ke atas",
+      "Catalina, Big Sur, Monterey, Ventura dan yang lebih baru. Diuji di MacBook Pro Intel dengan Monterey."
     ],
     [
       "Intel dan Apple silicon",
@@ -190,7 +190,7 @@
     ],
     [
       "Mac lama",
-      "macOS 11 ke atas, tanpa OpenCore Legacy Patcher dan tanpa mematikan proteksi."
+      "macOS 10.15 ke atas, tanpa OpenCore Legacy Patcher dan tanpa mematikan proteksi."
     ],
     [
       "Provider dan model",
@@ -213,6 +213,7 @@
   ],
   "f_os": "macOS tertua yang dipakai",
   "f_os_opts": [
+    "macOS 10.15 Catalina",
     "macOS 11 Big Sur",
     "macOS 12 Monterey",
     "macOS 13 Ventura",
@@ -297,5 +298,21 @@
   "chip_note": "Dipilih untuk Mac ini ({chip}).",
   "shot_cap": "Agen menulis launch-plan.md, dan catatannya terbuka di samping chat selagi ditulis.",
   "shot_meta": "Mieru 1.5",
-  "shot_alt": "Jendela Mieru: sesi yang merencanakan peluncuran aplikasi, dengan tabel risiko di chat dan catatan Markdown yang ditulis agen terbuka di panel kanan."
+  "shot_alt": "Jendela Mieru: sesi yang merencanakan peluncuran aplikasi, dengan tabel risiko di chat dan catatan Markdown yang ditulis agen terbuka di panel kanan.",
+  "nav_donate": "Donasi",
+  "dn_title": "Dukung Mieru: donasi",
+  "dn_desc": "Mieru gratis dan open source, dibuat oleh satu developer. Dukung lewat PayPal, Saweria atau GitHub Sponsors.",
+  "dn_label": "Dukung",
+  "dn_meta": "Gratis dan open source",
+  "dn_h1": "Bantu Mieru tetap gratis.",
+  "dn_lede": "Mieru dibuat oleh satu developer dan tetap gratis serta open source. Donasi membiayai Mac untuk pengujian, penandatanganan aplikasi, dan waktu untuk setiap rilis. Berapa pun membantu, sekali atau bulanan.",
+  "dn_where": "Tempat berdonasi",
+  "dn_paypal": "Kartu dan saldo PayPal, dari negara mana pun.",
+  "dn_saweria": "QRIS, e-wallet dan transfer bank, untuk Indonesia.",
+  "dn_github": "Bulanan atau sekali, lewat akun GitHub Anda.",
+  "dn_open": "Buka {name}",
+  "dn_other": "Cara lain membantu",
+  "dn_other_1": "Beri bintang repositori di GitHub",
+  "dn_other_2": "Laporkan bug dari aplikasi: Help › Report a Problem",
+  "dn_other_3": "Ceritakan ke teman yang coding di Mac lama"
 }

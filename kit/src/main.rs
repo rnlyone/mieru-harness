@@ -3,10 +3,14 @@
 //!   mieru-kit sheet-read <path>    JSON {sheets:[{name, rows, truncated}], readOnly?, saveAs?}
 //!   mieru-kit sheet-write <path>   grid JSON on stdin {sheets:[{name, rows}]}; prints {path}
 //!   mieru-kit md                   Markdown on stdin, HTML on stdout (GitHub flavoured)
+//!   mieru-kit annotate <path>     notes JSON on stdin {out, notes:[{page, quote, comment}]}; writes a
+//!                                  Markdown review draft to `out`, each note placed in the file
 //!   mieru-kit md-blocks            Markdown on stdin; JSON [{kind, html, open}] by top-level block,
 //!                                  the last one marked open while it may still be growing
 //!
 //! Errors go to stderr with a non-zero exit, in words a person can act on.
+
+mod annotate;
 
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -25,8 +29,9 @@ fn main() {
         Some("sheet-write") => args.get(1).ok_or("Which file?".to_string()).and_then(|p| sheet_write(Path::new(p))),
         Some("md") => stdin().map(|t| markdown(&t)),
         Some("md-blocks") => stdin().map(|t| md_blocks(&t)),
+        Some("annotate") => args.get(1).ok_or("Which file?".to_string()).and_then(|p| stdin().and_then(|t| annotate::annotate(Path::new(p), &t))),
         Some("--version") => Ok(env!("CARGO_PKG_VERSION").to_string()),
-        _ => Err("usage: mieru-kit sheet-read|sheet-write <path> | md | md-blocks".into()),
+        _ => Err("usage: mieru-kit sheet-read|sheet-write|annotate <path> | md | md-blocks".into()),
     };
     match result {
         Ok(out) => {

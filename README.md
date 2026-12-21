@@ -2,11 +2,11 @@
 
 **A native macOS app for AI coding agents.** Swift and AppKit outside, the Rust
 [Ante](https://github.com/AntigmaLabs/ante) engine inside. No Electron, no Node.js, no
-Chromium. Sessions start in about 0.03 seconds, and it runs on macOS 11 Big Sur and later,
+Chromium. Sessions start in about 0.03 seconds, and it runs on macOS 10.15 Catalina and later,
 on Apple silicon and Intel.
 
 [![Latest release](https://img.shields.io/github/v/release/rnlyone/mieru-harness?include_prereleases&label=release)](https://github.com/rnlyone/mieru-harness/releases)
-![macOS 11+](https://img.shields.io/badge/macOS-11%2B-black)
+![macOS 10.15+](https://img.shields.io/badge/macOS-10.15%2B-black)
 ![Apple silicon and Intel](https://img.shields.io/badge/chips-Apple%20silicon%20%7C%20Intel-black)
 [![MIT](https://img.shields.io/badge/license-MIT-black)](LICENSE)
 
@@ -81,7 +81,7 @@ After that, Mieru updates itself: **Mieru → Check for Updates…**.
 
 ## Requirements
 
-- macOS 11 Big Sur or later, on Apple silicon or Intel.
+- macOS 10.15 Catalina or later on Intel, macOS 11 or later on Apple silicon.
 - A DeepSeek API key, an Antix account, or a key for another provider (local Ollama and
   LM Studio need none).
 
@@ -99,7 +99,7 @@ Telemetry is off. Sessions made with DeepSeek Harness (Mieru 1.4 and earlier) st
 
 ## Updates
 
-Mieru checks `https://dsh-native.ruzman.my.id/update.json` on launch and from **Check for
+Mieru checks `https://update.harness.mieru.or.id/update.json` on launch and from **Check for
 Updates…**. It downloads the build for your chip with `curl` (resumable, with retries),
 checks its SHA-256, bundle id, version and code seal, and replaces the app where it is.
 
@@ -172,7 +172,16 @@ is answered inside the app.
 - **Not notarized.** Gatekeeper needs the one-time override above.
 - **Session search** matches titles only.
 - **Browser** opens web pages and local files; a site that needs features WebKit withholds
-  can be opened in your default browser from the toolbar.
+  can be opened in your default browser from the toolbar. The agent can use it too
+  (`browser_open`, `browser_read`, `browser_click`, `browser_type`, `browser_scroll`, `browser_back`),
+  with a cursor of its own; **Stop** on the banner takes the page back for two minutes.
+
+## Support Mieru
+
+Mieru is free and made by one developer. If it helps you, you can support it through
+[PayPal](https://paypal.me/ruzmn), [Saweria](https://saweria.co/ruzman) or
+[GitHub Sponsors](https://github.com/sponsors/rnlyone), or from **Mieru › Support Mieru (Donate)…**
+in the app.
 
 ## License
 

@@ -996,7 +996,14 @@ final class SessionHost {
 
     // -- the log -------------------------------------------------------------------------
 
+    /// Turns hidden because Ante could not rewind to them (it never kept a turn stopped before
+    /// the model answered). Kept with the session's options, so they stay hidden.
+    private var hiddenTurns: Set<String> { Set((backend.options[id]?["hiddenTurns"] as? [String]) ?? []) }
+    private var hidingTurn = false
+
     private func append(_ type: String, _ data: J, _ time: Double, broadcast: Bool = true) {
+        if type == "user/message" { hidingTurn = data.str("turnId").map { hiddenTurns.contains($0) } ?? false }
+        if hidingTurn { return }
         seq += 1
         let rec: J = ["type": type, "seq": seq, "time": time, "data": data]
         records.append(rec)
@@ -1010,24 +1017,118 @@ final class SessionHost {
         if type == "user/message" { set("turnOutline", outline) }
     }
 
-    private func loadHistory() {
-        guard !historyLoaded else { return }
-        historyLoaded = true
-        let path = backend.sessionsDir + "/" + id + "/events.jsonl"
-        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return }
+    /// One line of events.jsonl, read and trimmed (off the main thread when it can be).
+    private typealias LogEntry = (event: Any, parent: String?, time: Double)
+
+    /// Reads events.jsonl. Tool results can be megabytes (pictures as base64, whole files);
+    /// the conversation shows at most a screenful of them, so they are cut while reading.
+    /// Ante keeps the full results; only what Mieru shows is shorter.
+    ///
+    /// The trimmed copy is kept in Mieru's data folder with how far into the log it reached.
+    /// Ante only appends to the log, so the next open reads the copy and just the new lines.
+    private static func readLog(_ path: String, cache: String) -> [LogEntry]? {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path), let size = (attrs[.size] as? NSNumber)?.uint64Value else { return nil }
+        var out: [LogEntry] = []
+        var from: UInt64 = 0
+        if let cached = FileManager.default.contents(atPath: cache) {
+            var first = true
+            for line in cached.split(separator: UInt8(ascii: "\n")) {
+                guard let j = (try? JSONSerialization.jsonObject(with: line)) as? J else { continue }
+                if first {
+                    first = false
+                    guard j.int("v") == 1, let n = (j["size"] as? NSNumber)?.uint64Value, n <= size else { out = []; break }
+                    from = n
+                    continue
+                }
+                if let e = j["e"] { out.append((e, j["p"] as? String, j.num("t") ?? 0)) }
+            }
+            if from == 0 { out = [] }
+        }
+        guard let h = FileHandle(forReadingAtPath: path) else { return out.isEmpty ? nil : out }
+        defer { h.closeFile() }
+        h.seek(toFileOffset: from)
+        let data = h.readDataToEndOfFile()
+        var added: [LogEntry] = []
+        var start = data.startIndex
+        var consumed = 0
+        let nl = UInt8(ascii: "\n")
+        // Whole lines only: Ante may be halfway through writing the last one.
+        while start < data.endIndex, let end = data[start...].firstIndex(of: nl) {
+            if end > start, let msg = (try? JSONSerialization.jsonObject(with: data[start..<end])) as? J, var ev = msg["event"] {
+                if end - start > AnteTranslator.longText { ev = AnteTranslator.trimmed(ev) }
+                added.append((ev, msg["parent"] as? String, AnteEngine.time(msg["timestamp"] as? String)))
+            }
+            start = data.index(after: end)
+            consumed = start - data.startIndex
+        }
+        out += added
+        if consumed > 0 { writeLogCache(cache, out, size: from + UInt64(consumed)) }
+        return out
+    }
+
+    private static func writeLogCache(_ path: String, _ entries: [LogEntry], size: UInt64) {
+        var lines: [Data] = []
+        guard let head = try? JSONSerialization.data(withJSONObject: ["v": 1, "size": size]) else { return }
+        lines.append(head)
+        for e in entries {
+            var j: J = ["e": e.event, "t": e.time]
+            if let p = e.parent { j["p"] = p }
+            if let d = try? JSONSerialization.data(withJSONObject: j) { lines.append(d) }
+        }
+        try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        var all = Data()
+        for l in lines { all.append(l); all.append(UInt8(ascii: "\n")) }
+        try? all.write(to: URL(fileURLWithPath: path), options: .atomic)
+    }
+
+    private var logPath: String { backend.sessionsDir + "/" + id + "/events.jsonl" }
+    private var logCache: String { mieruDataDir() + "/history/" + id + ".jsonl" }
+
+    private func applyHistory(_ entries: [LogEntry]) {
+        hidingTurn = false
         let t = AnteTranslator()
         t.record = { [weak self] type, data, time in self?.append(type, data, time, broadcast: false) }
         t.onTodos = { [weak self] todos in self?.projections["todos"] = todos }
-        for line in text.split(separator: "\n") {
-            guard let msg = parseJSON(String(line)) as? J, let ev = msg["event"] else { continue }
-            if let rw = (ev as? J)?.obj("SessionRewound"), let to = rw.str("to") { rewound(to); continue }
-            t.handle(ev, parent: msg["parent"] as? String, time: AnteEngine.time(msg["timestamp"] as? String), live: false)
+        for e in entries {
+            if let rw = (e.event as? J)?.obj("SessionRewound"), let to = rw.str("to") { rewound(to); continue }
+            t.handle(e.event, parent: e.parent, time: e.time, live: false)
         }
         // A turn cut off by a quit has no end in the log.
         t.abandon("This turn was interrupted when Mieru or Ante quit.")
+        hidingTurn = false
         projections["turnOutline"] = outline
         projections["sessionStats"] = ["turns": turns, "toolCalls": t.toolCalls] as J
         if let c = t.sessionInfo.str("title") { title = c }
+    }
+
+    private func loadHistory() {
+        guard !historyLoaded else { return }
+        historyLoaded = true
+        guard let entries = SessionHost.readLog(logPath, cache: logCache) else { return }
+        applyHistory(entries)
+    }
+
+    private var historyWaiters: [() -> Void]?
+    /// Runs `then` once the history is in, reading it on a background queue the first time,
+    /// so opening a long session never stalls the window.
+    private func withHistory(_ then: @escaping () -> Void) {
+        if historyLoaded { then(); return }
+        if historyWaiters != nil { historyWaiters?.append(then); return }
+        historyWaiters = [then]
+        let path = logPath, cache = logCache
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let entries = SessionHost.readLog(path, cache: cache)
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if !self.historyLoaded {
+                    self.historyLoaded = true
+                    if let entries = entries { self.applyHistory(entries) }
+                }
+                let waiters = self.historyWaiters ?? []
+                self.historyWaiters = nil
+                waiters.forEach { $0() }
+            }
+        }
     }
 
     /// Drops the input `to` and everything after it.
@@ -1039,9 +1140,15 @@ final class SessionHost {
     }
 
     func follow(_ s: RemoteStream) {
-        loadHistory()
         followers.append(s)
         s.onCancel = { [weak self, weak s] in self?.followers.removeAll { $0 === s } }
+        withHistory { [weak self, weak s] in
+            guard let self = self, let s = s, self.followers.contains(where: { $0 === s }) else { return }
+            self.pushSnapshot(s)
+        }
+    }
+
+    private func pushSnapshot(_ s: RemoteStream) {
         var attempts: [J] = []
         if let a = attempt { attempts.append(["attemptId": a.id, "chunks": a.chunks]) }
         s.push(["type": "snapshot", "header": ["sessionId": id, "cwd": cwd] as J, "cursor": seq, "hasMore": false,
@@ -1219,6 +1326,10 @@ final class SessionHost {
     `qlmanage` or launching Excel, Word, Numbers, Preview or a browser): that takes the user out of Mieru \
     while you work. If you need to check a document you made, read it with a script instead. \
     To run something later or on a schedule, use mcp__mieru__schedule_create. \
+    To use the web as a person would (open a page, read it, click, fill in a form, follow a procedure the \
+    user asked for), use the mcp__mieru__browser_* tools: they drive Mieru's Browser panel while the user \
+    watches your cursor. Ask the user before anything that buys, pays, sends, posts, deletes or signs in, \
+    and let them type passwords and other secrets themselves. \
     The user works in Mieru's window, not in a terminal: never tell them to run `ante` commands, open a \
     terminal, or start a new session to use something. Skills and MCP servers you add are reloaded by \
     Mieru within seconds and work in this same session; say they are ready. Point to Mieru's own controls \
@@ -1273,6 +1384,9 @@ final class SessionHost {
 
     private func event(_ ev: Any, _ parent: String?, _ time: Double) {
         let name = (ev as? J)?.keys.first ?? (ev as? String ?? "")
+        if ProcessInfo.processInfo.environment["MIERU_TRACE"] != nil {
+            FileHandle.standardError.write("[ante] \(name) parent=\(parent ?? "-") skipping=\(skipping) \(jsonText(ev, pretty: false).prefix(160))\n".data(using: .utf8)!)
+        }
         if name == "SessionStart" {
             let info = (ev as? J)?.obj("SessionStart") ?? [:]
             if let sid = info.str("session_id") { if id.isEmpty { id = sid } else if sid != id { anteId = sid } }
@@ -1282,10 +1396,17 @@ final class SessionHost {
             let run = waiting
             waiting = []
             run.forEach { $0() }
+            // A rewind sent to the process this one replaced never got its answer: send it again.
+            if let r = rewindOp { rewindOp = nil; rewind(to: r.turn) }
             return
         }
         if name == "SessionForked" { forked((ev as? J)?.obj("SessionForked") ?? [:]); return }
-        if name == "SessionRewound" { reloadAfterRewind(); return }
+        if name == "SessionRewound" { rewindOp = nil; reloadAfterRewind(); return }
+        if name == "Error", let r = rewindOp, parent == r.op || parent == nil {
+            let text = jsonText(ev, pretty: false)
+            if text.contains("out of reach") || text.contains("Cannot rewind") { rewindOp = nil; rewindUnreachable(r.turn); return }
+            if parent == r.op { rewindOp = nil }
+        }
         // Ante could not reopen the session: say so instead of holding the next messages forever.
         if !ready, name == "Error", let p = parent, p == resumeOp {
             let headline = (ev as? J)?.obj("Error")?.str("headline") ?? "Ante could not reopen this session."
@@ -1402,9 +1523,11 @@ final class SessionHost {
         send("Interrupt")
         // A step that ignores the interrupt (a command that never returns) is ended with its
         // process: the turn closes as stopped, and the session resumes on the next message.
+        // Only that turn: a message sent right after Stop starts a new one, which stays.
+        let turn = translator.turnId
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
-            guard let self = self, self.engine === e, self.translator.running else { return }
-            self.translator.abandon("Stopped.")
+            guard let self = self, self.engine === e, self.translator.running, self.translator.turnId == turn else { return }
+            self.translator.abandon("Stopped.", kind: "interrupted")
             self.terminate()
             if !self.id.isEmpty { self.backend.sessionChanged(self.id, running: false) }
         }
@@ -1727,7 +1850,7 @@ final class SessionHost {
             return .failure(APIError(code: "not-found", message: "There is no message to go back to."))
         }
         let text = rec.obj("data")?.objs("content").compactMap { $0.str("text") }.joined(separator: "\n") ?? ""
-        ensureEngine { [weak self] in self?.send(["RewindSession": ["to": turn] as J]) }
+        rewind(to: turn)
         return .success(text)
     }
 
@@ -1735,8 +1858,28 @@ final class SessionHost {
         guard !running else { return "Wait for the turn to finish." }
         loadHistory()
         guard let last = records.last(where: { $0.str("type") == "user/message" })?.obj("data")?.str("turnId") else { return "Nothing to rewind." }
-        ensureEngine { [weak self] in self?.send(["RewindSession": ["to": last] as J]) }
+        rewind(to: last)
         return nil
+    }
+
+    private var rewindOp: (op: String, turn: String)?
+    private func rewind(to turn: String) {
+        ensureEngine { [weak self] in
+            guard let self = self, let op = self.send(["RewindSession": ["to": turn] as J]) else { return }
+            if ProcessInfo.processInfo.environment["MIERU_TRACE"] != nil { FileHandle.standardError.write("[mieru] RewindSession \(op) to \(turn)\n".data(using: .utf8)!) }
+            self.rewindOp = (op, turn)
+        }
+    }
+
+    /// Ante keeps no input for a turn stopped before the model answered, so it cannot rewind
+    /// to one. Going back to just before it is the same as going back to just before the next
+    /// message Ante does keep; with none after it, Mieru hides those turns itself.
+    private func rewindUnreachable(_ turn: String) {
+        let inputs = records.filter { $0.str("type") == "user/message" }.compactMap { $0.obj("data")?.str("turnId") }
+        guard let i = inputs.firstIndex(of: turn) else { return }
+        if i + 1 < inputs.count { rewind(to: inputs[i + 1]); return }
+        backend.setOption(id, "hiddenTurns", Array(hiddenTurns.union(inputs[i...])))
+        reloadAfterRewind()
     }
 
     private func reloadAfterRewind() {

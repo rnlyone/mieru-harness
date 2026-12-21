@@ -356,6 +356,8 @@ final class SessionModel {
         var approvalIndex: [String: Int] = [:]
         // Files the agent presented this turn: shown together once the turn ends.
         var presented: [J] = [], presentedSeq = 0
+        // When the latest turn started: what a live step counts its time from.
+        var turnStart: Double = 0
         func flushPresented() {
             guard !presented.isEmpty else { return }
             var it = Item(id: "d\(presentedSeq)", kind: .deliverables, seq: presentedSeq)
@@ -368,7 +370,11 @@ final class SessionModel {
             let d = e.obj("data") ?? [:]
             let seq = e.int("seq") ?? 0
             let time = e.num("time") ?? 0
+            let made = out.count
+            defer { for i in made..<out.count where out[i].time == 0 { out[i].time = time } }
             switch type {
+            case "turn/start":
+                turnStart = time
             case "user/message":
                 guard d.at("source.kind") as? String == "user" else { continue }
                 let c = SessionModel.content(d.objs("content"))
@@ -477,6 +483,7 @@ final class SessionModel {
                 }
             }
         }
+        for k in out.indices where out[k].live && out[k].time == 0 { out[k].time = turnStart }
         return out
     }
 

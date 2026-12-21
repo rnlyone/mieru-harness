@@ -119,7 +119,155 @@ final class TranscriptView: NSView {
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
+    private var spinner: NSView?
+    /// A spinner while a session's history loads; `MainWindow` shows it only when loading
+    /// takes longer than half a second, so a quick open never flashes it.
+    func setLoading(_ on: Bool) {
+        if !on {
+            guard let v = spinner else { return }
+            spinner = nil
+            NSAnimationContext.runAnimationGroup({ $0.duration = 0.12; v.animator().alphaValue = 0 }, completionHandler: { v.removeFromSuperview() })
+            return
+        }
+        guard spinner == nil else { return }
+        let p = NSProgressIndicator()
+        p.style = .spinning
+        p.controlSize = .regular
+        p.isIndeterminate = true
+        p.startAnimation(nil)
+        let label = makeLabel("Loading conversation…", size: 12.5, color: Theme.inkSoft)
+        let box = vstack([p, label], spacing: 10)
+        box.alignment = .centerX
+        box.translatesAutoresizingMaskIntoConstraints = false
+        box.setAccessibilityElement(true)
+        box.setAccessibilityRole(.progressIndicator)
+        box.setAccessibilityLabel("Loading conversation")
+        addSubview(box)
+        box.centerXAnchor.constraint(equalTo: centerXAnchor).isActive = true
+        box.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -20).isActive = true
+        box.alphaValue = 0
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.18; box.animator().alphaValue = 1 }
+        spinner = box
+    }
+
+    /// "just now", "5 minutes ago", "2 hours ago", "3 days ago", or the date for older ones.
+    static func ago(_ ms: Double) -> String {
+        let d = Date(timeIntervalSince1970: ms > 1e11 ? ms / 1000 : ms)
+        let s = Date().timeIntervalSince(d)
+        func n(_ v: Int, _ unit: String) -> String { "\(v) \(unit)\(v == 1 ? "" : "s") ago" }
+        switch s {
+        case ..<60: return "just now"
+        case ..<3600: return n(Int(s / 60), "minute")
+        case ..<86400: return n(Int(s / 3600), "hour")
+        case ..<(86400 * 7): return n(Int(s / 86400), "day")
+        default: return DateFormatter.localizedString(from: d, dateStyle: .medium, timeStyle: .none)
+        }
+    }
+
+    // -- selection actions --------------------------------------------------------------------
+
+    /// Text selected in a message: ask about it in a side chat, or quote it in the reply box.
+    var onAskSide: ((String) -> Void)?
+    var onQuote: ((String) -> Void)?
+    private var selectionBar: NSView?
+    private var selectionWatch: Any?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let w = selectionWatch { NSEvent.removeMonitor(w); selectionWatch = nil }
+        guard window != nil else { return }
+        selectionWatch = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .keyDown, .scrollWheel]) { [weak self] e in
+            guard let self = self, e.window === self.window else { return e }
+            switch e.type {
+            case .leftMouseUp:
+                DispatchQueue.main.async { self.showSelectionBar() }
+            case .leftMouseDown:
+                if let bar = self.selectionBar, bar.bounds.contains(bar.convert(e.locationInWindow, from: nil)) { break }
+                self.hideSelectionBar()
+            default:
+                self.hideSelectionBar()
+            }
+            return e
+        }
+    }
+
+    /// The selection, when it is inside a message of this transcript.
+    private func selected() -> (text: String, rect: NSRect)? {
+        guard let tv = window?.firstResponder as? NSTextView, tv.isFieldEditor || !tv.isEditable,
+              ((tv.delegate as? NSView) ?? tv).isDescendant(of: doc) else { return nil }
+        let r = tv.selectedRange()
+        guard r.length > 0, let lm = tv.layoutManager, let tc = tv.textContainer else { return nil }
+        let text = (tv.string as NSString).substring(with: r).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let glyphs = lm.glyphRange(forCharacterRange: r, actualCharacterRange: nil)
+        var box = lm.boundingRect(forGlyphRange: glyphs, in: tc)
+        box.origin.x += tv.textContainerOrigin.x
+        box.origin.y += tv.textContainerOrigin.y
+        return (text, convert(box, from: tv))
+    }
+
+    private func showSelectionBar() {
+        hideSelectionBar()
+        guard let sel = selected() else { return }
+        showSelectionBar(for: sel)
+    }
+
+    private func showSelectionBar(for sel: (text: String, rect: NSRect)) {
+        let ask = ActionButton("Ask in side chat", symbol: "bubble.left.and.bubble.right", size: 12, tint: Theme.ink) { [weak self] in
+            self?.hideSelectionBar(); self?.onAskSide?(sel.text)
+        }
+        let quote = ActionButton("Quote", symbol: "text.quote", size: 12, tint: Theme.ink) { [weak self] in
+            self?.hideSelectionBar(); self?.onQuote?(sel.text)
+        }
+        let line = NSBox()
+        line.boxType = .custom
+        line.borderWidth = 0
+        line.fillColor = Theme.hairline
+        line.widthAnchor.constraint(equalToConstant: 1).isActive = true
+        line.heightAnchor.constraint(equalToConstant: 16).isActive = true
+        let bar = FillView(Theme.solid, radius: 9, border: Theme.hairline)
+        bar.shadow = NSShadow()
+        bar.layer?.shadowColor = NSColor.black.withAlphaComponent(0.18).cgColor
+        bar.layer?.shadowRadius = 8
+        bar.layer?.shadowOpacity = 1
+        bar.layer?.shadowOffset = CGSize(width: 0, height: -2)
+        let row = hstack([ask, line, quote], spacing: 4)
+        row.alignment = .centerY
+        pin(row, in: bar, NSEdgeInsets(top: 3, left: 4, bottom: 3, right: 4))
+        bar.setAccessibilityRole(.toolbar)
+        bar.setAccessibilityLabel("Selected text")
+        addSubview(bar)
+        bar.layoutSubtreeIfNeeded()
+        let size = bar.fittingSize
+        // Above the selection when there is room, else under it; always inside the view.
+        var y = sel.rect.maxY + 6
+        if y + size.height > bounds.maxY - 4 { y = sel.rect.minY - size.height - 6 }
+        let x = min(max(8, sel.rect.midX - size.width / 2), bounds.width - size.width - 8)
+        bar.frame = NSRect(x: x, y: max(4, y), width: size.width, height: size.height)
+        bar.alphaValue = 0
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.12; bar.animator().alphaValue = 1 }
+        selectionBar = bar
+    }
+
+    /// Selects a few words of the last selectable message and shows the bar (visual checks).
+    func demoSelection() {
+        func fields(_ v: NSView) -> [NSTextField] { (v as? NSTextField).map { $0.isSelectable ? [$0] : [] } ?? v.subviews.flatMap(fields) }
+        let all = fields(doc)
+        guard let f = all.last(where: { $0.stringValue.count > 30 && $0.visibleRect.height > 10 }) else { FileHandle.standardError.write(("demo: no field of \(all.count)\n").data(using: .utf8)!); return }
+        // An app in the background has no key window and so no field editor: show the bar
+        // for the field's first line, as a selection there would.
+        let r = convert(f.bounds, from: f)
+        showSelectionBar(for: (String(f.stringValue.prefix(24)), NSRect(x: r.minX, y: r.maxY - 18, width: 160, height: 18)))
+    }
+
+    private func hideSelectionBar() {
+        selectionBar?.removeFromSuperview()
+        selectionBar = nil
+    }
+
     func clear() {
+        hideSelectionBar()
+        setLoading(false)
         for (_, r) in rows { r.removeFromSuperview() }
         rows = [:]
         order = []
@@ -179,13 +327,18 @@ final class TranscriptView: NSView {
             guard !run.isEmpty else { return }
             var g = Item(id: "g:\(turn)#\(index)", kind: .group, seq: run[0].seq)
             g.children = run
-            g.time = turnTime
+            // From the turn's start (or its first step) when that is later than the message: a
+            // message held in the queue, or one that is not listed, must not count from earlier.
+            g.time = max(turnTime, run.first(where: { $0.time > 0 })?.time ?? 0)
             g.live = run.contains { $0.live }
             out.append(g)
             run = []
             index += 1
         }
-        for it in items {
+        var lastTime: Double = 0
+        for var it in items {
+            // A reply without its own time takes the latest one before it (for its time label).
+            if it.time > 0 { lastTime = max(lastTime, it.time) } else if it.kind != .user { it.time = lastTime }
             let step = it.kind == .thought || it.kind == .tool || (it.kind == .notice && it.name == "retry")
             if step { run.append(it); continue }
             flush()
@@ -449,7 +602,7 @@ final class RowView: NSView {
         let rewind = ActionButton("", symbol: "arrow.uturn.backward", size: 11) { [weak self] in self?.owner?.onRewind?(it) }
         rewind.toolTip = "Rewind: remove this message and what came after"
         var meta: [NSView] = []
-        if it.time > 0 { meta.append(makeLabel(relativeTime(it.time) == "now" ? "just now" : relativeTime(it.time) + " ago", size: 11.5, color: Theme.inkSoft)) }
+        if it.time > 0 { meta.append(makeLabel(TranscriptView.ago(it.time), size: 11.5, color: Theme.inkSoft)) }
         meta += [copy, edit, rewind, fork, pinButton]
         column.addArrangedSubview(hstack(meta, spacing: 2))
         column.translatesAutoresizingMaskIntoConstraints = false
@@ -515,7 +668,18 @@ final class RowView: NSView {
             pinButton.toolTip = pinned ? "Unpin chapter" : "Pin as a chapter"
             let retry = ActionButton("", symbol: "arrow.clockwise", size: 11) { [weak self] in self?.owner?.onRetry?(it) }
             retry.toolTip = "Retry: ask for this reply again"
-            stack.addArrangedSubview(hstack([copy, retry, up, down, fork, pinButton], spacing: 2))
+            var actions: [NSView] = [copy, retry, up, down, fork, pinButton]
+            if it.time > 0 {
+                let when = makeLabel(TranscriptView.ago(it.time), size: 11.5, color: Theme.inkSoft)
+                when.toolTip = DateFormatter.localizedString(from: Date(timeIntervalSince1970: it.time / 1000), dateStyle: .medium, timeStyle: .short)
+                when.setContentHuggingPriority(.required, for: .horizontal)
+                actions.append(when)
+            }
+            actions.append(NSView())
+            let row = hstack(actions, spacing: 2)
+            if actions.count > 7 { row.setCustomSpacing(8, after: pinButton) }
+            row.alignment = .centerY
+            stack.addArrangedSubview(row)
         }
         pin(stack, in: self)
     }
@@ -1068,7 +1232,7 @@ final class TableBlockView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
     private weak var header: NSView?
     private func colorize() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
+        effectiveAppearance.drawing {
             self.layer?.borderColor = Theme.hairline.cgColor
             self.layer?.backgroundColor = Theme.fill.cgColor
             self.header?.layer?.backgroundColor = Theme.fillStrong.cgColor

@@ -235,6 +235,11 @@ enum LocalViewer {
         .bar{display:flex;gap:8px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--line);background:var(--head)}
         .bar .name{font-weight:600;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
         .bar .note{color:var(--soft)}
+        .ann{display:none;align-items:center;gap:6px;padding:5px 8px;border-bottom:1px solid var(--line);background:var(--head)}
+        body.annotating .ann{display:flex}
+        .ann input{flex:1;font:inherit;padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+        .ann .where{color:var(--soft);white-space:nowrap}
+        td.noted{box-shadow:inset 0 0 0 2px rgba(234,179,8,.9);background:rgba(234,179,8,.14)}
         button{font:inherit;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:6px;padding:3px 10px;cursor:pointer}
         button:disabled{opacity:.45;cursor:default}
         .grid{flex:1;overflow:auto}
@@ -257,7 +262,8 @@ enum LocalViewer {
         body.paper td.rn{background:#f3f3f3;color:#666;border:1px solid #d4d4d4;text-align:center}
         body.paper td.hc,body.paper th.hc{padding:0;border:none;font-size:0}
         </style><style id="xf"></style></head><body>
-        <div class="bar"><span class="name"></span><span class="note"></span><button id="save" disabled>Save</button></div>
+        <div class="bar"><span class="name"></span><span class="note"></span><button id="annotate" title="Click a cell, then comment on it">Annotate</button><button id="draft" style="display:none" title="Write the comments into a review file and attach it to your next message">Draft as Attachment</button><button id="save" disabled>Save</button></div>
+        <div class="ann"><span class="where">Click a cell</span><input id="comment" placeholder="What should change here?" disabled><button id="add" disabled>Comment</button></div>
         <div class="grid"><table id="t"></table></div>
         <div class="tabs" id="tabs"></div>
         <script>
@@ -301,8 +307,23 @@ enum LocalViewer {
               if(!sh.truncated&&!book.readOnly){td.contentEditable='true'; td.oninput=()=>{const x=td.textContent; while(r.length<=ci)r.push(''); const num=x.trim()!==''&&!isNaN(Number(x))&&!/^0\\d/.test(x.trim()); r[ci]=num?Number(x):x; td.classList.add('changed'); dirty=true; $('#save').disabled=false;};
                 td.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault(); const next=t.rows[ri+2]&&t.rows[ri+2].cells[ci+1]; if(next)next.focus();}}}}});
           const tabs=$('#tabs'); tabs.innerHTML=''; book.sheets.forEach((s,i)=>{const b=document.createElement('button'); b.textContent=s.name; if(i===cur)b.className='on'; b.onclick=()=>{cur=i;draw()}; tabs.appendChild(b)});
-          tabs.style.display=book.sheets.length>1?'flex':'none'; note();
+          tabs.style.display=book.sheets.length>1?'flex':'none'; note(); if(typeof refreshNotes==='function')refreshNotes();
         }
+        // Annotation mode: a comment on a cell, kept until drafted into a review file.
+        let annotating=false, at=null; const notes=[];
+        function refreshNotes(){ $('#draft').style.display=notes.length?'':'none'; $('#draft').textContent='Draft '+notes.length+' Comment'+(notes.length===1?'':'s');
+          document.querySelectorAll('td.noted').forEach(td=>td.classList.remove('noted'));
+          const sh=book.sheets[cur]; notes.forEach(n=>{ if(n.sheet!==cur)return; const tr=$('#t').rows[n.r+1]; const td=tr&&tr.cells[n.c+1]; if(td){td.classList.add('noted'); td.title='Comment: '+n.comment;} }); }
+        $('#annotate').onclick=()=>{ annotating=!annotating; document.body.classList.toggle('annotating',annotating); $('#annotate').classList.toggle('on',annotating); };
+        $('#t').addEventListener('focusin',e=>{ const td=e.target.closest('td'); if(!td||td.classList.contains('rn'))return;
+          const ri=td.parentElement.rowIndex-1, ci=td.cellIndex-1; at={r:ri,c:ci,text:td.textContent};
+          $('.ann .where').textContent=book.sheets[cur].name+'!'+col(ci)+(ri+1); $('#comment').disabled=false; $('#add').disabled=false; });
+        function addNote(){ if(!at)return; const c=$('#comment').value.trim(); if(!c)return;
+          notes.push({sheet:cur,r:at.r,c:at.c,location:'Cell '+book.sheets[cur].name+'!'+col(at.c)+(at.r+1),quote:at.text,comment:c,page:1});
+          $('#comment').value=''; refreshNotes(); }
+        $('#add').onclick=addNote; $('#comment').onkeydown=e=>{ if(e.key==='Enter'){e.preventDefault(); addNote();} };
+        $('#draft').onclick=()=>{ window.webkit.messageHandlers.mieruAnnotate.postMessage(JSON.stringify({path, notes:notes.map(n=>({page:1,location:n.location,quote:n.quote,comment:n.comment}))})); };
+        window.mieruDrafted=(ok,msg)=>{ $('.note').textContent=ok?'Attached '+msg.split('/').pop():msg; if(ok){notes.length=0; refreshNotes();} };
         $('#save').onclick=()=>{ $('#save').disabled=true; window.webkit.messageHandlers.mieruSheet.postMessage(JSON.stringify({path, sheets:book.sheets.map(s=>({name:s.name,rows:s.rows}))})); };
         window.mieruSaved=(ok,msg)=>{ if(ok){dirty=false; document.querySelectorAll('td.changed').forEach(td=>td.classList.remove('changed')); $('.note').textContent='Saved '+msg.split('/').pop();} else {$('#save').disabled=false; $('.note').textContent=msg;} };
         document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key==='s'){e.preventDefault(); if(dirty)$('#save').click();}});

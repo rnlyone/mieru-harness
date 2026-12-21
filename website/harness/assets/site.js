@@ -1,5 +1,5 @@
 (() => {
-  const FEED = "https://dsh-native.ruzman.my.id/update.json";
+  const FEED = "https://update.harness.mieru.or.id/update.json";
   const params = new URLSearchParams(location.search);
   const seek = params.get("t");                       // ?t=ms renders one frozen frame
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;

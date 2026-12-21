@@ -1,6 +1,6 @@
 {
   "title": "Mieru Harness for macOS",
-  "desc": "Mieru is a native Mac app for AI coding agents, made with Swift and an engine written in Rust. Sessions start in 0.03 seconds, an idle engine takes about 19 MB, and one universal app runs on macOS 11 Big Sur and later, Intel and Apple silicon.",
+  "desc": "Mieru is a native Mac app for AI coding agents, made with Swift and an engine written in Rust. Sessions start in 0.03 seconds, an idle engine takes about 19 MB, and one universal app runs on macOS 10.15 Catalina and later, Intel and Apple silicon.",
   "nav_label": "Page sections",
   "lang_label": "Language",
   "nav_features": "Features",
@@ -9,7 +9,7 @@
   "get": "Download",
   "hero_label": "01 / Mieru Harness",
   "h1": "Light enough for any Mac.",
-  "lede": "<strong>Mieru</strong> is a native Mac app for AI coding agents, made with Swift and an engine written in Rust. Sessions start in 0.03 seconds, an idle engine takes about 19 MB, and one {dmg_mb} download runs on macOS 11 Big Sur and later, on Intel and Apple silicon.",
+  "lede": "<strong>Mieru</strong> is a native Mac app for AI coding agents, made with Swift and an engine written in Rust. Sessions start in 0.03 seconds, an idle engine takes about 19 MB, and one {dmg_mb} download runs on macOS 10.15 Catalina and later, on Intel and Apple silicon.",
   "btn_install": "How to install",
   "note": "<b>Download once, and you’re done.</b> Later versions install from inside the app with Check for Updates, after a SHA-256 and signature check.",
   "cap": "見える · mieru · to be seen",
@@ -135,13 +135,13 @@
   "nav_old": "Compatibility",
   "nav_ent": "Enterprise",
   "old_label": "03 / Compatibility",
-  "old_meta": "macOS 11 Big Sur and later",
+  "old_meta": "macOS 10.15 Catalina and later",
   "old_h2": "Keep your Mac. Keep your setup.",
   "old_p": "Mieru brings a current AI coding agent to the macOS your Mac already runs, on Intel and Apple silicon alike, with the models, skills and tools you already use.",
   "old_data": [
     [
-      "macOS 11 Big Sur and later",
-      "Big Sur, Monterey, Ventura and newer. Tested on an Intel MacBook Pro running Monterey."
+      "macOS 10.15 Catalina and later",
+      "Catalina, Big Sur, Monterey, Ventura and newer. Tested on an Intel MacBook Pro running Monterey."
     ],
     [
       "Intel and Apple silicon",
@@ -190,7 +190,7 @@
     ],
     [
       "Older Macs",
-      "macOS 11 and later, without OpenCore Legacy Patcher and without turning protections off."
+      "macOS 10.15 and later, without OpenCore Legacy Patcher and without turning protections off."
     ],
     [
       "Providers and models",
@@ -213,6 +213,7 @@
   ],
   "f_os": "Oldest macOS in use",
   "f_os_opts": [
+    "macOS 10.15 Catalina",
     "macOS 11 Big Sur",
     "macOS 12 Monterey",
     "macOS 13 Ventura",
@@ -297,5 +298,21 @@
   "chip_note": "Picked for this Mac ({chip}).",
   "shot_cap": "The agent writes launch-plan.md, and the note opens beside the chat while it is being written.",
   "shot_meta": "Mieru 1.5",
-  "shot_alt": "The Mieru window: a session that planned an app launch, with a table of risks in the chat and the Markdown note the agent wrote open in the right panel."
+  "shot_alt": "The Mieru window: a session that planned an app launch, with a table of risks in the chat and the Markdown note the agent wrote open in the right panel.",
+  "nav_donate": "Donate",
+  "dn_title": "Support Mieru: donate",
+  "dn_desc": "Mieru is free and open source, made by one developer. Support it with PayPal, Saweria or GitHub Sponsors.",
+  "dn_label": "Support",
+  "dn_meta": "Free and open source",
+  "dn_h1": "Keep Mieru free.",
+  "dn_lede": "Mieru is made by one developer and stays free and open source. A donation pays for test Macs, signing and the time each release takes. Any amount helps, once or monthly.",
+  "dn_where": "Where to give",
+  "dn_paypal": "Cards and PayPal balance, from any country.",
+  "dn_saweria": "QRIS, e-wallets and bank transfer, for Indonesia.",
+  "dn_github": "Monthly or one-time, through your GitHub account.",
+  "dn_open": "Open {name}",
+  "dn_other": "Other ways to help",
+  "dn_other_1": "Star the repository on GitHub",
+  "dn_other_2": "Report a bug from the app: Help › Report a Problem",
+  "dn_other_3": "Tell a friend who codes on an older Mac"
 }

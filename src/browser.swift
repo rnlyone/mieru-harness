@@ -63,6 +63,8 @@ final class BrowserTab: NSObject {
 }
 
 final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFieldDelegate {
+    /// A review draft made on a sheet page, to attach to the next message.
+    var onDraftAttachment: ((URL) -> Void)?
     private(set) var tabs: [BrowserTab] = []
     private(set) var current: Int = -1
     let strip = BrowserTabStrip()
@@ -76,6 +78,9 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
     private let host = NSView()
     private let guide = NSStackView()
     private var observers: [NSKeyValueObservation] = []
+    /// The tab the browser agent works in (see agent.swift), and its cursor over the page.
+    private weak var agentTab: BrowserTab?
+    private let overlay = AgentOverlay()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -102,7 +107,10 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         address.target = self
         address.action = #selector(go)
         address.setAccessibilityLabel("Address")
-        address.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // Lower than anything sizing the window: a long file URL scrolls in the field, it
+        // never widens the panel or the window.
+        address.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        address.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
         let bar = hstack([back, forward, reload, address, external], spacing: 4)
         bar.heightAnchor.constraint(equalToConstant: 26).isActive = true
 
@@ -153,6 +161,16 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
             guide.centerYAnchor.constraint(equalTo: host.centerYAnchor),
             guide.widthAnchor.constraint(lessThanOrEqualTo: host.widthAnchor, constant: -24),
         ])
+        overlay.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(overlay)
+        NSLayoutConstraint.activate([
+            overlay.topAnchor.constraint(equalTo: host.topAnchor), overlay.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+            overlay.leadingAnchor.constraint(equalTo: host.leadingAnchor), overlay.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+        ])
+        overlay.onStop = { [weak self] in
+            BrowserAgent.shared.stoppedUntil = Date().addingTimeInterval(120)
+            self?.overlay.isHidden = true
+        }
         restore()
         refresh()
     }
@@ -270,6 +288,7 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         config.websiteDataStore = .default()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.userContentController.add(SheetSaver(self), name: "mieruSheet")
+        config.userContentController.add(SheetAnnotator(self), name: "mieruAnnotate")
         config.userContentController.add(NoteBridge.shared, name: "mieruNote")
         config.mediaTypesRequiringUserActionForPlayback = []
         let w = WKWebView(frame: host.bounds, configuration: config)
@@ -279,7 +298,7 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         w.allowsMagnification = true
         w.setValue(false, forKey: "drawsBackground")
         w.translatesAutoresizingMaskIntoConstraints = false
-        host.addSubview(w)
+        host.addSubview(w, positioned: .below, relativeTo: overlay)
         NSLayoutConstraint.activate([
             w.topAnchor.constraint(equalTo: host.topAnchor),
             w.leadingAnchor.constraint(equalTo: host.leadingAnchor),
@@ -490,6 +509,114 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
 // and a round + at the end.
 // ---------------------------------------------------------------------------
 
+// -- the browser agent's actions (agent.swift) -------------------------------------------
+
+extension BrowserPanel {
+    /// The page the agent works on: its own tab, or the one the user has open.
+    func agentWeb() -> WKWebView? {
+        if let t = agentTab, tabs.contains(t), let w = t.web { return w }
+        if let t = currentTab, let w = t.web, t.url != nil { agentTab = t; return w }
+        return nil
+    }
+
+    func agentActive() { overlay.touch() }
+
+    /// Runs when the page has settled after an action (loading done, or 15 s).
+    private func settled(_ then: @escaping () -> Void) {
+        let start = Date()
+        func poll() {
+            guard let w = agentWeb() else { return then() }
+            if w.isLoading && Date().timeIntervalSince(start) < 15 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: poll)
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: then)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: poll)
+    }
+
+    func agentOpen(_ u: URL, then: @escaping () -> Void) {
+        if let t = agentTab, let i = tabs.firstIndex(of: t) {
+            select(i)
+            load(u, in: t)
+        } else {
+            newTab(u)
+            agentTab = tabs.last
+        }
+        overlay.touch()
+        settled(then)
+    }
+
+    func agentSnapshot(_ done: @escaping (String?) -> Void) {
+        guard let w = agentWeb() else { return done(nil) }
+        w.evaluateJavaScript(AgentScripts.snapshot) { r, _ in done((r as? String).flatMap(AgentScripts.describe)) }
+    }
+
+    /// Finds the element, glides the cursor onto it, then runs `action` there.
+    private func agentAt(ref: Int?, text: String?, field: Bool, _ action: @escaping (WKWebView, @escaping (String?) -> Void) -> Void,
+                         done: @escaping (String?) -> Void) {
+        guard let w = agentWeb() else { return done("No page is open. Use browser_open first.") }
+        if let i = tabs.firstIndex(where: { $0.web === w }), i != current { select(i) }
+        guard ref != nil || !(text ?? "").isEmpty else { return done("Give a ref from browser_read, or the element's text.") }
+        w.evaluateJavaScript(AgentScripts.locate(ref: ref, text: text, field: field)) { [weak self] r, _ in
+            guard let self = self else { return }
+            guard let j = (r as? String).flatMap({ parseJSON($0) as? J }), j["ok"] as? Bool == true else {
+                return done("No such element on the page now. Read the page again (browser_read) for current refs.")
+            }
+            // A page may scroll smoothly: measure once it has, then page points become overlay points.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+              w.evaluateJavaScript(AgentScripts.target) { r, _ in
+                let j = (r as? String).flatMap { parseJSON($0) as? J } ?? [:]
+                let x = CGFloat(j.num("x") ?? 0), y = CGFloat(j.num("y") ?? 0)
+                let m = w.magnification
+                let inWeb = NSPoint(x: x * m, y: w.isFlipped ? y * m : w.bounds.height - y * m)
+                var p = w.convert(inWeb, to: self.overlay)
+                p.x = min(max(p.x, 4), self.overlay.bounds.width - 20)
+                p.y = min(max(p.y, 4), self.overlay.bounds.height - 30)
+                self.overlay.move(to: p) {
+                    action(w) { err in
+                        if let e = err { done(e) } else { self.settled { done(nil) } }
+                    }
+                }
+              }
+            }
+        }
+    }
+
+    func agentClick(ref: Int?, text: String?, done: @escaping (String?) -> Void) {
+        agentAt(ref: ref, text: text, field: false, { [weak self] w, finish in
+            self?.overlay.pulse()
+            w.evaluateJavaScript(AgentScripts.click) { r, _ in finish((r as? String) == "ok" ? nil : "The element went away before the click.") }
+        }, done: done)
+    }
+
+    func agentType(ref: Int?, label: String?, text: String, submit: Bool, done: @escaping (String?) -> Void) {
+        agentAt(ref: ref, text: label, field: true, { [weak self] w, finish in
+            self?.overlay.pulse()
+            w.evaluateJavaScript(AgentScripts.type(text, submit: submit)) { r, _ in
+                switch r as? String {
+                case "ok": finish(nil)
+                case "no option": finish("That list has no option named \(text).")
+                default: finish("The field went away before typing.")
+                }
+            }
+        }, done: done)
+    }
+
+    func agentScroll(_ direction: String, then: @escaping () -> Void) {
+        guard let w = agentWeb() else { return then() }
+        overlay.touch()
+        w.evaluateJavaScript(AgentScripts.scroll(direction)) { _, _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: then) }
+    }
+
+    func agentBack(then: @escaping () -> Void) {
+        guard let w = agentWeb() else { return then() }
+        overlay.touch()
+        if w.canGoBack { w.goBack() }
+        settled(then)
+    }
+}
+
 final class BrowserTabStrip: NSView {
     var onSelect: ((Int) -> Void)?
     var onClose: ((Int) -> Void)?
@@ -537,7 +664,7 @@ final class BrowserTabStrip: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        effectiveAppearance.performAsCurrentDrawingAppearance { self.plus.layer?.backgroundColor = Theme.fillStrong.cgColor }
+        effectiveAppearance.drawing { self.plus.layer?.backgroundColor = Theme.fillStrong.cgColor }
     }
 
     @objc private func newTab() { onNew?() }
@@ -621,7 +748,7 @@ final class BrowserTabPill: NSView {
     }
 
     private func restyle() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
+        effectiveAppearance.drawing {
             self.layer?.backgroundColor = (self.active ? Theme.fillStrong : self.hover ? Theme.fill : NSColor.clear).cgColor
             self.layer?.borderColor = (self.active ? Theme.hairline : NSColor.clear).cgColor
         }
@@ -644,6 +771,34 @@ final class BrowserTabPill: NSView {
 }
 
 /// Saves an edited spreadsheet the viewer page sends; weak, so the page does not keep the panel.
+/// Comments made on a sheet's cells, drafted into a review file and attached (see FilePreview).
+final class SheetAnnotator: NSObject, WKScriptMessageHandler {
+    private weak var panel: BrowserPanel?
+    init(_ p: BrowserPanel) { panel = p }
+    func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let text = message.body as? String, let web = message.webView, let d = text.data(using: .utf8),
+              let o = try? JSONSerialization.jsonObject(with: d) as? J, let path = o.str("path") else { return }
+        let notes = o.objs("notes")
+        let name = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-").prefix(19)
+        let out = mieruDataDir() + "/annotations/\(name) review \(stamp).md"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var made: String?
+            let input: J = ["out": out, "notes": notes]
+            if case .success(let r) = Kit.run(["annotate", path], input: Data(jsonText(input, pretty: false).utf8)),
+               let j = try? JSONSerialization.jsonObject(with: r) as? J { made = j.str("path") }
+            if made == nil {
+                made = FilePreview.writeDraft(file: path, notes: notes.map { (1, $0.str("quote") ?? "", ($0.str("location").map { $0 + ": " } ?? "") + ($0.str("comment") ?? "")) }, to: out)
+            }
+            DispatchQueue.main.async {
+                guard let p = made else { web.evaluateJavaScript("mieruDrafted(false, 'The review file could not be written.')"); return }
+                web.evaluateJavaScript("mieruDrafted(true, \(jsonString(p)))")
+                self?.panel?.onDraftAttachment?(URL(fileURLWithPath: p))
+            }
+        }
+    }
+}
+
 final class SheetSaver: NSObject, WKScriptMessageHandler {
     private weak var panel: BrowserPanel?
     init(_ p: BrowserPanel) { panel = p }
@@ -658,5 +813,17 @@ final class SheetSaver: NSObject, WKScriptMessageHandler {
                 }
             }
         }
+    }
+}
+
+extension NSAppearance {
+    /// Runs `body` with this appearance current, for colours that resolve by appearance
+    /// (performAsCurrentDrawingAppearance where there is one, macOS 11; the older way on 10.15).
+    func drawing(_ body: () -> Void) {
+        if #available(macOS 11.0, *) { performAsCurrentDrawingAppearance(body); return }
+        let saved = NSAppearance.current
+        NSAppearance.current = self
+        body()
+        NSAppearance.current = saved
     }
 }

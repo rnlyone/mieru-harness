@@ -300,6 +300,25 @@ final class AnteTranslator {
     }
 
     /// A tool result as text: Bash's stdout and stderr, a file's content, or the JSON.
+    /// Longest text a tool result keeps for the conversation view.
+    static let longText = 16_000
+
+    /// A copy of a logged event with every very long string cut short: base64 data becomes a
+    /// note of its size, long text keeps its start.
+    static func trimmed(_ v: Any) -> Any {
+        if let s = v as? String {
+            guard s.utf16.count > longText else { return s }
+            let head = s.prefix(400)
+            if !head.contains(" ") && !head.contains("\n") && head.count >= 400 {
+                return "[\(s.utf16.count / 1024) KB of data not shown]"
+            }
+            return String(s.prefix(longText)) + "\n… (\(s.utf16.count - longText) more characters not shown)"
+        }
+        if let j = v as? J { return j.mapValues { trimmed($0) } }
+        if let a = v as? [Any] { return a.map { trimmed($0) } }
+        return v
+    }
+
     static func resultText(_ v: Any?) -> String {
         guard var v = v else { return "" }
         if let s = v as? String { return s }
@@ -393,6 +412,7 @@ final class AnteTranslator {
             running = true
             turnId = (v as? J)?.str("turn_id") ?? parent
             turnStarted = time
+            record("turn/start", ["turnId": turnId ?? ""] as J, time)
             presented = false
             written = []
             lastReply = ""
@@ -438,7 +458,7 @@ final class AnteTranslator {
             let status = t.str("status") ?? "Completed"
             let raw = t.str("tool_name").flatMap { $0.isEmpty ? nil : $0 } ?? tools[id]?.str("name") ?? ""
             let args = tools[id]?.obj("args") ?? [:]
-            var text = AnteTranslator.resultText(t["result_json"])
+            var text = AnteTranslator.resultText(t["result_json"].map { AnteTranslator.trimmed($0) })
             if status == "Denied" && text.isEmpty { text = "Rejected." }
             if status == "Cancelled" && text.isEmpty { text = "Cancelled." }
             // A call that ended without a ToolStart (denied before it ran) still shows.
@@ -507,13 +527,16 @@ final class AnteTranslator {
     }
 
     /// A turn that never ended (the process quit): close it.
-    func abandon(_ message: String) {
+    /// Ends the running turn without Ante: `kind` "interrupted" for Stop (no error, nothing
+    /// to report), "error" for a turn cut off by a quit or a failure.
+    func abandon(_ message: String, kind: String = "error") {
         guard running else { return }
         let now = Date().timeIntervalSince1970 * 1000
         commit(now)
         running = false
         turnId = nil
-        record("turn/end", ["reason": ["kind": "error", "error": ["message": message] as J] as J], now)
+        let reason: J = kind == "error" ? ["kind": "error", "error": ["message": message] as J] : ["kind": kind, "message": message]
+        record("turn/end", ["reason": reason], now)
         onChange?()
     }
 }

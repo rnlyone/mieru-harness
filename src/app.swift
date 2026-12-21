@@ -8,7 +8,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private let transcript = TranscriptView()
     private let trajectory = TrajectoryView()
     private let composer = ComposerView()
-    private let right = RightPanel()
+    let right = RightPanel()
     private let titleLabel = makeLabel("Mieru", size: 14, weight: .semibold)
     private let subtitle = makeLabel("", size: 11.5, color: Theme.inkSoft)
     private let tabs = NSSegmentedControl(labels: ["Chat", "Trajectory"], trackingMode: .selectOne, target: nil, action: nil)
@@ -99,8 +99,42 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     // -- layout -------------------------------------------------------------------
 
+    private var titleClicks: Any?
+    /// A double-click on a blank part of the top bar does what it does in other apps: zooms
+    /// the window, or minimizes it, as set in System Settings > Desktop & Dock.
+    private func watchTitleDoubleClicks() {
+        titleClicks = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] e in
+            guard let self = self, e.clickCount == 2, e.window === self.window, let content = self.window.contentView,
+                  !self.window.styleMask.contains(.fullScreen) else { return e }
+            let p = content.convert(e.locationInWindow, from: nil)
+            guard content.bounds.height - p.y <= 52, MainWindow.isBlank(content.hitTest(p)) else { return e }
+            let d = UserDefaults.standard
+            let action = d.string(forKey: "AppleActionOnDoubleClick") ?? (d.bool(forKey: "AppleMiniaturizeOnDoubleClick") ? "Minimize" : "Maximize")
+            switch action {
+            case "Minimize": self.window.performMiniaturize(nil)
+            case "None": break
+            default: self.window.performZoom(nil)
+            }
+            return nil
+        }
+    }
+
+    /// True for the window's backgrounds and labels; false for anything that takes a click.
+    static func isBlank(_ hit: NSView?) -> Bool {
+        var v = hit
+        while let x = v {
+            if x is NSControl && !(x is NSTextField && !(x as! NSTextField).isEditable && !(x as! NSTextField).isSelectable) { return false }
+            if x is NSTextView || x is NSScrollView || x is SidebarRow || x is SidebarSearchRow { return false }
+            let name = NSStringFromClass(type(of: x))
+            if name.contains("Tab") || name.contains("Button") || name.contains("Chip") || name.contains("Toggle") { return false }
+            v = x.superview
+        }
+        return hit != nil
+    }
+
     private func build() {
         AppearanceMode.apply()
+        watchTitleDoubleClicks()
         let back = SeaBackdrop()
         window.contentView = back
         back.onDropFiles = { [weak self] urls in
@@ -172,6 +206,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
         main.addSubview(trajectory)
         transcript.onFeedback = { [weak self] it, rating in self?.giveFeedback(it, rating) }
         transcript.onFork = { [weak self] it in self?.fork(atSeq: it.seq) }
+        transcript.onQuote = { [weak self] text in self?.composer.quote(text) }
+        transcript.onAskSide = { [weak self] text in self?.openSideChat(asking: text) }
         transcript.onRetry = { [weak self] it in self?.rewind(it, then: .resend) }
         transcript.onRewind = { [weak self] it in self?.rewind(it, then: .intoBox) }
         transcript.onEdit = { [weak self] it in
@@ -254,6 +290,12 @@ final class MainWindow: NSObject, NSWindowDelegate {
         right.info.onJumpToSeq = { [weak self] seq in self?.transcript.scrollTo(seq: seq) }
         right.info.onOpenSession = { [weak self] id in self?.open(id) }
         right.onReveal = { [weak self] in if self?.rightShown == false { self?.toggleRight(nil) } }
+        right.onDraftAttachment = { [weak self] u in
+            guard let self = self else { return }
+            self.composer.attach(u)
+            let base = u.lastPathComponent.components(separatedBy: " review ").first ?? "the file"
+            self.composer.suggest(text: "Revise \(base) using my review notes in the attached file.")
+        }
         CodeBlockView.runner = { [weak self] cmd, run in
             guard let self = self else { return }
             self.right.show(.terminal)
@@ -527,6 +569,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         }
         UserDefaults.standard.set(id, forKey: "lastSession")
         transcript.clear()
+        shownTurns = MainWindow.turnPage
         feedback = [:]
         let m = SessionModel(api: api!, sessionId: id)
         model = m
@@ -544,7 +587,14 @@ final class MainWindow: NSObject, NSWindowDelegate {
                 self?.newSession(in: nil)
             } else { self?.notice(id, e.description, error: true) }
         }
+        openedAt = CFAbsoluteTimeGetCurrent()
+        trace("open \(id)")
         m.start()
+        // A spinner only when the history takes more than half a second.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self, weak m] in
+            guard let self = self, let m = m, self.model === m, !m.loaded else { return }
+            self.transcript.setLoading(true)
+        }
         sidebar.select(id)
         workspacePicker.isHidden = true
         subtitle.isHidden = false
@@ -804,6 +854,13 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     private func send(_ text: String, _ attachments: [ComposerView.Attachment]) {
         sentHistory[current() ?? ""] = text
+        // A skill named anywhere in the message ("make this with /frontend-design"): the message
+        // runs through the first one, and names any others, which the agent loads as well.
+        if !text.hasPrefix("/"), !attachments.contains(where: { $0.image != nil }),
+           let skill = MainWindow.firstSkill(in: text, among: Set((current().flatMap { commands[$0] } ?? []).filter { $0["skill"] as? Bool == true }.compactMap { $0.str("name") })) {
+            ensureSession { [weak self] _ in self?.runCommand("/\(skill) \(text)", receipts: attachments.compactMap { $0.receipt }) }
+            return
+        }
         // Slash commands run directly.
         if text.hasPrefix("/") {
             let name = String(text.dropFirst().split(separator: " ").first ?? "")
@@ -831,6 +888,17 @@ final class MainWindow: NSObject, NSWindowDelegate {
             }
             self.transcript.scrollToEnd()
         }
+    }
+
+    /// The first `/name` in the text, after a space or a line break, that is one of `skills`.
+    static func firstSkill(in text: String, among skills: Set<String>) -> String? {
+        guard !skills.isEmpty else { return nil }
+        let re = try! NSRegularExpression(pattern: "(?:^|\\s)/([A-Za-z0-9][A-Za-z0-9._:-]*)")
+        for m in re.matches(in: text, range: NSRange(location: 0, length: (text as NSString).length)) {
+            let name = (text as NSString).substring(with: m.range(at: 1)).trimmingCharacters(in: CharacterSet(charactersIn: ".,:;"))
+            if skills.contains(name) { return name }
+        }
+        return nil
     }
 
     private func runCommand(_ line: String, receipts: [String] = [], quiet: Bool = false) {
@@ -924,15 +992,43 @@ final class MainWindow: NSObject, NSWindowDelegate {
         }
     }
 
+    private var openedAt: CFAbsoluteTime = 0
+    static let turnPage = 10
+    /// How many of the latest turns the conversation draws; grows by a page on request.
+    private var shownTurns = MainWindow.turnPage
+    /// MIERU_TRACE=1 prints how long opening a session takes, for measuring.
+    private func trace(_ what: String) {
+        guard ProcessInfo.processInfo.environment["MIERU_TRACE"] != nil else { return }
+        FileHandle.standardError.write(String(format: "[trace %.3f] %@\n", CFAbsoluteTimeGetCurrent() - openedAt, what).data(using: .utf8)!)
+    }
+
     private func render() {
         guard let m = model else { return }
+        if m.loaded { transcript.setLoading(false) }
+        let t0 = CFAbsoluteTimeGetCurrent()
+        defer { if m.loaded, openedAt > 0 { trace(String(format: "render %.0f ms, %d events", (CFAbsoluteTimeGetCurrent() - t0) * 1000, m.events.count)); openedAt = 0 } }
         var items = m.items()
+        if openedAt > 0 && m.loaded { trace(String(format: "items %.0f ms (%d)", (CFAbsoluteTimeGetCurrent() - t0) * 1000, items.count)) }
         if let id = currentId, let extra = notices[id] { items = merge(items, extra) }
         transcript.feedback = feedback.mapValues { $0.rating }
         if let id = currentId {
             transcript.chapterSeqs = Set(((projections?.get(id, "chapters") as? [J]) ?? []).compactMap { $0.int("seq") })
         }
-        transcript.show(items, hasMore: m.hasMore) { [weak m] in m?.loadEarlier {} }
+        // Only the latest turns are drawn when a session opens; earlier ones come a page at a
+        // time from "Load earlier messages". Drawing every row of a long session took seconds.
+        let users = items.indices.filter { items[$0].kind == .user }
+        var hidden = false
+        if users.count > shownTurns {
+            let cut = users[users.count - shownTurns]
+            items = Array(items[cut...])
+            hidden = true
+        }
+        let t1 = CFAbsoluteTimeGetCurrent()
+        transcript.show(items, hasMore: m.hasMore || hidden) { [weak self, weak m] in
+            guard let self = self else { return }
+            if hidden { self.shownTurns += MainWindow.turnPage; self.render() } else { m?.loadEarlier {} }
+        }
+        if openedAt > 0 && m.loaded { trace(String(format: "show %.0f ms", (CFAbsoluteTimeGetCurrent() - t1) * 1000)) }
         if !trajectory.isHidden { trajectory.show(m.events) }
         // Missing key: offer to fix it right where the failure shows.
         if let last = items.last, last.kind == .error, APIError(code: "", message: last.text).isMissingKey { renderCards() }
@@ -1314,7 +1410,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
         menu.addItem(ClosureMenuItem("Attach Files…", symbol: "paperclip") { [weak self] in self?.attachFiles(nil) })
         menu.addItem(.separator())
         let list = current().flatMap { commands[$0] } ?? []
-        if list.isEmpty, let id = current() { loadCommands(id) }
+        // Read again in the background, so a skill installed a moment ago is there next time.
+        if let id = current() { loadCommands(id) }
         let shown = list.isEmpty ? [["name": "compact", "description": "Compact older conversation history"], ["name": "plan", "description": "Enter or leave plan mode"],
                                     ["name": "goal", "description": "Set or view the goal"], ["name": "export", "description": "Download this session log"]] as [J] : list
         for c in shown {
@@ -1388,9 +1485,11 @@ final class MainWindow: NSObject, NSWindowDelegate {
                     self.suggest(token, start, refresh: false, done)
                 }
             }
-            let base = list.isEmpty ? [["name": "compact", "description": "Compact older conversation history"], ["name": "export", "description": "Download this session log"],
+            let all = list.isEmpty ? [["name": "compact", "description": "Compact older conversation history"], ["name": "export", "description": "Download this session log"],
                                        ["name": "feedback", "description": "Record feedback about this session"], ["name": "goal", "description": "Set or view the goal"],
-                                       ["name": "permission", "description": "Switch the permission preset"], ["name": "plan", "description": "Enter or leave plan mode"]] as [J] : list
+                                       ["name": "permission", "description": "Switch the sandbox"], ["name": "plan", "description": "Enter or leave plan mode"]] as [J] : list
+            // Inside a message only skills apply: commands run only as the whole message.
+            let base = start == 0 ? all : all.filter { $0["skill"] as? Bool == true }
             // Names that start with what was typed first, then names that contain it.
             let starts = base.filter { ($0.str("name") ?? "").lowercased().hasPrefix(q) }
             let contains = q.isEmpty ? [] : base.filter { let n = ($0.str("name") ?? "").lowercased(); return !n.hasPrefix(q) && n.contains(q) }
@@ -1795,6 +1894,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     static var sidebarCards: Bool { UserDefaults.standard.string(forKey: "sidebarStyle") == "card" }
 
     private func applyPanelStyle() {
+        defer { backdrop?.layoutSubtreeIfNeeded(); alignToWindowButtons() }
         // The sidebar, on its own setting.
         let left = MainWindow.sidebarCards
         sidePanel.card = left
@@ -1841,7 +1941,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     /// The sidebar button and title sit on the window buttons' line, one button-gap after
     /// the green button, wherever the system puts them (they move between macOS versions).
     private func alignToWindowButtons() {
-        guard let back = backdrop, let zoom = window.standardWindowButton(.zoomButton),
+        guard headerClear != nil, sidebar.logoY != nil, let back = backdrop, let zoom = window.standardWindowButton(.zoomButton),
               let mini = window.standardWindowButton(.miniaturizeButton), zoom.superview != nil else { return }
         let z = zoom.convert(zoom.bounds, to: nil), m = mini.convert(mini.bounds, to: nil)
         let gap = max(6, z.minX - m.maxX)
@@ -1850,7 +1950,12 @@ final class MainWindow: NSObject, NSWindowDelegate {
         headerY?.constant = max(14, fromTop)
         // The logo beside the buttons, on their centre line.
         let close = window.standardWindowButton(.closeButton).map { $0.convert($0.bounds, to: nil) } ?? z
-        sidebar.logoY.constant = max(12, window.contentView.map { $0.bounds.height - close.midY } ?? fromTop)
+        let sideX = sidebar.convert(NSPoint.zero, to: nil).x
+        // The gap after the green button is the close button's own margin from the sidebar's
+        // edge, so the row of buttons and the logo sit evenly inside the flush sidebar or the card.
+        let margin = min(22, max(12, close.minX - sideX))
+        sidebar.logoX = max(SidebarView.inset, (z.maxX + margin - sideX).rounded())
+        sidebar.logoY.constant = max(12, sidebar.bounds.height - sidebar.convert(NSPoint(x: 0, y: close.midY), from: nil).y)
     }
     private var headerY: NSLayoutConstraint?
 
@@ -2029,14 +2134,30 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private var sideChat: SideChat?
 
     /// A side chat beside this session: a fork that stays out of the sidebar.
-    @objc func openSideChat(_ sender: Any?) {
-        if let s = sideChat { s.focus(); return }
+    @objc func openSideChat(_ sender: Any?) { openSideChat(asking: nil) }
+
+    func demoAnnotate(_ file: String) {
+        if !rightShown { toggleRight(nil) }
+        right.preview(file)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.right.demoAnnotate() }
+    }
+
+    func demoSelection() {
+        composer.quote("The cache keeps the parsed history, so the second open reads only what was added.")
+        transcript.demoSelection()
+    }
+
+    /// With `asking`, the side chat opens with that text quoted in its box, ready for a question.
+    func openSideChat(asking: String?) {
+        let draft = asking.map { $0.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n") + "\n\n" }
+        if let s = sideChat { s.focus(); if let d = draft { s.draft(d) }; return }
         guard let id = current(), let api = api else { NSSound.beep(); return }
         let chat = SideChat(api: api, parent: window, from: id, title: sessions?.title(id) ?? "Session")
         chat.onClose = { [weak self] in self?.sideChat = nil }
         chat.onOpenSession = { [weak self] nid in self?.sessions?.reload(); self?.open(nid) }
         chat.onOpenPath = { [weak self] p in self?.openPath(p) }
         sideChat = chat
+        if let d = draft { chat.draft(d) }
     }
 
     func windowWillClose(_ notification: Notification) {}

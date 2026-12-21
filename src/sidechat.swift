@@ -30,7 +30,7 @@ final class SideChat: NSObject, NSWindowDelegate {
                         styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .utilityWindow], backing: .buffered, defer: false)
         super.init()
         panel.title = "Side Chat"
-        panel.subtitle = title
+        if #available(macOS 11.0, *) { panel.subtitle = title } else { panel.title = "Side Chat · " + title }
         panel.titlebarAppearsTransparent = true
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
@@ -56,7 +56,7 @@ final class SideChat: NSObject, NSWindowDelegate {
         field.target = self
         field.action = #selector(submit)
         field.isEnabled = false
-        send.image = NSImage(systemSymbolName: "arrow.up.circle.fill", accessibilityDescription: "Send")
+        send.image = symbol("arrow.up.circle.fill", "Send", size: 16)
         send.isBordered = false
         send.imageScaling = .scaleProportionallyUpOrDown
         send.target = self
@@ -164,6 +164,14 @@ final class SideChat: NSObject, NSWindowDelegate {
     }
 
     func focus() { panel.makeKeyAndOrderFront(nil) }
+
+    /// Puts text in the box (a quote to ask about) with the cursor after it.
+    func draft(_ text: String) {
+        field.stringValue = text
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(field)
+        field.currentEditor()?.selectedRange = NSRange(location: (text as NSString).length, length: 0)
+    }
 
     func windowWillClose(_ notification: Notification) {
         model?.stop()

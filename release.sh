@@ -8,7 +8,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 NOTES="${1:?usage: ./release.sh \"release notes\"}"
-SITE="https://dsh-native.ruzman.my.id"
+# The feed and DMGs live at update.harness.mieru.or.id; website/public is also uploaded to
+# dsh-native.ruzman.my.id, which apps before 1.5.0 Preview 0.4 still ask.
+SITE="https://update.harness.mieru.or.id"
 PUBLIC="website/public"
 plist() { /usr/libexec/PlistBuddy -c "Print :$1" Info.plist; }
 VERSION="$(plist CFBundleShortVersionString)"

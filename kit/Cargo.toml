@@ -2,7 +2,7 @@
 name = "mieru-kit"
 version = "0.1.0"
 edition = "2021"
-description = "Mieru's helper for files the Browser tab shows: spreadsheets and Markdown."
+description = "Mieru's helper for files: spreadsheets, Markdown, and review notes on previews."
 license = "MIT"
 publish = false
 
@@ -13,6 +13,9 @@ csv = "1.3"
 pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["alloc"] }
+zip = { version = "~2.2", default-features = false, features = ["deflate"] }
+quick-xml = "0.31"
 
 [profile.release]
 opt-level = "s"

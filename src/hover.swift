@@ -16,6 +16,9 @@ final class HoverTip {
 
     func schedule(_ text: String, for view: NSView) {
         pending?.cancel()
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { hide(); return }
+        watchApp()
         owner = view
         let work = DispatchWorkItem { [weak self, weak view] in
             guard let self = self, let v = view, v.window != nil, self.owner === v else { return }
@@ -34,12 +37,22 @@ final class HoverTip {
         panel?.orderOut(nil)
     }
 
+    private var appWatch: Any?
+    private var expiry: DispatchWorkItem?
+    /// A tip never outlives the app being in front, nor stays up on its own for long: one left
+    /// behind (its button rebuilt under the mouse) showed as an empty capsule.
+    private func watchApp() {
+        guard appWatch == nil else { return }
+        appWatch = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.hide() }
+    }
+
     private func show(_ text: String, under v: NSView) {
-        guard let window = v.window else { return }
+        guard let window = v.window, window.isVisible, !v.isHiddenOrHasHiddenAncestor, !v.visibleRect.isEmpty else { return }
         let p = panel ?? makePanel()
         label.stringValue = text
-        label.sizeToFit()
-        let size = NSSize(width: ceil(label.frame.width) + 16, height: 22)
+        // Up to 320 points wide, wrapping onto more lines when longer.
+        let fit = label.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: 320, height: 400)) ?? label.intrinsicContentSize
+        let size = NSSize(width: ceil(min(320, fit.width)) + 16, height: max(22, ceil(fit.height) + 6))
         let r = window.convertToScreen(v.convert(v.bounds, to: nil))
         var origin = NSPoint(x: r.midX - size.width / 2, y: r.minY - size.height - 4)
         if let s = window.screen?.visibleFrame {
@@ -47,8 +60,12 @@ final class HoverTip {
             if origin.y < s.minY { origin.y = r.maxY + 4 }
         }
         p.setFrame(NSRect(origin: origin, size: size), display: true)
-        label.frame = NSRect(x: 8, y: 3, width: size.width - 16, height: 16)
+        label.frame = NSRect(x: 8, y: 3, width: size.width - 16, height: size.height - 6)
         p.orderFront(nil)
+        expiry?.cancel()
+        let end = DispatchWorkItem { [weak self] in self?.hide() }
+        expiry = end
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: end)
     }
 
     private func makePanel() -> NSPanel {
@@ -69,6 +86,9 @@ final class HoverTip {
         label.font = .systemFont(ofSize: 11.5, weight: .medium)
         label.textColor = NSColor(white: 0.96, alpha: 1)
         label.alignment = .center
+        label.maximumNumberOfLines = 0
+        label.lineBreakMode = .byWordWrapping
+        label.cell?.wraps = true
         bg.addSubview(label)
         panel = p
         return p
@@ -111,7 +131,7 @@ final class HoverStates {
         guard let v = view else { return }
         let enabled = (v as? NSControl)?.isEnabled ?? true
         let color: NSColor? = !enabled ? nil : down ? Theme.fillStrong : inside ? Theme.rowHover : nil
-        v.effectiveAppearance.performAsCurrentDrawingAppearance {
+        v.effectiveAppearance.drawing {
             v.layer?.backgroundColor = color?.cgColor
         }
         v.layer?.cornerRadius = radius

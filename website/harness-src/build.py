@@ -11,7 +11,7 @@ from datetime import datetime
 
 SRC = pathlib.Path(__file__).resolve().parent
 OUT = SRC.parent / "harness"
-ASSET_V = "10"
+ASSET_V = "11"
 LANGS = {
     "en": {"prefix": "", "html": "en", "label": "EN"},
     "id": {"prefix": "/id", "html": "id", "label": "ID"},
@@ -59,6 +59,18 @@ HEAD = """<!doctype html>
 <meta property="og:title" content="{{page_title}}">
 <meta property="og:description" content="{{page_desc}}">
 <meta property="og:url" content="{{canonical}}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Mieru">
+<meta property="og:locale" content="{{og_locale}}">
+<meta property="og:image" content="https://harness.mieru.or.id/assets/mieru-app.png">
+<meta property="og:image:alt" content="{{shot_alt}}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{{page_title}}">
+<meta name="twitter:description" content="{{page_desc}}">
+<meta name="twitter:image" content="https://harness.mieru.or.id/assets/mieru-app.png">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<meta name="keywords" content="Mieru, AI coding agent, macOS, Mac app, native Swift, Rust, DeepSeek, Intel Mac, Catalina, Big Sur, Monterey, coding assistant">
+<script type="application/ld+json">{{ld_json}}</script>
 <meta name="theme-color" content="#121316">
 <meta name="author" content="Ruzman">
 <link rel="canonical" href="{{canonical}}">
@@ -82,10 +94,11 @@ HEAD = """<!doctype html>
     <a href="{{home_anchor}}#start" data-nav="start">{{nav_start}}</a>
     <a href="{{releases_url}}"{{releases_current}}>{{nav_releases}}</a>
     <a href="{{ent_url}}"{{ent_current}}>{{nav_ent}}</a>
+    <a href="{{donate_url}}"{{donate_current}}>{{nav_donate}}</a>
   </nav>
   <span class="grow"></span>
   <span class="langs" role="group" aria-label="{{lang_label}}">{{switcher}}</span>
-  <span class="ver" data-version-label>macOS 11+</span>
+  <span class="ver" data-version-label>macOS 10.15+</span>
   <a class="get" href="{{dmg}}" data-dmg>""" + DOWN + """ {{get}}</a>
 </header>
 """
@@ -96,7 +109,7 @@ FOOT = """
   <div class="fine">
     <p class="credit">{{credit}}</p>
     <p>{{disclaimer}}</p>
-    <p class="mono links"><a href="{{releases_url}}">{{nav_releases}}</a><a href="{{ent_url}}">{{nav_ent}}</a><a href="{{repo}}">{{gh_view}}</a><a href="https://ruzman.my.id">ruzman.my.id</a><a href="https://dsh-native.ruzman.my.id/update.json">update.json</a></p>
+    <p class="mono links"><a href="{{releases_url}}">{{nav_releases}}</a><a href="{{ent_url}}">{{nav_ent}}</a><a href="{{donate_url}}">{{nav_donate}}</a><a href="{{repo}}">{{gh_view}}</a><a href="https://ruzman.my.id">ruzman.my.id</a><a href="https://update.harness.mieru.or.id/update.json">update.json</a></p>
   </div>
 </footer>
 <script type="application/json" id="i18n">{{i18n}}</script>
@@ -131,8 +144,8 @@ MAIN = """
     <figure class="shot">
       <div class="pane">
         <picture>
-          <source type="image/webp" srcset="/assets/mieru-app-1000.webp 1000w, /assets/mieru-app-1600.webp 1600w" sizes="(max-width: 1480px) 92vw, 1320px">
-          <img src="/assets/mieru-app.png" width="1600" height="959" alt="{{shot_alt}}" loading="lazy" decoding="async">
+          <source type="image/webp" srcset="/assets/mieru-app-1000.webp 1000w, /assets/mieru-app-1600.webp 1600w, /assets/mieru-app-2560.webp 2560w" sizes="(max-width: 1480px) 92vw, 1320px">
+          <img src="/assets/mieru-app.png" width="2598" height="1600" alt="{{shot_alt}}" loading="lazy" decoding="async">
         </picture>
       </div>
       <figcaption class="mono"><span>{{shot_cap}}</span><span>{{shot_meta}}</span></figcaption>
@@ -278,6 +291,41 @@ ENTERPRISE = """
 </main>
 """
 
+DONATE = """
+<main class="frame" id="top">
+  <section aria-labelledby="t-dn">
+    <div class="head mono"><span>{{dn_label}}</span><span>{{dn_meta}}</span></div>
+    <div class="intro rel-intro">
+      <h1 id="t-dn" data-in>{{dn_h1}}</h1>
+      <div data-in style="--d:1"><p>{{dn_lede}}</p></div>
+    </div>
+    <div class="ent">
+      <div class="ent-offer">
+        <h2 class="mono">{{dn_where}}</h2>
+        <dl>
+          <div class="row"><dt><a href="https://paypal.me/ruzmn" rel="noopener">PayPal</a></dt><dd>{{dn_paypal}}<br><a class="mono" href="https://paypal.me/ruzmn" rel="noopener">paypal.me/ruzmn</a></dd></div>
+          <div class="row"><dt><a href="https://saweria.co/ruzman" rel="noopener">Saweria</a></dt><dd>{{dn_saweria}}<br><a class="mono" href="https://saweria.co/ruzman" rel="noopener">saweria.co/ruzman</a></dd></div>
+          <div class="row"><dt><a href="https://github.com/sponsors/rnlyone" rel="noopener">GitHub Sponsors</a></dt><dd>{{dn_github}}<br><a class="mono" href="https://github.com/sponsors/rnlyone" rel="noopener">github.com/sponsors/rnlyone</a></dd></div>
+        </dl>
+      </div>
+      <div class="ent-offer">
+        <h2 class="mono">{{dn_other}}</h2>
+        <div class="actions dn-actions">
+          <a class="btn primary mono" href="https://paypal.me/ruzmn" rel="noopener"><span>{{dn_open_paypal}}</span></a>
+          <a class="btn mono" href="https://saweria.co/ruzman" rel="noopener"><span>{{dn_open_saweria}}</span></a>
+          <a class="btn mono" href="https://github.com/sponsors/rnlyone" rel="noopener">""" + GH + """<span>{{dn_open_github}}</span></a>
+        </div>
+        <ul class="dn-list">
+          <li><a href="{{repo}}">{{dn_other_1}}</a></li>
+          <li>{{dn_other_2}}</li>
+          <li>{{dn_other_3}}</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+</main>
+"""
+
 CARD = """      <article class="cell" data-in style="--d:{{d}}">
         <div class="top mono"><span>{{top}}</span><span class="key">{{key}}</span></div>
 <pre aria-hidden="true">{{pre}}</pre>
@@ -324,7 +372,7 @@ ENT_API = "https://mh-reports.ruzman.my.id/api/enterprise.php"
 def switcher(lang, page):
     out = []
     for k, L in LANGS.items():
-        if page in ("releases", "enterprise"): href = f"{L['prefix']}/{page}/"
+        if page in ("releases", "enterprise", "donate"): href = f"{L['prefix']}/{page}/"
         else: href = "/?lang=en" if k == "en" else f"{L['prefix']}/"
         cur = ' aria-current="page"' if k == lang else ""
         out.append(f'<a href="{href}" hreflang="{L["html"]}" lang="{L["html"]}" data-lang="{k}"{cur}>{L["label"]}</a>')
@@ -334,10 +382,31 @@ def switcher(lang, page):
 def alternates(page):
     rows = []
     for k, L in LANGS.items():
-        path = f"{L['prefix']}/{page}/" if page in ("releases", "enterprise") else f"{L['prefix']}/"
+        path = f"{L['prefix']}/{page}/" if page in ("releases", "enterprise", "donate") else f"{L['prefix']}/"
         rows.append(f'<link rel="alternate" hreflang="{L["html"]}" href="{SITE}{path}">')
-    rows.append(f'<link rel="alternate" hreflang="x-default" href="{SITE}{"/" + page + "/" if page in ("releases", "enterprise") else "/"}">')
+    rows.append(f'<link rel="alternate" hreflang="x-default" href="{SITE}{"/" + page + "/" if page in ("releases", "enterprise", "donate") else "/"}">')
     return "\n".join(rows)
+
+
+pages = []   # (page, canonical URL) of everything written, for the sitemap
+
+
+def ld_json(t, lang, page):
+    """Structured data: the app on the main page, a web page elsewhere (both name the app)."""
+    app = {"@type": "SoftwareApplication", "name": "Mieru", "applicationCategory": "DeveloperApplication",
+           "operatingSystem": "macOS 10.15 or later", "softwareVersion": pretty(latest["version"]),
+           "downloadUrl": latest["dmg"], "fileSize": mb(latest["size"]), "url": SITE + "/",
+           "image": SITE + "/assets/mieru-app.png", "screenshot": SITE + "/assets/mieru-app.png",
+           "description": t["desc"], "inLanguage": LANGS[lang]["html"], "isAccessibleForFree": True,
+           "license": "https://opensource.org/licenses/MIT", "codeRepository": REPO,
+           "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
+           "author": {"@type": "Person", "name": "Ruzman", "url": "https://ruzman.my.id"}}
+    if page == "main":
+        data = {"@context": "https://schema.org", **app}
+    else:
+        data = {"@context": "https://schema.org", "@type": "WebPage", "name": t["page_title"], "description": t["page_desc"],
+                "url": t["canonical"], "inLanguage": LANGS[lang]["html"], "about": app}
+    return json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
 
 
 def build(lang):
@@ -355,8 +424,11 @@ def build(lang):
         "sha": latest["sha256"], "size": mb(size), "v": latest["version"],
         "rel_date": s["released"].replace("{d}", date(latest["date"], lang)),
         "dl_text": s["download"].replace("{v}", pretty(latest["version"])),
-        "min_text": s["min"].replace("{m}", "11"),
-        "meta": " · ".join([s["min"].replace("{m}", "11"), s["universal"], mb(size)]),
+        "min_text": s["min"].replace("{m}", "10.15"),
+        "meta": " · ".join([s["min"].replace("{m}", "10.15"), s["universal"], mb(size)]),
+        "donate_url": f"{p}/donate/", "og_locale": {"en": "en_US", "id": "id_ID", "jp": "ja_JP"}[lang],
+        "dn_open_paypal": s["dn_open"].replace("{name}", "PayPal"), "dn_open_saweria": s["dn_open"].replace("{name}", "Saweria"),
+        "dn_open_github": s["dn_open"].replace("{name}", "GitHub Sponsors"),
         "rel_h3": s["rel_h3"].replace("{v}", pretty(latest["version"])),
         "rel_notes": "".join(f"<li>{html.escape(n)}</li>" for n in latest["notes"][lang]),
     })
@@ -398,13 +470,19 @@ def build(lang):
     i18n["pretty"] = True
     s["i18n"] = json.dumps(i18n, ensure_ascii=False).replace("</", "<\\/")
 
-    for page in ("main", "releases", "enterprise"):
+    for page in ("main", "releases", "enterprise", "donate"):
         t = dict(s)
+        t["donate_current"] = ' aria-current="page"' if page == "donate" else ""
         t["switcher"] = switcher(lang, page)
         t["alternates"] = alternates(page)
         t["nav_label"] = s["nav_label"]
         t["ent_current"] = ' aria-current="page"' if page == "enterprise" else ""
-        if page == "enterprise":
+        if page == "donate":
+            t.update(page_title=s["dn_title"], page_desc=s["dn_desc"], canonical=f"{SITE}{p}/donate/",
+                     home_anchor=f"{p}/" if p else "/?lang=en", releases_current="")
+            body = DONATE
+            out = OUT / (f"{lang}/donate/index.html" if p else "donate/index.html")
+        elif page == "enterprise":
             t.update(page_title=s["ent_title"], page_desc=s["ent_desc"], canonical=f"{SITE}{p}/enterprise/",
                      home_anchor=f"{p}/" if p else "/?lang=en", releases_current="")
             body = ENTERPRISE
@@ -435,10 +513,26 @@ def build(lang):
                      versions="\n".join(rows))
             body = RELEASES
             out = OUT / (f"{lang}/releases/index.html" if p else "releases/index.html")
+        t["ld_json"] = ld_json(t, lang, page)
         doc = fill(HEAD + body + FOOT, t)
+        pages.append((page, t["canonical"]))
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(doc)
         print("wrote", out.relative_to(OUT.parent), len(doc))
 
 
 for lang in LANGS: build(lang)
+
+# robots.txt and sitemap.xml, with each page's other languages.
+today = datetime.now().strftime("%Y-%m-%d")
+urls = []
+for page in ("main", "releases", "enterprise", "donate"):
+    alts = "".join(f'\n    <xhtml:link rel="alternate" hreflang="{L["html"]}" href="{SITE}{L["prefix"]}/{"" if page == "main" else page + "/"}"/>'
+                   for L in LANGS.values())
+    for loc in [u for pg, u in pages if pg == page]:
+        prio = "1.0" if page == "main" else "0.8" if page == "releases" else "0.5"
+        urls.append(f"  <url>\n    <loc>{loc}</loc>\n    <lastmod>{today}</lastmod>\n    <priority>{prio}</priority>{alts}\n  </url>")
+(OUT / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '
+                                 'xmlns:xhtml="http://www.w3.org/1999/xhtml">\n' + "\n".join(urls) + "\n</urlset>\n")
+(OUT / "robots.txt").write_text(f"User-agent: *\nAllow: /\nDisallow: /lib/\n\nSitemap: {SITE}/sitemap.xml\n")
+print("wrote sitemap.xml with", len(urls), "pages, and robots.txt")

@@ -192,7 +192,7 @@ enum MieruMCP {
          "inputSchema": ["type": "object", "properties": [:] as J] as J],
         ["name": "schedule_delete", "description": "Delete a scheduled task by its id.",
          "inputSchema": ["type": "object", "required": ["id"], "properties": ["id": ["type": "string"]] as J] as J],
-    ]
+    ] + BrowserAgentSocket.tools
 
     static func run(session: String) -> Int32 {
         let data = mieruDataDir()
@@ -239,6 +239,9 @@ enum MieruMCP {
                         found = list.count < n
                     }
                     reply(id, text(found ? "Deleted." : "No task with that id in this session.", error: !found))
+                case let n? where n.hasPrefix("browser_"):
+                    let (t, bad) = BrowserAgentSocket.call(n, a, session: session)
+                    reply(id, text(t, error: bad))
                 default:
                     reply(id, text("Unknown tool.", error: true))
                 }

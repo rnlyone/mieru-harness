@@ -212,14 +212,14 @@ func prompt(_ title: String, _ message: String = "", value: String = "", secure:
     if let w = window, w.attachedSheet == nil { a.beginSheetModal(for: w, completionHandler: finish) } else { finish(a.runModal()) }
 }
 
-func confirm(_ title: String, _ message: String, button: String, destructive: Bool = true, in window: NSWindow?, _ done: @escaping () -> Void) {
+func confirm(_ title: String, _ message: String, button: String, destructive: Bool = true, in window: NSWindow?, closed: (() -> Void)? = nil, _ done: @escaping () -> Void) {
     let a = NSAlert()
     a.messageText = title
     a.informativeText = message
     a.addButton(withTitle: button)
     a.addButton(withTitle: "Cancel")
     if destructive, #available(macOS 11.0, *) { a.buttons.first?.hasDestructiveAction = true }
-    let finish: (NSApplication.ModalResponse) -> Void = { r in if r == .alertFirstButtonReturn { done() } }
+    let finish: (NSApplication.ModalResponse) -> Void = { r in closed?(); if r == .alertFirstButtonReturn { done() } }
     if let w = window, w.attachedSheet == nil { a.beginSheetModal(for: w, completionHandler: finish) } else { finish(a.runModal()) }
 }
 

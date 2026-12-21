@@ -1056,6 +1056,8 @@ final class PluginsWindow: PagedWindow {
         field.cell?.wraps = false
         field.cell?.isScrollable = true
         field.lineBreakMode = .byTruncatingTail
+        // Only Return installs: leaving the field (the page is rebuilt as the log grows) must not.
+        field.cell?.sendsActionOnEndEditing = false
         installField = field
         let preview = NSView()
         preview.translatesAutoresizingMaskIntoConstraints = false
@@ -1083,7 +1085,12 @@ final class PluginsWindow: PagedWindow {
         window.makeFirstResponder(field)
     }
 
-    @objc private func installFromField() { startInstall() }
+    @objc private func installFromField() {
+        guard NSApp.currentEvent?.type == .keyDown else { return }
+        startInstall()
+    }
+    /// True from the click on Install until the question is answered: one question at a time.
+    private var askingInstall = false
 
     private func schedulePreview() {
         previewTimer?.invalidate()
@@ -1175,13 +1182,17 @@ final class PluginsWindow: PagedWindow {
 
     private func startInstall() {
         let spec = PluginsWindow.normalizeSpec(installField?.stringValue ?? "")
-        guard !spec.isEmpty else { return }
+        guard !spec.isEmpty, !askingInstall, installing == nil, window.attachedSheet == nil else { NSSound.beep(); return }
+        askingInstall = true
         api?.call("pluginManager/inspect", ["spec": spec]) { [weak self] r in
             guard let self = self else { return }
+            // Cleared when the question closes, whichever button: Cancel only closes it.
+            defer { DispatchQueue.main.async { if self.window.attachedSheet == nil { self.askingInstall = false } } }
             guard case .success(let v) = r, let j = v as? J else { if case .failure(let e) = r { showError(e.description, in: self.window) }; return }
             guard j.str("status") == "accepted" else { showError("Cannot install \(spec): \(humanize(j.str("problem") ?? j.str("reason") ?? "refused")).", in: self.window); return }
             let what = [j.str("name"), j.str("version")].compactMap { $0 }.joined(separator: " ")
-            confirm("Install \(what.isEmpty ? spec : what)?", (j.str("description") ?? "") + "\n\nSkills and MCP servers run with your permissions. Install only what you trust.", button: "Install", destructive: false, in: self.window) {
+            confirm("Install \(what.isEmpty ? spec : what)?", (j.str("description") ?? "") + "\n\nSkills and MCP servers run with your permissions. Install only what you trust.", button: "Install", destructive: false, in: self.window, closed: { self.askingInstall = false }) {
+                self.installField?.stringValue = ""
                 let id = UUID().uuidString
                 self.installing = id
                 self.log = "Installing \(spec)…\n"

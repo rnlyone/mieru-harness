@@ -1,5 +1,68 @@
 [
   {
+    "version": "1.5.0-preview.0.4",
+    "date": "2026-12-21T12:38:09Z",
+    "size": 41022241,
+    "sha256": "774d4a01a401a64351c5dce49a776a600b2d6c9fa1f495d2366795a76b50296a",
+    "dmg": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.4-macos.dmg",
+    "notes": {
+      "en": [
+        "The agent can use Mieru's Browser with a cursor of its own: it opens pages, reads them, clicks, types and scrolls while you watch, and Stop takes the page back.",
+        "Annotate PDF, Word, PowerPoint and Excel previews: comment on a passage or cell, then send the review as an attachment with your next message.",
+        "Select text in a reply to Ask in side chat or Quote it into your message.",
+        "Opening an earlier chat is seamless; a spinner shows only if it takes longer than half a second.",
+        "The / menu works anywhere in a message, any number of times. Replies show how long ago they were sent.",
+        "Archived chats stand out in the sidebar, and double-clicking the title bar zooms the window.",
+        "Fixed: the plugin install dialog that repeated, Stop followed by Rewind, and a wrong Thinking timer.",
+        "Runs on macOS 10.15 Catalina (Intel). Updates now come from update.harness.mieru.or.id."
+      ],
+      "id": [
+        "Agen bisa memakai Browser Mieru dengan kursornya sendiri: membuka halaman, membaca, mengklik, mengetik dan menggulir sambil Anda menonton, dan Stop mengambil kembali halamannya.",
+        "Beri anotasi pada pratinjau PDF, Word, PowerPoint dan Excel: komentari bagian atau sel, lalu kirim ulasannya sebagai lampiran di pesan berikutnya.",
+        "Pilih teks di balasan untuk Ask in side chat, atau Quote ke pesan Anda.",
+        "Membuka obrolan lama kini mulus; spinner hanya muncul bila lebih dari setengah detik.",
+        "Menu / bisa dipakai di mana saja dalam pesan, berapa kali pun. Balasan menunjukkan kapan dikirim.",
+        "Chat yang diarsipkan kini jelas berbeda di sidebar, dan klik dua kali di title bar memperbesar jendela.",
+        "Diperbaiki: dialog pasang plugin yang berulang, Stop lalu Rewind, dan timer Thinking yang salah.",
+        "Berjalan di macOS 10.15 Catalina (Intel). Update kini datang dari update.harness.mieru.or.id."
+      ],
+      "jp": [
+        "エージェントが自分のカーソルで Mieru のブラウザを使えるようになりました。ページを開き、読み、クリック、入力、スクロールする様子を見ていられ、Stop でページを取り戻せます。",
+        "PDF、Word、PowerPoint、Excel のプレビューに注釈を付け、コメントをまとめて次のメッセージに添付できます。",
+        "返信内のテキストを選択して Ask in side chat、または Quote でメッセージに引用できます。",
+        "以前のチャットを開くのがスムーズになり、0.5 秒を超えたときだけスピナーが出ます。",
+        "/ メニューはメッセージのどこでも何度でも使えます。返信には送信からの経過時間が表示されます。",
+        "アーカイブしたチャットがサイドバーで区別しやすくなり、タイトルバーのダブルクリックでウインドウを拡大できます。",
+        "修正：繰り返し表示されるプラグインのインストールダイアログ、Stop 後の Rewind、Thinking タイマーのずれ。",
+        "macOS 10.15 Catalina（Intel）で動作します。アップデートは update.harness.mieru.or.id から届きます。"
+      ]
+    }
+  },
+  {
+    "version": "1.5.0-preview.0.3.1",
+    "date": "2026-12-21T06:31:44Z",
+    "size": 38755745,
+    "sha256": "6a3473c8be1339b54d9b522448726dfe8ccae1351fa82fe0f29b6bbf17d1da27",
+    "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.3.1-macos.dmg",
+    "notes": {
+      "en": [
+        "The first message of a new session is no longer lost; ↑ recalls the last message.",
+        "Agent presets and built-in plugins in Settings; approval and sandbox are set apart.",
+        "Spreadsheets show with their own styles, image previews open in a lightbox, and Restart keeps the chat."
+      ],
+      "id": [
+        "Pesan pertama di sesi baru tidak lagi hilang; ↑ memanggil pesan terakhir.",
+        "Agent Presets dan Built-in Plugins di Settings; persetujuan dan sandbox kini terpisah.",
+        "Spreadsheet tampil dengan gaya aslinya, pratinjau gambar dalam lightbox, dan Restart tidak lagi mengosongkan obrolan."
+      ],
+      "jp": [
+        "新しいセッションの最初のメッセージが消えなくなりました。↑ で直前のメッセージを呼び出せます。",
+        "設定にエージェントプリセットと内蔵プラグインを追加し、承認とサンドボックスを分けました。",
+        "スプレッドシートが元のスタイルで表示され、画像プレビューはライトボックスで開き、再起動してもチャットが残ります。"
+      ]
+    }
+  },
+  {
     "version": "1.5.0-preview.0.3",
     "date": "2026-12-21T03:44:23Z",
     "size": 37773980,

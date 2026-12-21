@@ -1,4 +1,11 @@
-# Deploy dsh-native.ruzman.my.id
+# Deploy update.harness.mieru.or.id (and dsh-native.ruzman.my.id)
+
+Sejak 1.5.0 Preview 0.4 aplikasi membaca `https://update.harness.mieru.or.id/update.json`
+(cadangan: `dsh-native.ruzman.my.id`). Domain itu adalah parked domain dari mieru.or.id;
+`.htaccess` di `domains/mieru.or.id/public_html` mengarahkan host itu ke folder
+`public_html/harness-update/`. Setiap rilis, unggah isi `website/public` ke **kedua** tempat:
+`harness-update/` (domain mieru.or.id) dan dsh-native.ruzman.my.id, karena aplikasi lama
+masih membaca alamat lama. DMG dulu, `update.json` paling akhir.
 
 Isi folder `website/public` adalah seluruh situsnya. Folder itu diisi oleh `./release.sh`.
 

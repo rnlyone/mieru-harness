@@ -9,6 +9,7 @@ final class SidebarNode: NSObject {
     var title: String
     var children: [SidebarNode] = []
     var workspaceId: String?
+    var archived = false
     init(_ kind: Kind, _ id: String, _ title: String) { self.kind = kind; self.id = id; self.title = title }
 }
 
@@ -21,9 +22,14 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
         didSet {
             NSAnimationContext.runAnimationGroup { c in
                 c.duration = 0.2
-                logoLead.animator().constant = fullScreen ? SidebarView.inset + 2 : 84
+                logoLead.animator().constant = fullScreen ? SidebarView.inset + 2 : logoX
             }
         }
+    }
+    /// Where the logo starts beside the window buttons, from the sidebar's left edge: set by
+    /// the window so the logo keeps the buttons' own spacing in both sidebar styles.
+    var logoX: CGFloat = 84 {
+        didSet { if !fullScreen, logoLead != nil { logoLead.constant = logoX } }
     }
 
     override func layout() {
@@ -278,9 +284,8 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
             return q.isEmpty || ss.title(id).lowercased().contains(q)
         }
         func node(_ id: String, _ wsId: String?) -> SidebarNode {
-            var title = ss.title(id)
-            if ws.archived.contains(id) { title += "  (archived)" }
-            let n = SidebarNode(.session, id, title)
+            let n = SidebarNode(.session, id, ss.title(id))
+            n.archived = ws.archived.contains(id)
             n.workspaceId = wsId
             return n
         }
@@ -360,15 +365,29 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
             dot.widthAnchor.constraint(equalToConstant: 7).isActive = true
             dot.heightAnchor.constraint(equalToConstant: 7).isActive = true
             dot.toolTip = (s?.running ?? false) ? "Working" : nil
-            let l = makeLabel(n.title, size: 13)
+            let l = makeLabel(n.title, size: 13, color: n.archived ? Theme.inkSoft : Theme.ink)
             l.lineBreakMode = .byTruncatingTail
             l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             let t = makeLabel(s.map { relativeTime($0.updatedAt) } ?? "", size: 11, color: Theme.inkSoft)
             t.setContentCompressionResistancePriority(.required, for: .horizontal)
-            let row = hstack([dot, l, NSView(), t], spacing: 7)
+            var parts: [NSView] = [dot, l, NSView(), t]
+            // Archived sessions (shown with Show Archived Sessions): a box in place of the dot,
+            // a dimmer title and an "Archived" tag, so they stand apart from the others.
+            if n.archived {
+                let box = NSImageView(image: symbol("archivebox", "Archived", size: 10))
+                box.contentTintColor = Theme.inkSoft
+                box.widthAnchor.constraint(equalToConstant: 12).isActive = true
+                let tag = FillView(Theme.fill, radius: 4, border: Theme.hairline)
+                let word = makeLabel("Archived", size: 10, weight: .medium, color: Theme.inkSoft)
+                pin(word, in: tag, NSEdgeInsets(top: 1, left: 5, bottom: 1, right: 5))
+                tag.setContentCompressionResistancePriority(.required, for: .horizontal)
+                parts = [box, l, NSView(), tag]
+            }
+            let row = hstack(parts, spacing: 7)
+            row.alignment = .centerY
             let cell = NSTableCellView()
             pin(row, in: cell, NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 18))
-            cell.setAccessibilityLabel(n.title + ((s?.running ?? false) ? ", working" : ""))
+            cell.setAccessibilityLabel(n.title + (n.archived ? ", archived" : "") + ((s?.running ?? false) ? ", working" : ""))
             return cell
         }
     }

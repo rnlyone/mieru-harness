@@ -113,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Reporter.harnessLog = { [weak self] in self?.backend?.engineLog() ?? "" }
         InterfaceFont.install()
         main = MainWindow()
+        BrowserAgent.shared.start(main)
         main.onRestart = { [weak self] in self?.restartEngine(nil) }
         buildMenu()
         let env = ProcessInfo.processInfo.environment
@@ -124,6 +125,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             main.window.orderFrontRegardless()
         }
         start()
+        // MIERU_OPEN_SESSION=<id> opens that session once the engine is up (timing checks).
+        if let sid = env["MIERU_OPEN_SESSION"], !sid.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.main.open(sid) }
+            // MIERU_DEMO_SELECT=1 then selects words in the last reply and quotes others (visual checks).
+            // MIERU_DEMO_ANNOTATE=<file in the workspace> previews it and comments on it (visual checks).
+            if let f = env["MIERU_DEMO_ANNOTATE"] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.main.demoAnnotate(f) }
+            }
+            if env["MIERU_DEMO_SELECT"] != nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.main.demoSelection() }
+            }
+        }
         // MIERU_SHOW_SETTINGS=<page number> opens Settings on that page.
         if let page = env["MIERU_SHOW_SETTINGS"].flatMap(Int.init) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
@@ -165,6 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ("About Mieru", #selector(showAbout(_:)), "", self),
             ("Check for Updates…", #selector(checkForUpdates(_:)), "", self),
             ("Report a Problem…", #selector(reportProblem(_:)), "", self),
+            ("Support Mieru (Donate)…", #selector(openDonate(_:)), "", self),
             nil,
             ("Settings…", #selector(MainWindow.openSettings(_:)), ",", main),
             ("Set API Key…", #selector(setAPIKey(_:)), "", self),
@@ -269,6 +283,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func reportProblem(_ sender: Any?) { main.reportProblem(nil) }
+    /// The donation page (PayPal, Saweria, GitHub Sponsors), in the user's language when it has one.
+    @objc func openDonate(_ sender: Any?) {
+        let lang = Locale.preferredLanguages.first?.prefix(2) ?? "en"
+        let prefix = lang == "id" ? "/id" : lang == "ja" ? "/jp" : ""
+        NSWorkspace.shared.open(URL(string: "https://harness.mieru.or.id\(prefix)/donate/")!)
+    }
 
     @objc func checkForUpdates(_ sender: Any?) {
         updates.check(userInitiated: true)

@@ -61,6 +61,9 @@ final class ComposerView: NSView {
     let sandbox = NSPopUpButton(frame: .zero, pullsDown: false)
     let model = NSPopUpButton(frame: .zero, pullsDown: true)
     private let chips = hstack([], spacing: 6)
+    /// Text quoted from the conversation, sent above the message as a Markdown quote.
+    private(set) var quotes: [String] = []
+    private let quoteStack = vstack([], spacing: 4)
     private let suggestionCard = FillView(Theme.solid, radius: 12, border: Theme.hairline)
     private let suggestionStack = vstack([], spacing: 0)
     private var suggestions: [Suggestion] = []
@@ -136,8 +139,11 @@ final class ComposerView: NSView {
         for (v, p) in [(model, 300)] as [(NSView, Float)] {
             v.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(p), for: .horizontal)
         }
-        let column = vstack([chips, textScroll, bar], spacing: 6)
+        let column = vstack([quoteStack, chips, textScroll, bar], spacing: 6)
         chips.isHidden = true
+        quoteStack.isHidden = true
+        quoteStack.translatesAutoresizingMaskIntoConstraints = false
+        quoteStack.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         pin(column, in: glass.content, NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 10))
 
         suggestionCard.translatesAutoresizingMaskIntoConstraints = false
@@ -184,19 +190,74 @@ final class ComposerView: NSView {
     // -- sending ------------------------------------------------------------------
 
     @objc func sendOrStop() {
-        let value = text.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        if running && value.isEmpty && attachments.isEmpty { onStop?(); return }
-        guard !value.isEmpty || !attachments.isEmpty else { return }
+        var value = text.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        if running && value.isEmpty && attachments.isEmpty && quotes.isEmpty { onStop?(); return }
+        guard !value.isEmpty || !attachments.isEmpty || !quotes.isEmpty else { return }
         guard !attachments.contains(where: { $0.uploading }) else { NSSound.beep(); return }
+        if !quotes.isEmpty {
+            let quoted = quotes.map { q in q.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n") }.joined(separator: "\n\n")
+            value = value.isEmpty ? quoted : quoted + "\n\n" + value
+        }
         onSend?(value, attachments)
         text.string = ""
         attachments = []
+        quotes = []
+        refreshQuotes()
         refreshChips()
         textChanged()
     }
 
+    /// Puts a starting message in the box when it is empty, ready to send or change.
+    func suggest(text t: String) {
+        if text.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text.string = t; textChanged() }
+        window?.makeFirstResponder(text)
+    }
+
+    /// Quotes a part of the conversation: shown above the box, like "Reply to" in a chat app.
+    func quote(_ s: String) {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, !quotes.contains(t) else { return }
+        quotes.append(t)
+        refreshQuotes()
+        window?.makeFirstResponder(text)
+    }
+
+    private func refreshQuotes() {
+        quoteStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for (i, q) in quotes.enumerated() {
+            let card = FillView(Theme.fillStrong, radius: 8)
+            let accent = FillView(Theme.inkSoft, radius: 1.5)
+            accent.widthAnchor.constraint(equalToConstant: 3).isActive = true
+            let icon = NSImageView(image: symbol("arrowshape.turn.up.left", "Quote", size: 11))
+            icon.contentTintColor = Theme.inkSoft
+            let title = makeLabel("Quote", size: 11, weight: .semibold, color: Theme.inkSoft)
+            let body = makeLabel(q, size: 12, color: Theme.ink)
+            body.maximumNumberOfLines = 3
+            body.lineBreakMode = .byTruncatingTail
+            body.cell?.truncatesLastVisibleLine = true
+            body.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            body.toolTip = q
+            let remove = ActionButton("", symbol: "xmark", size: 9) { [weak self] in
+                guard let self = self, i < self.quotes.count else { return }
+                self.quotes.remove(at: i)
+                self.refreshQuotes()
+            }
+            remove.toolTip = "Remove quote"
+            let words = vstack([hstack([icon, title], spacing: 4), body], spacing: 2)
+            let row = hstack([accent, words, NSView(), remove], spacing: 8)
+            row.alignment = .top
+            accent.heightAnchor.constraint(equalTo: words.heightAnchor).isActive = true
+            pin(row, in: card, NSEdgeInsets(top: 6, left: 6, bottom: 6, right: 6))
+            card.translatesAutoresizingMaskIntoConstraints = false
+            quoteStack.addArrangedSubview(card)
+            card.widthAnchor.constraint(equalTo: quoteStack.widthAnchor).isActive = true
+        }
+        quoteStack.isHidden = quotes.isEmpty
+        refreshSend()
+    }
+
     private func refreshSend() {
-        let hasText = !text.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
+        let hasText = !text.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty || !quotes.isEmpty
         let stop = running && !hasText
         send.image = symbol(stop ? "stop.fill" : "arrow.up", stop ? "Stop" : "Send", size: stop ? 11 : 14, weight: .bold)
         send.toolTip = stop ? "Stop" : running ? "Queue this message" : "Send"
@@ -272,7 +333,9 @@ final class ComposerView: NSView {
         }
         let token = s.substring(with: NSRange(location: start, length: cursor - start))
         if token.hasPrefix("@") { return (token, start) }
-        if token.hasPrefix("/") && start == 0 { return (token, start) }
+        // "/" opens the list at the start of the message or after any space or line break, as
+        // often as wanted; a path being typed ("/Users/…") matches nothing and shows nothing.
+        if token.hasPrefix("/") && !token.dropFirst().contains("/") { return (token, start) }
         return nil
     }
 

@@ -265,8 +265,36 @@ final class InkButton: NSButton {
 }
 
 func symbol(_ name: String, _ label: String, size: CGFloat = 13, weight: NSFont.Weight = .medium) -> NSImage {
-    let image = NSImage(systemSymbolName: name, accessibilityDescription: label) ?? NSImage()
-    return image.withSymbolConfiguration(.init(pointSize: size, weight: weight)) ?? image
+    if #available(macOS 11.0, *), !SymbolFallback.forced {
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: label) ?? NSImage()
+        return image.withSymbolConfiguration(.init(pointSize: size, weight: weight)) ?? image
+    }
+    return SymbolFallback.image(name, label: label, size: size)
+}
+
+/// macOS 10.15 has no SF Symbols: the build exports each symbol the app uses as a template
+/// image into Resources/symbols (tools/export-symbols.swift), drawn here at the size asked for.
+enum SymbolFallback {
+    /// MIERU_SYMBOL_FALLBACK=1 uses the exported images on a newer macOS too (to check them).
+    static let forced = ProcessInfo.processInfo.environment["MIERU_SYMBOL_FALLBACK"] != nil
+    private static var cache: [String: NSImage] = [:]
+    static func image(_ name: String, label: String, size: CGFloat) -> NSImage {
+        let base: NSImage
+        if let c = cache[name] { base = c }
+        else if let p = Bundle.main.path(forResource: name, ofType: "png", inDirectory: "symbols"), let img = NSImage(contentsOfFile: p) {
+            img.isTemplate = true
+            cache[name] = img
+            base = img
+        } else { return NSImage(size: NSSize(width: size, height: size)) }
+        // Exported at 32 points, three pixels to a point; scaled to the point size asked.
+        let px = base.representations.first.map { NSSize(width: $0.pixelsWide, height: $0.pixelsHigh) } ?? base.size
+        let scale = size / 32 / 3
+        let out = base.copy() as! NSImage
+        out.size = NSSize(width: (px.width * scale).rounded(), height: (px.height * scale).rounded())
+        out.isTemplate = true
+        out.accessibilityDescription = label
+        return out
+    }
 }
 
 // ---------------------------------------------------------------------------

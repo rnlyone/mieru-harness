@@ -13,9 +13,13 @@ import Foundation
 // Feed schema: website/PROMPT_FOR_CLAUDE.md
 // ---------------------------------------------------------------------------
 
-/// The environment override is for testing against a local server.
+/// The environment override is for testing against a local server. The feed moved to
+/// update.harness.mieru.or.id in 1.5.0 Preview 0.4; the old address is still published and is
+/// asked when the new one cannot be reached.
 let kUpdateFeedURL = ProcessInfo.processInfo.environment["DSH_NATIVE_UPDATE_FEED"]
-    ?? "https://dsh-native.ruzman.my.id/update.json"
+    ?? "https://update.harness.mieru.or.id/update.json"
+let kUpdateFeedFallback: String? = ProcessInfo.processInfo.environment["DSH_NATIVE_UPDATE_FEED"] == nil
+    ? "https://dsh-native.ruzman.my.id/update.json" : nil
 
 struct UpdateError: LocalizedError {
     let message: String
@@ -79,7 +83,15 @@ enum Updater {
     }
 
     static func fetchLatest() throws -> UpdateInfo {
-        guard let url = URL(string: kUpdateFeedURL), isAllowed(url) else {
+        do { return try fetchLatest(from: kUpdateFeedURL) } catch {
+            guard let old = kUpdateFeedFallback else { throw error }
+            note("feed \(kUpdateFeedURL) failed (\(error.localizedDescription)); trying \(old)")
+            return try fetchLatest(from: old)
+        }
+    }
+
+    static func fetchLatest(from feed: String) throws -> UpdateInfo {
+        guard let url = URL(string: feed), isAllowed(url) else {
             throw UpdateError("The update address is not valid.")
         }
         var req = URLRequest(url: url)
@@ -146,7 +158,8 @@ enum Updater {
         defer { try? h.close() }
         var hasher = SHA256()
         while try autoreleasepool(invoking: {
-            guard let chunk = try h.read(upToCount: 4 << 20), !chunk.isEmpty else { return false }
+            let chunk = h.readData(ofLength: 4 << 20)   // the older call: read(upToCount:) needs 10.15.4
+            guard !chunk.isEmpty else { return false }
             hasher.update(data: chunk)
             return true
         }) {}
@@ -632,7 +645,7 @@ final class UpdateController: NSObject {
     private func failed(_ info: UpdateInfo, _ why: String) {
         let a = NSAlert()
         a.messageText = "Update failed"
-        a.informativeText = why + "\n\nMieru \(kAppVersion) was not changed. You can also install \(info.version) by hand from dsh-native.ruzman.my.id."
+        a.informativeText = why + "\n\nMieru \(kAppVersion) was not changed. You can also install \(info.version) by hand from harness.mieru.or.id."
         a.addButton(withTitle: "OK")
         a.addButton(withTitle: "Report Bug")
         guard a.runModal() == .alertSecondButtonReturn else { return }
