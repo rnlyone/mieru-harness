@@ -1,24 +1,24 @@
 {
   "schemaVersion": 1,
   "latest": {
-    "version": "1.5.0-preview.0.3",
-    "notes": "Mieru 1.5.0 Preview 0.3: catatan Markdown yang ditulis agen, file Markdown dan spreadsheet kini benar-benar tampil di tab Browser (di 0.2 halamannya tertahan dan kosong), file yang sama tidak lagi terbuka di dua tab, dan judul kolom tabel tidak lagi terpotong di tengah kata.",
-    "releasedAt": "2026-12-21T03:44:23Z",
+    "version": "1.5.0-preview.0.3.1",
+    "notes": "Mieru 1.5.0 Preview 0.3.1: pesan pertama di sesi baru tidak lagi hilang; ↑ memanggil pesan terakhir; layar New Session baru ala DSH; Agent Presets (Standard, PTC, Minimal, Creator) dan Built-in Plugins di Settings, dengan opsi mulai dalam Plan mode; persetujuan (Always Ask, Auto Mode, Always Allow) kini terpisah dari sandbox (Read Only, Workspace Write, Full Access); spreadsheet tampil lengkap dengan gaya aslinya dan agen tidak lagi membuka Excel; pratinjau gambar dalam lightbox; mode Light/Dark dan gaya sidebar kiri dan panel kanan yang terpisah; scroll lebih halus; Restart tidak lagi mengosongkan obrolan.",
+    "releasedAt": "2026-12-21T06:31:44Z",
     "minMacOS": "11.0",
     "downloads": {
-      "macos-universal": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.3-macos.dmg",
-      "macos-arm64": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.3-macos-arm64.dmg",
-      "macos-x64": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.3-macos-x64.dmg"
+      "macos-universal": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.3.1-macos.dmg",
+      "macos-arm64": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.3.1-macos-arm64.dmg",
+      "macos-x64": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.3.1-macos-x64.dmg"
     },
     "sha256": {
-      "macos-universal": "b81c034fd473d7d09f58e1cd4a52f2d785dcb474ca6dfd0bd642ba1ef50dcef1",
-      "macos-arm64": "cf9fcb94f5498dce8bdda121655ab81a0b76c74c7f087028ca3e016c325dcd56",
-      "macos-x64": "f56c4455813e3318f07781d4c7c7db5dcf0797e834c13b8cfe3fb3bcea395852"
+      "macos-universal": "6a3473c8be1339b54d9b522448726dfe8ccae1351fa82fe0f29b6bbf17d1da27",
+      "macos-arm64": "afd2871dd2c6c0df4f49c5dca46f58f7b78ad28b2331b5b04e2467499e1f6c51",
+      "macos-x64": "5f6538b46af6a0792d01f9dcdd85e8b245de1e023239888f32111fe31af559de"
     },
     "size": {
-      "macos-universal": 37773980,
-      "macos-arm64": 17615552,
-      "macos-x64": 19700978
+      "macos-universal": 38755745,
+      "macos-arm64": 17742284,
+      "macos-x64": 19851805
     }
   }
 }

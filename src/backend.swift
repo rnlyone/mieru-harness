@@ -79,9 +79,29 @@ final class Backend {
     private var signInProvider = "antix"
     lazy var compat = Compat(self)
     private(set) var lastSkills: [J] = []
+    /// Approval for new sessions: Always Ask (strict), Auto Mode (auto), Always Allow (yolo).
     var defaultAccess: String {
         get { Access.normalize(mieruDefaults.string(forKey: "defaultAccess")) ?? Access.auto }
         set { mieruDefaults.set(newValue, forKey: "defaultAccess") }
+    }
+    /// Sandbox for new sessions: Read Only, Workspace Write, Full Access. Before 1.5.0 there
+    /// was one choice for both; Full Access carries over, the rest start in the workspace.
+    var defaultSandbox: String {
+        get {
+            if let v = Sandbox.normalize(mieruDefaults.string(forKey: "defaultSandbox")) { return v }
+            return Access.normalize(mieruDefaults.string(forKey: "defaultAccess")) == Access.full ? Sandbox.full : Sandbox.workspace
+        }
+        set { mieruDefaults.set(newValue, forKey: "defaultSandbox") }
+    }
+
+    /// Each session's approval, sandbox and preset, kept across launches.
+    private(set) var options: [String: J] = [:]
+    func setOption(_ id: String, _ key: String, _ value: Any?) {
+        guard !id.isEmpty else { return }
+        var o = options[id] ?? [:]
+        o[key] = value
+        options[id] = o
+        save()
     }
     var defaultModel: (provider: String, model: String, effort: String?) {
         get {
@@ -107,7 +127,9 @@ final class Backend {
         sessionWorkspace = w["sessionWorkspace"] as? [String: String] ?? [:]
         titles = w["titles"] as? [String: String] ?? [:]
         chapters = w["chapters"] as? [String: [J]] ?? [:]
+        options = w["options"] as? [String: J] ?? [:]
         services.backend = self
+        SessionHost.ensureFileRules()
         schedules = Schedules(backend: self)
         scanDisk()
         writeMCPConfig()
@@ -153,7 +175,8 @@ final class Backend {
 
     private func save() {
         JSONFile.write(data + "/workspaces.json", ["items": workspaces, "archived": archived, "pinned": pinned,
-                                                   "sessionWorkspace": sessionWorkspace, "titles": titles, "chapters": chapters] as J)
+                                                   "sessionWorkspace": sessionWorkspace, "titles": titles, "chapters": chapters,
+                                                   "options": options] as J)
     }
 
     // -- saved sessions ---------------------------------------------------------------
@@ -232,8 +255,11 @@ final class Backend {
             v["tokenUsage"] = ["uncachedInputTokens": max(0, input - read), "cacheReadTokens": read,
                                "cacheWriteTokens": u.num("cache_write_tokens") ?? 0, "outputTokens": u.num("output_tokens") ?? 0] as J
         }
-        if v["permissions"] == nil { v["permissions"] = ["currentValue": Access.dsh(hosts[id]?.access ?? defaultAccess)] as J }
-        if v["agentPreset"] == nil { v["agentPreset"] = hosts[id]?.inPlanMode == true ? "plan" : "standard" }
+        let o = options[id] ?? [:]
+        if v["permissions"] == nil { v["permissions"] = ["currentValue": hosts[id]?.sandbox ?? Sandbox.normalize(o.str("sandbox")) ?? defaultSandbox] as J }
+        if v["approval"] == nil { v["approval"] = ["currentValue": hosts[id]?.access ?? Access.normalize(o.str("approval")) ?? defaultAccess] as J }
+        if v["agentPreset"] == nil { v["agentPreset"] = hosts[id]?.preset ?? o.str("preset") ?? Presets.defaultId }
+        if v["plan"] == nil, hosts[id]?.inPlanMode == true { v["plan"] = ["active": true] as J }
         if let c = chapters[id], !c.isEmpty { v["chapters"] = c }
         return v
     }
@@ -378,11 +404,15 @@ final class Backend {
             let wid = req.str("workspaceId") ?? ""
             guard let path = workspaces.first(where: { $0.str("workspaceId") == wid })?.str("path") else { fail("not-found", "The workspace is gone."); return }
             try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
-            let plan = req.str("agentPreset") == "plan"
-            createSession(cwd: path, workspace: wid) { [weak self] r in
-                if plan, case .success(let v) = r, let id = (v as? J)?.str("sessionId") { self?.hosts[id]?.command("/plan on") { _ in } }
-                done(r)
-            }
+            // Preset, plan mode, approval and sandbox are set before Ante starts the session.
+            var preset = req.str("agentPreset")
+            var plan = req["planMode"] as? Bool ?? Presets.planByDefault
+            if preset == "plan" { preset = nil; plan = true }
+            let opts = SessionHost.Options(preset: preset.flatMap { p in Presets.all().contains { $0.id == p } ? p : nil } ?? Presets.defaultId,
+                                           plan: plan,
+                                           approval: Access.normalize(req.str("approval")) ?? defaultAccess,
+                                           sandbox: Sandbox.normalize(req.str("sandbox")) ?? defaultSandbox)
+            createSession(cwd: path, workspace: wid, options: opts, done)
         case "session/prompt":
             guard let h = needHost(req.str("sessionId")) else { return }
             h.prompt(req.objs("content"), done)
@@ -432,12 +462,22 @@ final class Backend {
             projection(sid, "chapters", list)
             ok(["chapters": list] as J)
         case "agentPresets/list":
-            ok(["presets": [["id": "standard", "isDefault": true, "order": 0] as J, ["id": "plan", "order": 1] as J]] as J)
+            let def = Presets.defaultId
+            ok(["presets": Presets.all().map { p in
+                ["id": p.id, "name": p.name, "description": p.detail, "order": p.order, "isDefault": p.id == def, "builtIn": p.builtIn,
+                 "plugins": p.plugins] as J
+            }, "planByDefault": Presets.planByDefault] as J)
         case "agentPresets/select":
             guard let h = needHost(args.str("agentId")) else { return }
-            h.command("/plan " + (args.str("agentPreset") == "plan" ? "on" : "off"), done)
+            if args.str("agentPreset") == "plan" { h.command("/plan on", done); return }
+            h.setPreset(args.str("agentPreset") ?? Presets.defaultId)
+            ok([:] as J)
+        case "agentPresets/setDefault":
+            Presets.defaultId = args.str("agentPreset") ?? "standard"
+            ok([:] as J)
         case "permissionPresets/catalog":
-            ok(["options": Access.dshValues.map { ["value": $0] as J }, "defaultPreset": Access.dsh(defaultAccess)] as J)
+            ok(["options": Sandbox.all.map { ["value": $0] as J }, "defaultPreset": defaultSandbox,
+                "approvals": Access.all.map { ["value": $0] as J }, "defaultApproval": defaultAccess] as J)
 
         // Commands, skills, references
         case "commands/list":
@@ -585,8 +625,9 @@ final class Backend {
 
     // -- sessions -------------------------------------------------------------------------
 
-    private func createSession(cwd: String, workspace: String, _ done: @escaping (Result<Any, APIError>) -> Void) {
+    private func createSession(cwd: String, workspace: String, options o: SessionHost.Options? = nil, _ done: @escaping (Result<Any, APIError>) -> Void) {
         let h = SessionHost(backend: self, cwd: cwd)
+        if let o = o { h.configure(o) }
         h.startNew { [weak self] r in
             guard let self = self else { return }
             switch r {
@@ -594,6 +635,7 @@ final class Backend {
             case .success(let id):
                 self.hosts[id] = h
                 self.sessionWorkspace[id] = workspace
+                self.options[id] = ["preset": h.preset, "approval": h.access, "sandbox": h.sandbox]
                 self.save()
                 self.emit("api-session/added", [self.summary(id)])
                 self.workspacesChanged()
@@ -705,7 +747,8 @@ final class Backend {
             ["name": "context", "description": "Show what fills the context window"],
             ["name": "goal", "description": "Set a goal to work toward, or clear it", "input": ["hint": "condition | clear"] as J],
             ["name": "plan", "description": "Enter or leave plan mode"],
-            ["name": "permission", "description": "Switch the permission preset", "input": ["hint": "read-only | workspace-write | danger-full-access"] as J],
+            ["name": "permission", "description": "Switch the sandbox", "input": ["hint": "read-only | workspace-write | danger-full-access"] as J],
+            ["name": "approval", "description": "Switch when the agent asks first", "input": ["hint": "ask | auto | allow"] as J],
             ["name": "rewind", "description": "Remove the last exchange from the conversation"],
             ["name": "export", "description": "Download this session log"],
             ["name": "feedback", "description": "Record feedback about this session"],
@@ -883,6 +926,11 @@ final class SessionHost {
     private var waiting: [() -> Void] = []
     private var skipping = false
     private var skipUntil: String?
+    /// The id Ante saves this session under, when it differs from Mieru's: a session that was
+    /// never saved is started afresh when it cannot be resumed, and Ante gives it a new id.
+    private var anteId: String?
+    /// Ante writes a session to disk with its first message; until then it cannot be resumed.
+    private var saved: Bool { !id.isEmpty && FileManager.default.fileExists(atPath: backend.sessionsDir + "/" + (anteId ?? id)) }
     private var translator = AnteTranslator()
     private var followers: [RemoteStream] = []
     private var attempt: (id: String, chunks: [J])?
@@ -894,7 +942,12 @@ final class SessionHost {
     private var queue: [J] = []
     private var approvals: (turn: String, ids: [String], answers: [String: String])?
     private var question: (turn: String, callId: String)?
+    /// Approval: strict (Always Ask), auto (Auto Mode) or yolo (Always Allow).
     private(set) var access: String
+    /// Where the agent may write: read-only, workspace-write or danger-full-access.
+    private(set) var sandbox: String
+    /// The agent preset: which built-in plugins it has.
+    private(set) var preset: String
     private var model: (provider: String, model: String, effort: String?)?
     private var pendingModel = false
     private var planMode = false
@@ -917,6 +970,9 @@ final class SessionHost {
         isNew = true
         blank = true
         access = backend.defaultAccess
+        sandbox = backend.defaultSandbox
+        preset = Presets.defaultId
+        planMode = Presets.planByDefault
         updatedAt = nowMs()
         historyLoaded = true
         model = backend.defaultModel
@@ -928,7 +984,10 @@ final class SessionHost {
         self.backend = backend
         self.id = id
         self.cwd = cwd
-        access = backend.defaultAccess
+        let o = backend.options[id] ?? [:]
+        access = Access.normalize(o.str("approval")) ?? backend.defaultAccess
+        sandbox = Sandbox.normalize(o.str("sandbox")) ?? backend.defaultSandbox
+        preset = o.str("preset") ?? Presets.defaultId
         updatedAt = AnteEngine.time(meta.str("last_active_time") ?? meta.str("started_time"))
         title = meta.str("title")
         if let p = meta.str("provider"), let m = meta.str("model") { model = (p, m, nil) }
@@ -1088,11 +1147,15 @@ final class SessionHost {
             }
             if !self.waiting.isEmpty {
                 self.waiting = []
+                self.inputWaiting = false
                 self.notice("Ante could not start this session (exit \(code)).\n" + tail, error: true)
             }
             if !self.id.isEmpty { self.backend.sessionChanged(self.id, running: false) }
         }
-        try e.start(cwd: cwd)
+        SessionHost.ensureFileRules()
+        var extra: [String: String] = [:]
+        if let w = Sandbox.bashWrapper(sandbox, root: cwd) { extra["ANTE_BASH"] = w }
+        try e.start(cwd: cwd, extra: extra)
         engine = e
         return e
     }
@@ -1109,22 +1172,52 @@ final class SessionHost {
 
     private var planTools: [String] { ["Read", "Glob", "Grep", "WebFetch", "WebSearch", "AskUser", "Agent", "TodoWrite"] }
 
+    /// Ante's permission mode for this approval and sandbox. Ante's yolo skips every ask
+    /// rule, so it is used only when nothing is to be checked: Always Allow with Full Access.
+    var anteMode: String {
+        if access == Access.ask { return Access.ask }
+        if access == Access.full && sandbox == Sandbox.full { return Access.full }
+        return Access.auto
+    }
+
+    /// The preset's tools and prompt, as StartSession and ResumeSession take them.
+    private func toolOptions() -> J {
+        let t = Presets.ante(Presets.preset(preset), sandbox: sandbox)
+        var r: J = ["append_system_prompt": SessionHost.mieruPrompt + SessionHost.sandboxNote(sandbox, cwd) + (t.prompt.isEmpty ? "" : "\n\n" + t.prompt)]
+        if !t.include.isEmpty { r["include_tools"] = t.include }
+        if !t.exclude.isEmpty { r["exclude_tools"] = t.exclude }
+        if planMode { r["tools"] = planTools.filter { !t.exclude.contains($0) } }
+        return r
+    }
+
+    static func sandboxNote(_ sandbox: String, _ root: String) -> String {
+        switch sandbox {
+        case Sandbox.readOnly:
+            return "\n\nSandbox: Read Only. You can read files and run commands, but nothing can write files; do not try to work around it. Say what you would change instead."
+        case Sandbox.workspace:
+            return "\n\nSandbox: Workspace Write. Commands and file tools can write only inside \(root) and temporary folders; writes elsewhere fail or need the user's approval."
+        default: return ""
+        }
+    }
+
     private func sessionRequest() -> J {
-        var r: J = ["cwd": cwd, "permission_mode": access, "save_session": true, "include_tools": ["TodoWrite"],
-                    "append_system_prompt": SessionHost.mieruPrompt]
+        var r: J = ["cwd": cwd, "permission_mode": anteMode, "save_session": true]
+        for (k, v) in toolOptions() { r[k] = v }
         if let m = model {
             r["provider"] = m.provider
             r["model"] = m.model
             if let e = m.effort { r["effort"] = e }
         }
-        if planMode { r["tools"] = planTools }
         return r
     }
 
     static let mieruPrompt = """
     You are running inside Mieru, a macOS app. When you create or change files the user should look at \
     (documents, PDFs, images, spreadsheets, slides, reports, archives), call mcp__mieru__present_files \
-    with their absolute paths at the end of your turn, so they appear as cards the user can open. \
+    with their absolute paths at the end of your turn, so they appear as cards the user can open; Mieru shows \
+    them in its side panel. Never open files in other apps yourself (no `open`, `xdg-open`, `osascript`, \
+    `qlmanage` or launching Excel, Word, Numbers, Preview or a browser): that takes the user out of Mieru \
+    while you work. If you need to check a document you made, read it with a script instead. \
     To run something later or on a schedule, use mcp__mieru__schedule_create. \
     The user works in Mieru's window, not in a terminal: never tell them to run `ante` commands, open a \
     terminal, or start a new session to use something. Skills and MCP servers you add are reloaded by \
@@ -1160,21 +1253,29 @@ final class SessionHost {
         loadHistory()
         do { _ = try startEngine() } catch {
             waiting = []
+            inputWaiting = false
             notice((error as? APIError)?.message ?? error.localizedDescription, error: true)
             return
         }
         skipping = true
         skipUntil = nil
-        var r: J = ["session_id": id, "permission_mode": access]
-        if planMode { r["tools"] = planTools }
-        engine?.send(["ResumeSession": r])
+        // A session Ante never saved cannot be resumed: start it afresh (nothing is lost, it has no history).
+        if !saved {
+            skipping = false
+            send(["StartSession": sessionRequest()])
+            return
+        }
+        var r: J = ["session_id": anteId ?? id, "permission_mode": anteMode]
+        for (k, v) in toolOptions() { r[k] = v }
+        resumeOp = engine?.send(["ResumeSession": r])
     }
+    private var resumeOp: String?
 
     private func event(_ ev: Any, _ parent: String?, _ time: Double) {
         let name = (ev as? J)?.keys.first ?? (ev as? String ?? "")
         if name == "SessionStart" {
             let info = (ev as? J)?.obj("SessionStart") ?? [:]
-            if id.isEmpty, let sid = info.str("session_id") { id = sid }
+            if let sid = info.str("session_id") { if id.isEmpty { id = sid } else if sid != id { anteId = sid } }
             translator.handle(ev, parent: parent, time: time)
             ready = true
             if pendingModel || (isNew == false && model != nil && info.obj("model")?.str("id") != model?.model) { applyModel() }
@@ -1185,6 +1286,17 @@ final class SessionHost {
         }
         if name == "SessionForked" { forked((ev as? J)?.obj("SessionForked") ?? [:]); return }
         if name == "SessionRewound" { reloadAfterRewind(); return }
+        // Ante could not reopen the session: say so instead of holding the next messages forever.
+        if !ready, name == "Error", let p = parent, p == resumeOp {
+            let headline = (ev as? J)?.obj("Error")?.str("headline") ?? "Ante could not reopen this session."
+            skipping = false
+            waiting = []
+            inputWaiting = false
+            terminate()
+            notice(headline, error: true)
+            if !id.isEmpty { backend.sessionChanged(id, running: false) }
+            return
+        }
         if skipping {
             if let p = parent, p == skipUntil { skipping = false }
             else {
@@ -1246,7 +1358,8 @@ final class SessionHost {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { done(.success([:] as J)); return }
         blank = false
         updatedAt = nowMs()
-        if running || approvals != nil || question != nil || !waiting.isEmpty {
+        // While Ante is starting, the first message waits for it; only a second one is queued.
+        if running || approvals != nil || question != nil || inputWaiting {
             queue.append(["itemId": "q_" + ULID.make(), "text": text, "content": [["type": "text", "text": text]]])
             publishQueue()
             done(.success(["queued": true] as J))
@@ -1256,8 +1369,10 @@ final class SessionHost {
         done(.success([:] as J))
     }
 
+    private var inputWaiting = false
     private func run(_ text: String) {
-        ensureEngine { [weak self] in self?.send(["UserInput": text]) }
+        inputWaiting = true
+        ensureEngine { [weak self] in self?.inputWaiting = false; self?.send(["UserInput": text]) }
     }
 
     private func publishQueue() {
@@ -1375,10 +1490,27 @@ final class SessionHost {
         if let a = reason.obj("Approval") {
             let tools = a.objs("tools")
             approvals = (turn, tools.compactMap { $0.str("id") }, [:])
+            // What the approval and sandbox settle by themselves is answered here; the rest waits for you.
+            var asked: [(String, J)] = []
             for t in tools {
                 let tid = t.str("id") ?? ""
-                let name = AnteTranslator.toolName(t.str("name") ?? "tool")
-                _ = backend.ask("approval/request", agent: id, request: ["toolName": name, "reason": a.str("message") ?? "", "callId": tid,
+                if SessionHost.fileTools.contains(t.str("name") ?? "") { fileCalls.insert(tid) }
+                if let d = decide(t.str("name") ?? "", t.obj("args") ?? [:]) { approvals?.answers[tid] = d } else { asked.append((tid, t)) }
+            }
+            if asked.isEmpty, let last = tools.last?.str("id"), let d = approvals?.answers[last] {
+                approvals?.answers[last] = nil
+                answerApproval(turn, last, d)
+                return
+            }
+            for (tid, t) in asked {
+                let raw = t.str("name") ?? "tool"
+                let name = AnteTranslator.toolName(raw)
+                var why = a.str("message") ?? ""
+                if SessionHost.fileTools.contains(raw), sandbox != Sandbox.full, let path = (t.obj("args") ?? [:]).str("file_path"),
+                   !Sandbox.allows(sandbox, path: path, root: cwd) {
+                    why = "This writes outside the workspace: \(path)"
+                }
+                _ = backend.ask("approval/request", agent: id, request: ["toolName": name, "reason": why, "callId": tid,
                                                                         "sessionId": id]) { [weak self] v in
                     self?.answerApproval(turn, tid, v as? String ?? "rejected")
                 }
@@ -1395,6 +1527,32 @@ final class SessionHost {
         }
     }
 
+    static let fileTools: Set<String> = ["Write", "Edit"]
+    private var fileCalls: Set<String> = []
+
+    /// An answer the settings give without asking: "allowed-once", "rejected", or nil to ask.
+    private func decide(_ tool: String, _ args: J) -> String? {
+        if SessionHost.fileTools.contains(tool) {
+            let path = args.str("file_path") ?? ""
+            if sandbox == Sandbox.readOnly { return "rejected" }
+            if Sandbox.allows(sandbox, path: path, root: cwd) { return access == Access.ask ? nil : "allowed-once" }
+            // Outside the workspace: Always Allow never waits, so it is refused; otherwise you decide.
+            return access == Access.full ? "rejected" : nil
+        }
+        if access == Access.full { return "allowed-once" }
+        // Auto Mode in a sandbox: commands can only write where the sandbox lets them, so they
+        // go ahead; ones that reach past the folder (push, publish, remote shells) or wipe it still ask.
+        if tool == "Bash", access == Access.auto, sandbox != Sandbox.full, !SessionHost.risky(args.str("command") ?? "") { return "allowed-once" }
+        return nil
+    }
+
+    static func risky(_ command: String) -> Bool {
+        let pattern = #"(^|[;&|(\s])(sudo|su|ssh|scp|rsync|sftp|kubectl|terraform|launchctl|osascript|open|security|diskutil|shutdown|reboot)(\s|$)"#
+            + #"|git\s+(push|reset\s+--hard|clean\s+-|filter-branch|branch\s+-D)|rm\s+-[a-zA-Z]*[rR]|(npm|pnpm|yarn|cargo|gem|twine)\s+publish"#
+            + #"|gh\s+(pr\s+(create|merge)|release|repo\s+(create|delete))|docker\s+push|curl[^|]*\|\s*(ba|z)?sh|wget[^|]*\|\s*(ba|z)?sh"#
+        return command.range(of: pattern, options: .regularExpression) != nil
+    }
+
     private func answerApproval(_ turn: String, _ tool: String, _ outcome: String) {
         guard var a = approvals, a.turn == turn else { return }
         a.answers[tool] = outcome
@@ -1402,7 +1560,8 @@ final class SessionHost {
         guard a.answers.count >= a.ids.count else { return }
         approvals = nil
         let responses: [J] = a.ids.map { tid in
-            let o = a.answers[tid] ?? "rejected"
+            var o = a.answers[tid] ?? "rejected"
+            if sandbox != Sandbox.full, fileCalls.contains(tid), o.hasPrefix("allowed") { o = "allowed-once" }
             let d = o == "allowed-once" ? "Accept" : o == "allowed-session" ? "AcceptForSession" : o == "allowed-always" ? "AcceptAlways" : "Deny"
             return ["tool_use_id": tid, "decision": d]
         }
@@ -1446,7 +1605,6 @@ final class SessionHost {
     private func setPlanMode(_ on: Bool, then: (() -> Void)? = nil) {
         planMode = on
         set("plan", ["active": on] as J)
-        set("agentPreset", on ? "plan" : "standard")
         if engine != nil && !running { engine?.stop(); engine = nil; ready = false }
         then?()
     }
@@ -1469,10 +1627,60 @@ final class SessionHost {
         send(["UpdateSession": ["provider": m.provider, "model": spec] as J])
     }
 
+    struct Options { var preset: String; var plan: Bool; var approval: String; var sandbox: String }
+
+    /// A new session's choices, before Ante starts it.
+    func configure(_ o: Options) {
+        preset = o.preset
+        planMode = o.plan
+        access = o.approval
+        sandbox = o.sandbox
+    }
+
     func setAccess(_ v: String) {
         access = v
-        set("permissions", ["currentValue": Access.dsh(v)] as J)
-        if engine != nil && ready { send(["UpdateSession": ["permission_mode": v] as J]) }
+        backend.setOption(id, "approval", v)
+        set("approval", ["currentValue": v] as J)
+        if engine != nil && ready { send(["UpdateSession": ["permission_mode": anteMode] as J]) }
+    }
+
+    /// The sandbox is fixed when Ante starts (it wraps every command), so a change restarts
+    /// the process between turns; the next message resumes the session in the new sandbox.
+    func setSandbox(_ v: String) {
+        guard v != sandbox else { return }
+        sandbox = v
+        backend.setOption(id, "sandbox", v)
+        set("permissions", ["currentValue": v] as J)
+        restartBetweenTurns()
+    }
+
+    func setPreset(_ v: String) {
+        guard v != preset else { return }
+        preset = v
+        backend.setOption(id, "preset", v)
+        set("agentPreset", v)
+        restartBetweenTurns()
+    }
+
+    private func restartBetweenTurns() {
+        guard engine != nil else { return }
+        // reloadExtensions restarts the process now when idle, else after the turn.
+        reloadExtensions(added: [])
+    }
+
+    /// Ante asks before every Write and Edit (a rule in Mieru's own ANTE_HOME settings), so
+    /// Mieru can hold file changes to the sandbox; it answers by itself where the sandbox allows.
+    static func ensureFileRules() {
+        let s = AnteSettings.read()
+        let ask = (s.obj("permissions")?["ask"] as? [String]) ?? []
+        guard !ask.contains("Write") || !ask.contains("Edit") else { return }
+        AnteSettings.update { s in
+            var p = s.obj("permissions") ?? [:]
+            var a = (p["ask"] as? [String]) ?? []
+            for t in ["Write", "Edit"] where !a.contains(t) { a.append(t) }
+            p["ask"] = a
+            s["permissions"] = p
+        }
     }
 
     func rename(_ t: String) {
@@ -1597,8 +1805,13 @@ final class SessionHost {
             let on = rest.isEmpty ? !planMode : !(rest == "off" || rest == "exit")
             setPlanMode(on)
             text(on ? "Plan mode is on: Mieru investigates and proposes a plan before changing anything." : "Plan mode is off.")
-        case "permission":
-            guard let v = Access.normalize(rest) else { error("Use /permission read-only, workspace-write or danger-full-access."); return }
+        case "permission", "sandbox":
+            guard let v = Sandbox.normalize(rest) else { error("Use /permission read-only, workspace-write or danger-full-access."); return }
+            setSandbox(v)
+            text("")
+        case "approval":
+            let map = ["ask": Access.ask, "always-ask": Access.ask, "allow": Access.full, "always-allow": Access.full]
+            guard let v = map[rest] ?? Access.normalize(rest) else { error("Use /approval ask, auto or allow."); return }
             setAccess(v)
             text("")
         case "rewind":

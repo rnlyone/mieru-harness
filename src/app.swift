@@ -16,6 +16,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private let workspacePicker = NSButton()
     private let statusText = makeLabel("", size: 11.5, color: Theme.inkSoft)
     private let spinner = NSProgressIndicator()
+    /// Idle: a circle with a check. Working: the spinner. Waiting for you: a raised hand.
+    private let statusIcon = NSImageView()
     private let usageText = makeLabel("", size: 11.5, color: Theme.inkSoft)
     private let contextMeter = ContextMeter()
     private lazy var footerFolder = ActionButton("Folder", symbol: "folder", size: 11.5) { [weak self] in self?.folderClicked() }
@@ -57,9 +59,10 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private var draftPreset: String?
     private var draftModel: (provider: String, model: String, effort: String?)?
     private var draftAccess: String?
+    private var draftSandbox: String?
+    private var draftPlan: Bool?
     private var catalog: J = [:]
     private var presets: [J] = []
-    private var accessOptions: [J] = []
     private var commands: [String: [J]] = [:]
     private var feedback: [String: (rating: String, version: Any)] = [:]
     private var approvals: [String: [(request: J, reply: (Any?) -> Void)]] = [:]
@@ -97,6 +100,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     // -- layout -------------------------------------------------------------------
 
     private func build() {
+        AppearanceMode.apply()
         let back = SeaBackdrop()
         window.contentView = back
         back.onDropFiles = { [weak self] urls in
@@ -142,7 +146,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         sideToggle.toolTip = "Show or hide the sidebar (⌃⌘S)"
         workspacePicker.isBordered = false
         workspacePicker.imagePosition = .imageTrailing
-        workspacePicker.image = symbol("chevron.down", "Choose folder", size: 8, weight: .semibold)
+        workspacePicker.image = symbol("folder", "Choose folder", size: 11)
         workspacePicker.contentTintColor = Theme.inkSoft
         workspacePicker.target = self
         workspacePicker.action = #selector(pickWorkspace)
@@ -152,13 +156,12 @@ final class MainWindow: NSObject, NSWindowDelegate {
         titleClick.numberOfClicksRequired = 2
         titleLabel.addGestureRecognizer(titleClick)
         titleLabel.toolTip = "Double-click to rename"
-        let titles = vstack([titleLabel, subtitle, workspacePicker], spacing: 1)
+        let titles = vstack([titleLabel, subtitle], spacing: 1)
         titles.detachesHiddenViews = true
         let header = hstack([sideToggle, titles, NSView(), tabs, more, toggle], spacing: 10)
         titles.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(250), for: .horizontal)
         titleLabel.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(250), for: .horizontal)
         subtitle.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(250), for: .horizontal)
-        workspacePicker.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(260), for: .horizontal)
         main.addSubview(header)
 
         // Conversation
@@ -167,10 +170,6 @@ final class MainWindow: NSObject, NSWindowDelegate {
         trajectory.isHidden = true
         main.addSubview(transcript)
         main.addSubview(trajectory)
-        let hello = makeLabel("What should we build?", size: 22, weight: .semibold)
-        let helloSub = makeLabel("Mieru works in the selected workspace folder.", size: 13, color: Theme.inkSoft)
-        transcript.empty.addArrangedSubview(hello)
-        transcript.empty.addArrangedSubview(helloSub)
         transcript.onFeedback = { [weak self] it, rating in self?.giveFeedback(it, rating) }
         transcript.onFork = { [weak self] it in self?.fork(atSeq: it.seq) }
         transcript.onRetry = { [weak self] it in self?.rewind(it, then: .resend) }
@@ -195,24 +194,38 @@ final class MainWindow: NSObject, NSWindowDelegate {
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
-        // Under the message box, one clean line: access mode, preset, folder and branch on the
-        // left; status and the context meter on the right.
+        // Under the message box, one clean line: status, folder and branch, approval and
+        // sandbox on the left; the context meter on the right.
         footerFolder.toolTip = "The folder this session works in"
         footerBranch.toolTip = "Git branch"
         footerBranch.isHidden = true
         contextMeter.target = self
         contextMeter.action = #selector(showContext)
-        for p in [composer.access, composer.preset] {
+        for p in [composer.access, composer.sandbox] {
             p.isBordered = false
             p.font = .systemFont(ofSize: 11.5, weight: .medium)
             p.contentTintColor = Theme.inkSoft
             p.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(280), for: .horizontal)
         }
         for v in [footerFolder, footerBranch] as [NSView] { v.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(240), for: .horizontal) }
-        let footer = hstack([composer.access, composer.preset, footerFolder, footerBranch, spinner, statusText, NSView(), contextMeter], spacing: 4)
-        statusText.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        statusIcon.translatesAutoresizingMaskIntoConstraints = false
+        statusIcon.imageScaling = .scaleProportionallyDown
+        let status = NSView()
+        status.translatesAutoresizingMaskIntoConstraints = false
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        status.addSubview(statusIcon)
+        status.addSubview(spinner)
+        NSLayoutConstraint.activate([
+            status.widthAnchor.constraint(equalToConstant: 18), status.heightAnchor.constraint(equalToConstant: 18),
+            statusIcon.centerXAnchor.constraint(equalTo: status.centerXAnchor), statusIcon.centerYAnchor.constraint(equalTo: status.centerYAnchor),
+            statusIcon.widthAnchor.constraint(equalToConstant: 15), statusIcon.heightAnchor.constraint(equalToConstant: 15),
+            spinner.centerXAnchor.constraint(equalTo: status.centerXAnchor), spinner.centerYAnchor.constraint(equalTo: status.centerYAnchor),
+        ])
+        footerStatus = status
+        let footer = hstack([status, footerFolder, footerBranch, composer.access, composer.sandbox, NSView(), contextMeter], spacing: 4)
         main.addSubview(footer)
         main.addSubview(composer)
+        buildNewSessionHero(in: main)
         overlay.translatesAutoresizingMaskIntoConstraints = false
         overlay.alignment = .center
         overlay.lineBreakMode = .byWordWrapping
@@ -220,13 +233,14 @@ final class MainWindow: NSObject, NSWindowDelegate {
         main.addSubview(overlay)
 
         composer.onSend = { [weak self] text, att in self?.send(text, att) }
+        composer.text.recall = { [weak self] in self?.lastMessage() }
         composer.onStop = { [weak self] in self?.stop(nil) }
         composer.onUpload = { [weak self] url, done in self?.upload(url, done) }
         composer.suggest = { [weak self] token, start, done in self?.suggest(token, start, done) }
         composer.access.target = self
         composer.access.action = #selector(pickAccess)
-        composer.preset.target = self
-        composer.preset.action = #selector(pickPreset)
+        composer.sandbox.target = self
+        composer.sandbox.action = #selector(pickSandbox)
         composer.plus.menu?.delegate = self
         plusMenu = composer.plus.menu
         composer.model.menu?.delegate = self
@@ -267,7 +281,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         sideWidth = side.widthAnchor.constraint(equalToConstant: sw)
         rightOn = back.trailingAnchor.constraint(equalTo: rightPanel.trailingAnchor, constant: MainWindow.edge)
         rightOff = rightPanel.leadingAnchor.constraint(equalTo: back.trailingAnchor, constant: 4)
-        sideOn = side.leadingAnchor.constraint(equalTo: back.leadingAnchor)
+        sideOn = side.leadingAnchor.constraint(equalTo: back.leadingAnchor, constant: 0)
         rightTop = rightPanel.topAnchor.constraint(equalTo: back.topAnchor, constant: MainWindow.edge)
         rightBottom = back.bottomAnchor.constraint(equalTo: rightPanel.bottomAnchor, constant: MainWindow.edge)
         rightRule.translatesAutoresizingMaskIntoConstraints = false
@@ -294,7 +308,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         let e = MainWindow.edge
         headerClear = header.leadingAnchor.constraint(greaterThanOrEqualTo: back.leadingAnchor, constant: 84)
         NSLayoutConstraint.activate([
-            side.topAnchor.constraint(equalTo: back.topAnchor),
+            { let c = side.topAnchor.constraint(equalTo: back.topAnchor); sideTop = c; return c }(),
             rightTop,
             rightRule.topAnchor.constraint(equalTo: back.topAnchor),
             rightRule.bottomAnchor.constraint(equalTo: back.bottomAnchor),
@@ -303,7 +317,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
             main.topAnchor.constraint(equalTo: back.topAnchor, constant: e),
             headerClear,
             sideShown ? sideOn : sideOff, sideWidth, rightShown ? rightOn : rightOff, rightWidth,
-            side.bottomAnchor.constraint(equalTo: back.bottomAnchor),
+            { let c = back.bottomAnchor.constraint(equalTo: side.bottomAnchor); sideBottom = c; return c }(),
             rightBottom,
             main.leadingAnchor.constraint(equalTo: side.trailingAnchor, constant: e),
             main.trailingAnchor.constraint(equalTo: rightPanel.leadingAnchor, constant: -e),
@@ -336,12 +350,19 @@ final class MainWindow: NSObject, NSWindowDelegate {
             composer.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -6),
             footer.leadingAnchor.constraint(equalTo: composer.leadingAnchor, constant: 4),
             footer.trailingAnchor.constraint(equalTo: composer.trailingAnchor, constant: -2),
-            footer.bottomAnchor.constraint(equalTo: main.bottomAnchor, constant: -4),
+            { let c = footer.bottomAnchor.constraint(equalTo: main.bottomAnchor, constant: -4); footerDocked = c; return c }(),
+            chipsRow.leadingAnchor.constraint(equalTo: composer.leadingAnchor, constant: 6),
+            chipsRow.trailingAnchor.constraint(lessThanOrEqualTo: composer.trailingAnchor),
+            chipsRow.bottomAnchor.constraint(equalTo: composer.topAnchor, constant: -10),
+            hero.centerXAnchor.constraint(equalTo: composer.centerXAnchor),
+            hero.bottomAnchor.constraint(equalTo: chipsRow.topAnchor, constant: -30),
+            hero.widthAnchor.constraint(lessThanOrEqualTo: main.widthAnchor, constant: -40),
             footer.heightAnchor.constraint(equalToConstant: 24),
             overlay.centerXAnchor.constraint(equalTo: transcript.centerXAnchor),
             overlay.centerYAnchor.constraint(equalTo: transcript.centerYAnchor),
             overlay.widthAnchor.constraint(lessThanOrEqualTo: transcript.widthAnchor, constant: -80),
         ])
+        applyPanelStyle()
         composer.isHidden = true
         DispatchQueue.main.async { [weak self] in self?.alignToWindowButtons() }
     }
@@ -360,7 +381,13 @@ final class MainWindow: NSObject, NSWindowDelegate {
         }
         statusText.stringValue = api == nil ? "" : text
         busy ? spinner.startAnimation(nil) : spinner.stopAnimation(nil)
+        let waiting = !busy && !text.isEmpty
+        statusIcon.isHidden = busy
+        statusIcon.image = symbol(waiting ? "hand.raised.circle.fill" : "checkmark.circle", waiting ? text : "Ready", size: 13)
+        statusIcon.contentTintColor = waiting ? .systemOrange : Theme.inkSoft
+        footerStatus?.toolTip = busy ? (text.isEmpty ? "Working" : text) : waiting ? text : "Ready"
     }
+    private var footerStatus: NSView?
 
     func attach(api: DSHAPI) {
         self.api = api
@@ -389,7 +416,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
             guard sid == self.currentId else { return }
             if key == "userQuestions" || key == "plan" || key == "*" { self.renderCards() }
             if key == "inbox" || key == "*" { self.renderQueue() }
-            if ["permissions", "agentPreset", "modelSelection", "*"].contains(key) { self.refreshControls() }
+            if ["permissions", "approval", "agentPreset", "plan", "modelSelection", "*"].contains(key) { self.refreshControls() }
             if key == "title" || key == "*" { self.refreshHeader() }
             if ["tokenUsage", "contextPressure", "*"].contains(key) { self.refreshUsage() }
             self.infoSoon()
@@ -430,6 +457,9 @@ final class MainWindow: NSObject, NSWindowDelegate {
         api = nil
         hub = nil
         workspaces = nil; sessions = nil; projections = nil; model = nil
+        // Forget the open session, so attaching again loads it afresh instead of keeping the
+        // cleared transcript ("Restart" left an empty chat until another session was opened).
+        currentId = nil
         accountStream = nil
         for (_, list) in approvals { for a in list { a.reply(nil) } }
         approvals = [:]
@@ -456,8 +486,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     private func loadCatalogs() {
         api?.call("session/modelCatalog") { [weak self] r in if case .success(let v) = r { self?.catalog = v as? J ?? [:]; self?.refreshControls() } }
-        api?.call("agentPresets/list") { [weak self] r in if case .success(let v) = r { self?.presets = (v as? J)?.objs("presets") ?? []; self?.refreshControls() } }
-        api?.call("permissionPresets/catalog") { [weak self] r in if case .success(let v) = r { self?.accessOptions = (v as? J)?.objs("options") ?? []; self?.refreshControls() } }
+        reloadPresets()
+        reloadPermissionDefaults()
     }
 
     private func checkKey() {
@@ -470,8 +500,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     private func refreshAccount() {
         let signedIn = accountStatus == "credential-stored"
-        sidebar.accountButton.title = signedIn || keyConfigured ? "  Settings" : "  Sign In or Add API Key"
-        sidebar.accountButton.contentTintColor = signedIn || keyConfigured ? Theme.ink : .systemOrange
+        sidebar.accountButton.title = signedIn || keyConfigured ? "Settings" : "Sign In or Add API Key"
+        sidebar.accountButton.tint = signedIn || keyConfigured ? nil : .systemOrange
         if current() != nil || draft { renderCards() }
     }
 
@@ -487,8 +517,14 @@ final class MainWindow: NSObject, NSWindowDelegate {
         guard api != nil else { return }
         if id == currentId && !draft { return }
         model?.stop()
+        let wasDraft = draft
         draft = false
         currentId = id
+        if wasDraft {
+            applyDraftLayout()
+            if rightBeforeDraft == true && !rightShown { setPanels(side: sideShown, right: true, opening: .right) }
+            rightBeforeDraft = nil
+        }
         UserDefaults.standard.set(id, forKey: "lastSession")
         transcript.clear()
         feedback = [:]
@@ -523,20 +559,142 @@ final class MainWindow: NSObject, NSWindowDelegate {
         window.makeFirstResponder(composer.text)
     }
 
+    // -- New Session: the box in the middle, under the mark, with the folder and preset ---------
+
+    private let hero = NSStackView()
+    private let chipsRow = NSStackView()
+    private let presetChip = NSButton()
+    private var footerDocked: NSLayoutConstraint!
+    private var composerCentered: NSLayoutConstraint!
+    /// The side panel is put away for a new session and comes back with the next one opened.
+    private var rightBeforeDraft: Bool?
+
+    private func buildNewSessionHero(in main: NSView) {
+        let mark = NSImageView()
+        if let path = Bundle.main.path(forResource: "mieru-mark", ofType: "png"), let img = NSImage(contentsOfFile: path) {
+            img.isTemplate = true
+            mark.image = img
+        } else { mark.image = NSApp.applicationIconImage }
+        mark.imageScaling = .scaleProportionallyUpOrDown
+        mark.contentTintColor = Theme.ink
+        mark.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        mark.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        let title = makeLabel("What should we build?", size: 26, weight: .semibold)
+        let sub = makeLabel("Mieru works in the folder you choose below.", size: 13, color: Theme.inkSoft)
+        for v in [mark, title, sub] as [NSView] { hero.addArrangedSubview(v) }
+        hero.orientation = .vertical
+        hero.alignment = .centerX
+        hero.spacing = 10
+        hero.setCustomSpacing(16, after: mark)
+        hero.translatesAutoresizingMaskIntoConstraints = false
+        hero.isHidden = true
+        main.addSubview(hero)
+
+        func chip(_ button: NSButton) -> NSView {
+            let pill = FillView(Theme.fill, radius: 13, border: Theme.hairline)
+            button.isBordered = false
+            button.imagePosition = .imageLeading
+            button.translatesAutoresizingMaskIntoConstraints = false
+            pin(button, in: pill, NSEdgeInsets(top: 3, left: 10, bottom: 3, right: 10))
+            pill.heightAnchor.constraint(equalToConstant: 26).isActive = true
+            return pill
+        }
+        workspacePicker.imagePosition = .imageLeading
+        presetChip.target = self
+        presetChip.action = #selector(showPresetMenu)
+        presetChip.toolTip = "The agent preset for this session. Set the default in Settings > Agent Presets."
+        chipsRow.orientation = .horizontal
+        chipsRow.spacing = 8
+        chipsRow.addArrangedSubview(chip(workspacePicker))
+        chipsRow.addArrangedSubview(chip(presetChip))
+        chipsRow.translatesAutoresizingMaskIntoConstraints = false
+        chipsRow.isHidden = true
+        main.addSubview(chipsRow)
+        composerCentered = composer.centerYAnchor.constraint(equalTo: main.centerYAnchor, constant: 40)
+    }
+
+    /// New Session puts the box in the middle; a session keeps it at the bottom.
+    private func applyDraftLayout() {
+        hero.isHidden = !draft
+        chipsRow.isHidden = !draft
+        guard let docked = footerDocked, let centered = composerCentered, docked.isActive == draft else { return }
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || window.contentView?.window == nil
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = reduce ? 0 : 0.3
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
+            ctx.allowsImplicitAnimation = true
+            if draft { docked.isActive = false; centered.isActive = true } else { centered.isActive = false; docked.isActive = true }
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+    }
+
+    private func refreshPresetChip() {
+        guard draft else { return }
+        let id = draftPreset ?? presets.first { $0.bool("isDefault") }?.str("id") ?? "standard"
+        let name = presets.first { $0.str("id") == id }?.str("name") ?? presetName(id) ?? "Standard mode"
+        let plan = draftPlan ?? planByDefault
+        let t = NSMutableAttributedString(attributedString: plain(name + (plan ? " · Plan" : "") + " ", size: 12, color: Theme.ink, weight: .medium))
+        presetChip.attributedTitle = t
+        presetChip.image = symbol("square.stack.3d.up", "Agent preset", size: 11)
+        presetChip.contentTintColor = Theme.inkSoft
+        presetChip.setAccessibilityLabel("Agent preset: " + name)
+    }
+    private var planByDefault = false
+
+    @objc private func showPresetMenu() {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let cur = draftPreset ?? presets.first { $0.bool("isDefault") }?.str("id") ?? "standard"
+        for p in presets.sorted(by: { ($0.int("order") ?? 0) < ($1.int("order") ?? 0) }) {
+            let id = p.str("id") ?? ""
+            let item = ClosureMenuItem(p.str("name") ?? presetName(id) ?? id) { [weak self] in self?.draftPreset = id; self?.refreshPresetChip() }
+            item.state = id == cur ? .on : .off
+            item.toolTip = p.str("description")
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        let plan = ClosureMenuItem("Start in Plan Mode", symbol: "list.bullet.clipboard") { [weak self] in
+            guard let self = self else { return }
+            self.draftPlan = !(self.draftPlan ?? self.planByDefault)
+            self.refreshPresetChip()
+        }
+        plan.state = (draftPlan ?? planByDefault) ? .on : .off
+        menu.addItem(plan)
+        menu.addItem(ClosureMenuItem("Agent Presets Settings…", symbol: "gearshape") { [weak self] in self?.openSettings()?.show(page: SettingsWindow.Page.presets.rawValue) })
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: presetChip.bounds.height + 4), in: presetChip)
+    }
+
+    /// Settings > Agent Presets > "Let the agent help me create a preset": a task in Creator mode.
+    private func createPresetWithAgent() {
+        window.makeKeyAndOrderFront(nil)
+        newSession(in: nil)
+        draftPreset = "cordis"
+        refreshPresetChip()
+        composer.text.string = "Help me create an agent preset for Mieru. Ask me what it is for, then pick its built-in plugins, write its instructions and save it to presets.json."
+        composer.text.didChangeText()
+    }
+
     func newSession(in workspace: String?) {
         model?.stop()
         model = nil
         draft = true
         currentId = nil
         draftWorkspace = workspace ?? sidebar.selectedSession.flatMap { workspaces?.workspace(of: $0)?.id } ?? visibleWorkspaces.first?.id
-        draftPreset = nil; draftModel = nil; draftAccess = nil
+        draftPreset = nil; draftModel = nil; draftAccess = nil; draftSandbox = nil; draftPlan = nil
         transcript.clear()
         transcript.show([], hasMore: false, loadEarlier: nil)
         sidebar.select(nil)
         right.bind(api: api, session: nil, projections: projections)
+        if rightShown {
+            if rightBeforeDraft == nil { rightBeforeDraft = true }
+            setPanels(side: sideShown, right: false, opening: .right, remember: false)
+        }
         refreshWorkspacePicker()
         workspacePicker.isHidden = false
         subtitle.isHidden = true
+        applyDraftLayout()
+        reloadPresets()
+        reloadPermissionDefaults()
         refreshHeader()
         refreshControls()
         refreshRunning()
@@ -590,31 +748,62 @@ final class MainWindow: NSObject, NSWindowDelegate {
         withWorkspace { [weak self] w in self?.createSession(in: w, then) }
     }
 
+    /// Messages sent while the first one is still making the session wait for it, so a quick
+    /// second message joins the same session instead of making another.
+    private var creating: [(String) -> Void]?
+
     private func createSession(in workspace: String, _ then: @escaping (String) -> Void) {
         guard let api = api, current() == nil else { if let id = current() { then(id) }; return }
+        if creating != nil { creating?.append(then); return }
+        creating = [then]
         var req: J = ["workspaceId": workspace]
         if let p = draftPreset { req["agentPreset"] = p }
+        if let a = draftAccess { req["approval"] = a }
+        if let b = draftSandbox { req["sandbox"] = b }
+        if let p = draftPlan { req["planMode"] = p }
         setStatus("Creating session…", busy: true)
         api.call("session/create", ["request": req]) { [weak self] r in
             guard let self = self else { return }
+            let waiting = self.creating ?? []
+            self.creating = nil
             self.setStatus("", busy: false)
             switch r {
-            case .failure(let e): showError(e.description, in: self.window)
+            case .failure(let e): self.restoreDraft(); showError(e.description, in: self.window)
             case .success(let v):
-                guard let id = (v as? J)?.str("sessionId") else { return }
-                let model = self.draftModel, access = self.draftAccess
+                guard let id = (v as? J)?.str("sessionId"), !id.isEmpty else {
+                    self.restoreDraft()
+                    showError("Mieru could not start this session. Your message is back in the box.", in: self.window)
+                    return
+                }
+                let model = self.draftModel
                 self.sessions?.reload()
                 self.open(id)
                 if let m = model { self.selectModel(provider: m.provider, model: m.model, effort: m.effort) }
-                if let a = access { self.runCommand("/permission \(a)", quiet: true) }
-                then(id)
+                waiting.forEach { $0(id) }
             }
         }
     }
 
+    /// A message that could not be sent goes back into an empty box.
+    private func restoreDraft() {
+        guard composer.text.string.isEmpty, let t = sentHistory[""], !t.isEmpty else { return }
+        composer.text.string = t
+        composer.text.didChangeText()
+    }
+
     func demoSend(_ text: String) { newSession(in: nil); send(text, []) }
 
+    /// What was last sent, per session ("" for a new one), for Up in an empty box.
+    private var sentHistory: [String: String] = [:]
+
+    /// The last message in this session: the one sent from here, or the newest in the transcript.
+    private func lastMessage() -> String? {
+        if let t = sentHistory[current() ?? ""], !t.isEmpty { return t }
+        return model?.items().last(where: { $0.kind == .user })?.text
+    }
+
     private func send(_ text: String, _ attachments: [ComposerView.Attachment]) {
+        sentHistory[current() ?? ""] = text
         // Slash commands run directly.
         if text.hasPrefix("/") {
             let name = String(text.dropFirst().split(separator: " ").first ?? "")
@@ -842,9 +1031,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
         if draftWorkspace == nil || workspaces?.workspaces[draftWorkspace ?? ""] == nil { draftWorkspace = list.first?.id }
         let w = draftWorkspace.flatMap { workspaces?.workspaces[$0] }
         let name = w.map { $0.title.isEmpty ? ($0.path as NSString).lastPathComponent : $0.title } ?? "Choose a folder"
-        let t = NSMutableAttributedString(attributedString: plain("in ", size: 12, color: Theme.inkSoft))
-        t.append(plain(name + " ", size: 12, color: Theme.ink, weight: .medium))
-        workspacePicker.attributedTitle = t
+        workspacePicker.attributedTitle = plain(name + " ", size: 12, color: Theme.ink, weight: .medium)
+        workspacePicker.image = symbol("folder", "Folder", size: 11)
         workspacePicker.toolTip = w?.path
         workspacePicker.setAccessibilityLabel("Folder: " + name)
     }
@@ -931,8 +1119,10 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     /// Folder name and git branch on the footer line.
     private func refreshFooter() {
-        let path = draft ? draftWorkspace.flatMap { workspaces?.workspaces[$0]?.path } : current().flatMap { workspaces?.workspace(of: $0)?.path } ?? model?.header.str("cwd")
-        let name = path.map { ($0 as NSString).lastPathComponent } ?? "Folder"
+        let ws = draft ? draftWorkspace.flatMap { workspaces?.workspaces[$0] } : current().flatMap { workspaces?.workspace(of: $0) }
+        let path = ws?.path ?? model?.header.str("cwd")
+        // The same name the sidebar shows: the workspace's title, else its folder's name.
+        let name = ws.flatMap { $0.title.isEmpty ? nil : $0.title } ?? path.map { ($0 as NSString).lastPathComponent } ?? "Folder"
         footerFolder.title = " " + name
         footerFolder.toolTip = path ?? "The folder this session works in"
         footerFolder.invalidateIntrinsicContentSize()
@@ -949,10 +1139,18 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     // -- composer controls ---------------------------------------------------------
 
+    /// Approval: strict, auto or yolo.
     private func currentAccess() -> String {
-        if let id = current(), let v = (projections?.get(id, "permissions") as? J)?.str("currentValue") { return v }
-        return draftAccess ?? Access.dsh(Access.normalize(UserDefaults.standard.string(forKey: "defaultAccess")) ?? Access.auto)
+        if let id = current(), let v = (projections?.get(id, "approval") as? J)?.str("currentValue") { return Access.normalize(v) ?? Access.auto }
+        return draftAccess ?? defaults.approval
     }
+    /// Sandbox: read-only, workspace-write or danger-full-access.
+    private func currentSandbox() -> String {
+        if let id = current(), let v = (projections?.get(id, "permissions") as? J)?.str("currentValue") { return Sandbox.normalize(v) ?? Sandbox.workspace }
+        return draftSandbox ?? defaults.sandbox
+    }
+    /// New sessions' defaults, from Settings > Permissions.
+    private var defaults: (approval: String, sandbox: String) = (Access.auto, Sandbox.workspace)
     private func currentPreset() -> String? {
         if let id = current() {
             if let p = projections?.get(id, "agentPreset") as? String { return p }
@@ -963,11 +1161,12 @@ final class MainWindow: NSObject, NSWindowDelegate {
     }
     private func presetName(_ id: String?) -> String? {
         guard let id = id else { return nil }
+        if let n = presets.first(where: { $0.str("id") == id })?.str("name") { return n }
         switch id {
         case "standard": return "Standard mode"
         case "ptc": return "PTC mode"
         case "minimal": return "Minimal mode"
-        case "cordis": return "Cordis mode"
+        case "cordis": return "Creator mode"
         default: return humanize(id) + " mode"
         }
     }
@@ -982,25 +1181,39 @@ final class MainWindow: NSObject, NSWindowDelegate {
         return nil
     }
 
+    func reloadPresets() {
+        api?.call("agentPresets/list") { [weak self] r in
+            guard let self = self, case .success(let v) = r, let j = v as? J else { return }
+            self.presets = j.objs("presets")
+            self.planByDefault = j.bool("planByDefault")
+            self.refreshControls()
+        }
+    }
+
+    func reloadPermissionDefaults() {
+        api?.call("permissionPresets/catalog") { [weak self] r in
+            guard let self = self, case .success(let v) = r, let c = v as? J else { return }
+            self.defaults = (Access.normalize(c.str("defaultApproval")) ?? Access.auto, Sandbox.normalize(c.str("defaultPreset")) ?? Sandbox.workspace)
+            self.refreshControls()
+        }
+    }
+
+    private func fill(_ popup: NSPopUpButton, _ values: [String], _ current: String, title: (String) -> String, symbol sym: (String) -> String) {
+        popup.removeAllItems()
+        for v in values {
+            popup.addItem(withTitle: title(v))
+            popup.lastItem?.representedObject = v
+            popup.lastItem?.image = symbol(sym(v), "", size: 11)
+        }
+        if let i = values.firstIndex(of: current) { popup.selectItem(at: i) }
+    }
+
     private func refreshControls() {
-        // Access
-        composer.access.removeAllItems()
-        let access = currentAccess()
-        for o in accessOptions.isEmpty ? [["value": access] as J] : accessOptions {
-            composer.access.addItem(withTitle: accessTitle(o.str("value") ?? ""))
-            composer.access.lastItem?.representedObject = o.str("value")
-            composer.access.lastItem?.image = symbol(o.str("value") == "danger-full-access" ? "exclamationmark.shield" : o.str("value") == "read-only" ? "eye" : "pencil.and.outline", "", size: 11)
-        }
-        if let i = (0..<composer.access.numberOfItems).first(where: { composer.access.item(at: $0)?.representedObject as? String == access }) { composer.access.selectItem(at: i) }
-        // Preset
-        composer.preset.removeAllItems()
-        let preset = currentPreset()
-        for p in presets.sorted(by: { ($0.int("order") ?? 0) < ($1.int("order") ?? 0) }) {
-            composer.preset.addItem(withTitle: presetName(p.str("id")) ?? "")
-            composer.preset.lastItem?.representedObject = p.str("id")
-        }
-        if let i = (0..<composer.preset.numberOfItems).first(where: { composer.preset.item(at: $0)?.representedObject as? String == preset }) { composer.preset.selectItem(at: i) }
-        composer.preset.isHidden = presets.isEmpty
+        // Approval and sandbox
+        fill(composer.access, Access.all, currentAccess(), title: Approval.title, symbol: Approval.symbol)
+        fill(composer.sandbox, Sandbox.all, currentSandbox(), title: Sandbox.title, symbol: Sandbox.symbol)
+        composer.access.toolTip = Approval.detail(currentAccess())
+        refreshPresetChip()
         // Model
         let cur = currentModel()
         var name = cur?.model ?? "Model"
@@ -1020,18 +1233,23 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     @objc private func pickAccess() {
         guard let v = composer.access.selectedItem?.representedObject as? String else { return }
+        let names = [Access.ask: "ask", Access.auto: "auto", Access.full: "allow"]
+        if current() == nil { draftAccess = v; refreshControls() } else { runCommand("/approval \(names[v] ?? "auto")", quiet: true) }
+    }
+
+    @objc private func pickSandbox() {
+        guard let v = composer.sandbox.selectedItem?.representedObject as? String else { return }
         let apply = { [weak self] in
             guard let self = self else { return }
-            if self.current() == nil { self.draftAccess = v; self.refreshControls() } else { self.runCommand("/permission \(v)", quiet: true) }
+            if self.current() == nil { self.draftSandbox = v; self.refreshControls() } else { self.runCommand("/permission \(v)", quiet: true) }
         }
-        if v == "danger-full-access" {
-            confirm("Allow full access?", "Mieru can run any command and change any file on this Mac without asking.", button: "Allow Full Access", in: window, apply)
+        if v == Sandbox.full && currentSandbox() != Sandbox.full {
+            confirm("Turn off the sandbox?", "With Full Access, commands Mieru runs can change any file on this Mac, not just this folder.", button: "Use Full Access", in: window, apply)
             refreshControls()
         } else { apply() }
     }
 
-    @objc private func pickPreset() {
-        guard let v = composer.preset.selectedItem?.representedObject as? String else { return }
+    func pickPreset(_ v: String) {
         guard let id = current() else { draftPreset = v; refreshControls(); return }
         api?.run("agentPresets/select", ["agentId": id, "agentPreset": v], in: window) { [weak self] _ in self?.refreshControls() }
     }
@@ -1489,6 +1707,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         if settings == nil, let api = api {
             settings = SettingsWindow(api: api)
             settings?.onRestart = { [weak self] in self?.onRestart?() }
+            settings?.onCreatePreset = { [weak self] in self?.createPresetWithAgent() }
         }
         guard let settings = settings else {
             let a = NSAlert()
@@ -1571,7 +1790,19 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private var rightBottom: NSLayoutConstraint!
     private let rightRule = RuleView()
 
+    private var sideTop: NSLayoutConstraint?
+    private var sideBottom: NSLayoutConstraint?
+    static var sidebarCards: Bool { UserDefaults.standard.string(forKey: "sidebarStyle") == "card" }
+
     private func applyPanelStyle() {
+        // The sidebar, on its own setting.
+        let left = MainWindow.sidebarCards
+        sidePanel.card = left
+        let m: CGFloat = left ? MainWindow.edge : 0
+        sideOn.constant = m
+        sideTop?.constant = m
+        sideBottom?.constant = m
+        // The side panel on the right.
         let cards = MainWindow.panelCards
         rightPanel.plain = !cards
         rightRule.isHidden = cards || !rightShown
@@ -1625,7 +1856,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     /// Shows or hides the side panels with a slide. The window never changes size:
     /// when opening one panel would leave the conversation too narrow, the other closes.
-    private func setPanels(side: Bool, right: Bool, opening: Opening) {
+    private func setPanels(side: Bool, right: Bool, opening: Opening, remember: Bool = true) {
         var side = side, right = right
         if side && right && mainWidth(side: true, right: true) < MainWindow.mainMinWidth {
             if opening == .right { side = false } else { right = false }
@@ -1642,8 +1873,10 @@ final class MainWindow: NSObject, NSWindowDelegate {
         ]
         sideShown = side
         rightShown = right
-        UserDefaults.standard.set(side, forKey: "sidePanel")
-        UserDefaults.standard.set(right, forKey: "rightPanel")
+        if remember {
+            UserDefaults.standard.set(side, forKey: "sidePanel")
+            UserDefaults.standard.set(right, forKey: "rightPanel")
+        }
         let moving = changes.filter { $0.show != $0.was }
         guard !moving.isEmpty else { return }
         for c in moving where c.show { c.panel.isHidden = false; c.panel.alphaValue = 0 }
@@ -1734,16 +1967,25 @@ final class MainWindow: NSObject, NSWindowDelegate {
         let root = current().flatMap { workspaces?.workspace(of: $0)?.path } ?? model?.header.str("cwd")
         let abs = p.hasPrefix("/") ? p : ((root ?? NSHomeDirectory()) as NSString).appendingPathComponent(p)
         if reveal { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: abs)]); return }
-        // Video and audio play in a browser tab.
-        if RightPanel.mediaExtensions.contains((abs as NSString).pathExtension.lowercased()), FileManager.default.fileExists(atPath: abs) {
+        // Pictures open over the window, as in Claude.
+        if ImageViewer.show(path: abs, in: window) { return }
+        // Video and audio play in a browser tab; spreadsheets open in its grid, with their styles.
+        let ext = (abs as NSString).pathExtension.lowercased()
+        if RightPanel.mediaExtensions.contains(ext) || LocalViewer.sheets.contains(ext), FileManager.default.fileExists(atPath: abs) {
             if !rightShown { toggleRight(nil) }
             right.show(.browser)
             right.browser.openLocal(URL(fileURLWithPath: abs))
             return
         }
-        // Inside the workspace: preview in the side panel; elsewhere: the default app.
+        // Inside the workspace: preview in the side panel. Elsewhere, what WebKit shows opens
+        // in a browser tab; only other kinds go to their own app.
         if let r = root, abs.hasPrefix(r + "/") {
+            if !rightShown { toggleRight(nil) }
             right.preview(String(abs.dropFirst(r.count + 1)))
+        } else if LocalViewer.markdown.contains(ext) || ["pdf", "html", "htm", "png", "jpg", "jpeg", "gif", "webp", "svg", "txt", "json"].contains(ext) {
+            if !rightShown { toggleRight(nil) }
+            right.show(.browser)
+            right.browser.openLocal(URL(fileURLWithPath: abs))
         } else { NSWorkspace.shared.open(URL(fileURLWithPath: abs)) }
     }
 
@@ -1774,7 +2016,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         let rank = ["md", "pdf", "html", "htm", "xlsx", "csv", "docx", "pptx", "png", "jpg", "jpeg", "svg", "mp4", "mov"]
         guard let pick = paths.min(by: { (rank.firstIndex(of: ($0 as NSString).pathExtension.lowercased()) ?? 99) < (rank.firstIndex(of: ($1 as NSString).pathExtension.lowercased()) ?? 99) }) else { return }
         let ext = (pick as NSString).pathExtension.lowercased()
-        if RightPanel.mediaExtensions.contains(ext) || LocalViewer.markdown.contains(ext) {
+        if RightPanel.mediaExtensions.contains(ext) || LocalViewer.markdown.contains(ext) || LocalViewer.sheets.contains(ext) {
             if !rightShown { toggleRight(nil) }
             right.show(.browser)
             right.browser.openLocal(URL(fileURLWithPath: pick))

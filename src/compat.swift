@@ -246,8 +246,8 @@ final class Compat {
         out.append(namespace("agent-default-model", s, root: root, value: ["provider": d.provider, "model": d.model]))
 
         s = Schema()
-        root = s.object([("defaultPreset", s.choice(Access.dshValues, Access.dsh(Access.auto)))])
-        out.append(namespace("permission", s, root: root, value: ["defaultPreset": Access.dsh(backend.defaultAccess)]))
+        root = s.object([("defaultPreset", s.choice(Sandbox.all, Sandbox.workspace)), ("defaultApproval", s.choice(Access.all, Access.auto))])
+        out.append(namespace("permission", s, root: root, value: ["defaultPreset": backend.defaultSandbox, "defaultApproval": backend.defaultAccess]))
 
         s = Schema()
         root = s.object([("baseURL", s.string("https://api.deepseek.com")), ("reasoningEffort", s.choice(["off", "high", "max"], "high"))])
@@ -287,7 +287,8 @@ final class Compat {
         case "agent-default-model":
             backend.defaultModel = (v.str("provider") ?? "deepseek", v.str("model") ?? "deepseek-flash", nil)
         case "permission":
-            backend.defaultAccess = Access.normalize(v.str("defaultPreset")) ?? Access.auto
+            backend.defaultSandbox = Sandbox.normalize(v.str("defaultPreset")) ?? Sandbox.workspace
+            backend.defaultAccess = Access.normalize(v.str("defaultApproval")) ?? Access.auto
         case "llm-deepseek":
             let url = v.str("baseURL")?.trimmingCharacters(in: .whitespaces)
             CatalogFile.update { c in

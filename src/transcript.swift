@@ -49,6 +49,20 @@ final class TranscriptView: NSView {
         scroll.autohidesScrollers = true
         scroll.automaticallyAdjustsContentInsets = false
         scroll.contentInsets = NSEdgeInsets(top: 8, left: 0, bottom: 20, right: 0)
+        // Layer-backed all the way down: the rows are drawn once and moved by Core Animation, so
+        // scrolling, and the bounce past either end, does not redraw every message on each frame.
+        scroll.wantsLayer = true
+        scroll.contentView.wantsLayer = true
+        scroll.contentView.layerContentsRedrawPolicy = .onSetNeedsDisplay
+        doc.wantsLayer = true
+        doc.layerContentsRedrawPolicy = .onSetNeedsDisplay
+        // While a finger or the bounce is moving the view, new text never yanks it to the end.
+        NotificationCenter.default.addObserver(forName: NSScrollView.willStartLiveScrollNotification, object: scroll, queue: .main) { [weak self] _ in
+            self?.liveScrolling = true
+        }
+        NotificationCenter.default.addObserver(forName: NSScrollView.didEndLiveScrollNotification, object: scroll, queue: .main) { [weak self] _ in
+            self?.liveScrolling = false
+        }
         doc.translatesAutoresizingMaskIntoConstraints = false
         pin(scroll, in: self)
         NSLayoutConstraint.activate([
@@ -85,7 +99,10 @@ final class TranscriptView: NSView {
         return scroll.contentView.bounds.maxY >= d.frame.height + scroll.contentInsets.bottom - 40
     }
 
+    private var liveScrolling = false
+
     func scrollToEnd() {
+        guard !liveScrolling else { return }
         layoutSubtreeIfNeeded()
         guard let d = scroll.documentView else { return }
         let y = max(-scroll.contentInsets.top, d.frame.height + scroll.contentInsets.bottom - scroll.contentView.bounds.height)
@@ -337,7 +354,7 @@ final class RowView: NSView {
         let line = StepHeader(title: title, expanded: expanded, live: live, since: since,
                               thumbs: shots.map { $0.image }, onThumb: { [weak self] i in
             guard shots.indices.contains(i) else { return }
-            if let p = shots[i].path { self?.owner?.onOpenPath?(p) } else { ImageViewer.show(shots[i].image, title: "Step image") }
+            ImageViewer.show(shots[i].image, title: shots[i].path.map { ($0 as NSString).lastPathComponent } ?? "Step image", in: self?.window)
         }) { [weak self] in self?.toggle() }
         let stack = vstack([line], spacing: 8)
         line.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
@@ -813,8 +830,8 @@ final class AttachmentThumb: NSView {
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
         guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-        if let p = AttachmentThumb.path(attachment), let open = onOpenPath { open(p); return }
-        if let img = AttachmentThumb.load(attachment) { ImageViewer.show(img, title: attachment.str("name") ?? "Image") }
+        if let img = AttachmentThumb.load(attachment) { ImageViewer.show(img, title: attachment.str("name") ?? "Image", in: window); return }
+        if let p = AttachmentThumb.path(attachment), let open = onOpenPath { open(p) }
     }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 
@@ -1060,21 +1077,99 @@ final class TableBlockView: NSView {
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); colorize() }
 }
 
-/// A picture with no file of its own, in a window of its own.
+/// A picture over the whole window, as in Claude: the window dims behind it, and a click
+/// anywhere but the picture, or Esc, puts it away.
 enum ImageViewer {
-    private static var windows: [NSWindow] = []
-    static func show(_ image: NSImage, title: String) {
-        let v = NSImageView(image: image)
-        v.imageScaling = .scaleProportionallyUpOrDown
-        let size = image.size
-        let scale = min(1, 900 / max(size.width, 1), 700 / max(size.height, 1))
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: max(240, size.width * scale), height: max(160, size.height * scale)),
-                         styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        w.title = title
-        w.contentView = v
-        w.isReleasedWhenClosed = false
-        w.center()
-        w.makeKeyAndOrderFront(nil)
-        windows = windows.filter { $0.isVisible } + [w]
+    static func show(_ image: NSImage, title: String, in window: NSWindow? = nil) {
+        guard let w = window ?? NSApp.keyWindow ?? NSApp.mainWindow, let host = w.contentView else { return }
+        host.subviews.compactMap { $0 as? Lightbox }.forEach { $0.close(animated: false) }
+        let box = Lightbox(image: image, title: title)
+        box.frame = host.bounds
+        box.autoresizingMask = [.width, .height]
+        host.addSubview(box)
+        box.open()
     }
+
+    /// An image file, when it is one: shown in the lightbox.
+    @discardableResult
+    static func show(path: String, in window: NSWindow? = nil) -> Bool {
+        guard RowView.imageExtensions.contains((path as NSString).pathExtension.lowercased()) || (path as NSString).pathExtension.lowercased() == "svg",
+              let img = NSImage(contentsOfFile: path) else { return false }
+        show(img, title: (path as NSString).lastPathComponent, in: window)
+        return true
+    }
+}
+
+final class Lightbox: NSView {
+    private let imageView = NSImageView()
+    private let caption: NSTextField
+    private let image: NSImage
+
+    init(image: NSImage, title: String) {
+        self.image = image
+        caption = makeLabel(title, size: 12, weight: .medium, color: NSColor.white.withAlphaComponent(0.85))
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.72).cgColor
+        imageView.image = image
+        imageView.imageScaling = .scaleProportionallyUpOrDown
+        imageView.animates = true
+        imageView.wantsLayer = true
+        imageView.layer?.cornerRadius = 6
+        imageView.layer?.masksToBounds = true
+        imageView.layer?.shadowOpacity = 0
+        addSubview(imageView)
+        caption.alignment = .center
+        caption.lineBreakMode = .byTruncatingMiddle
+        addSubview(caption)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.image)
+        setAccessibilityLabel(title + ". Press Escape to close.")
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func layout() {
+        super.layout()
+        let room = bounds.insetBy(dx: max(40, bounds.width * 0.06), dy: max(48, bounds.height * 0.07))
+        let size = image.size
+        // Small pictures stay their own size; large ones fit the window.
+        let scale = min(1, room.width / max(size.width, 1), room.height / max(size.height, 1))
+        let w = (size.width * scale).rounded(), h = (size.height * scale).rounded()
+        imageView.frame = NSRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2 + 10, width: w, height: h)
+        caption.frame = NSRect(x: 40, y: max(12, imageView.frame.minY - 30), width: bounds.width - 80, height: 18)
+    }
+
+    func open() {
+        window?.makeFirstResponder(self)
+        alphaValue = 0
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = reduce ? 0 : 0.16
+            animator().alphaValue = 1
+        }
+    }
+
+    func close(animated: Bool = true) {
+        guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { removeFromSuperview(); return }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.14
+            animator().alphaValue = 0
+        }, completionHandler: { [weak self] in self?.removeFromSuperview() })
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 || event.keyCode == 49 { close() } else { super.keyDown(with: event) }
+    }
+    override func cancelOperation(_ sender: Any?) { close() }
+    // Everything under the dimmed layer is out of reach while it shows.
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        if !imageView.frame.contains(p) { close() }
+    }
+    override func rightMouseDown(with event: NSEvent) {}
+    override func scrollWheel(with event: NSEvent) {}
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
 }

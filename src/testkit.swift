@@ -81,6 +81,10 @@ func runBackendTest(_ args: [String]) -> Never {
             }
             check(sid.hasPrefix("ses_"), "session/create \(sid)")
             follow(sid)
+            // An extension change restarts Ante before the first message, when the session is not
+            // saved yet: the message must still go through (it used to wait forever).
+            print("== restart before the first message")
+            backend.host(sid)?.reloadExtensions(added: [])
             print("== first turn")
             prompt(sid, firstPrompt)
             afterTurns(sid, 1) {
@@ -154,7 +158,9 @@ func runBackendTest(_ args: [String]) -> Never {
                                                     check(mode == 0o600, "keys.json is private (mode \(String(mode, radix: 8)))")
                                                     api.call("credentials/unset", ["ref": "OPENROUTER_API_KEY"]) { _ in
                                                         check(Keys.get("OPENROUTER_API_KEY") == nil, "a key is removed")
-                                                        runCompatTests(api, session: sid, check: check) { finish() }
+                                                        let hooks = TestHooks(folder: folder, prompt: { prompt(sid, $0) }, afterTurns: { afterTurns(sid, $0, $1) },
+                                                                              turns: { turnEnds[sid] ?? 0 }, asked: { asked })
+                                                        runCompatTests(api, session: sid, hooks: hooks, check: check) { finish() }
                                                     }
                                                 }
                                             }
@@ -173,8 +179,19 @@ func runBackendTest(_ args: [String]) -> Never {
 }
 
 
+/// What the later checks need from the session the test drives.
+private struct TestHooks {
+    let folder: String
+    let prompt: (String) -> Void
+    let afterTurns: (Int, @escaping () -> Void) -> Void
+    let turns: () -> Int
+    let asked: () -> Int
+}
+
 /// The 1.4 Settings and Plugins calls, answered from Ante.
-private func runCompatTests(_ api: DSHAPI, session sid: String, check: @escaping (Bool, String) -> Void, done: @escaping () -> Void) {
+private func runCompatTests(_ api: DSHAPI, session sid: String, hooks: TestHooks, check: @escaping (Bool, String) -> Void, done: @escaping () -> Void) {
+    let backend = api.backend
+    let folder = hooks.folder
     var steps: [(@escaping () -> Void) -> Void] = []
     func step(_ f: @escaping (@escaping () -> Void) -> Void) { steps.append(f) }
     func run() { if steps.isEmpty { done() } else { steps.removeFirst()({ DispatchQueue.main.async { run() } }) } }
@@ -215,8 +232,9 @@ private func runCompatTests(_ api: DSHAPI, session sid: String, check: @escaping
         api.call("settings/update", ["ns": "permission", "patch": ["defaultPreset": "read-only"] as J]) { _ in
             api.call("permissionPresets/catalog") { r in
                 let c = get(r) as? J
-                check(c?.str("defaultPreset") == "read-only", "default access saved as Read Only")
-                check((c?.objs("options") ?? []).compactMap { $0.str("value") } == Access.dshValues, "access options use 1.4 names")
+                check(c?.str("defaultPreset") == "read-only", "default sandbox saved as Read Only")
+                check((c?.objs("options") ?? []).compactMap { $0.str("value") } == Sandbox.all, "sandbox options use the dsh names")
+                check(c?.str("defaultApproval") == Access.ask, "default approval is kept apart from the sandbox")
                 api.call("settings/update", ["ns": "permission", "patch": ["defaultPreset": "workspace-write"] as J]) { _ in next() }
             }
         }
@@ -291,12 +309,86 @@ private func runCompatTests(_ api: DSHAPI, session sid: String, check: @escaping
             }
         }
     }
+    print("== styled spreadsheet")
+    step { next in
+        let dir = NSTemporaryDirectory() + "mieru-xlsx-test-" + UUID().uuidString
+        let fm = FileManager.default
+        func put(_ rel: String, _ text: String) {
+            let p = dir + "/" + rel
+            try? fm.createDirectory(atPath: (p as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try? text.write(toFile: p, atomically: false, encoding: .utf8)
+        }
+        put("[Content_Types].xml", #"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>"#)
+        put("xl/workbook.xml", #"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sales" sheetId="1" r:id="rId1"/></sheets></workbook>"#)
+        put("xl/_rels/workbook.xml.rels", #"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#)
+        put("xl/styles.xml", #"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;Rp &quot;#,##0"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="14"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor theme="4"/></patternFill></fill></fills><borders count="2"><border/><border><bottom style="medium"><color rgb="FF000000"/></bottom></border></borders><cellXfs count="4"><xf/><xf fontId="1" fillId="2" borderId="1" applyFont="1"><alignment horizontal="center"/></xf><xf numFmtId="164" applyNumberFormat="1"/><xf numFmtId="14" applyNumberFormat="1"/></cellXfs></styleSheet>"#)
+        put("xl/worksheets/sheet1.xml", #"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="1" max="1" width="24" customWidth="1"/></cols><sheetData><row r="1" ht="24" customHeight="1"><c r="A1" s="1" t="inlineStr"><is><t>Quarterly sales</t></is></c></row><row r="2"><c r="A2" s="2"><v>1250000</v></c><c r="B2" s="3"><v>46023</v></c></row></sheetData><mergeCells count="1"><mergeCell ref="A1:C1"/></mergeCells></worksheet>"#)
+        let file = dir + ".xlsx"
+        _ = runSync("/bin/sh", ["-c", "cd '\(dir)' && /usr/bin/zip -qrX '\(file)' '[Content_Types].xml' xl"])
+        defer { try? fm.removeItem(atPath: dir); try? fm.removeItem(atPath: file) }
+        let book = (try? Kit.sheetRead(file).get()).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? J ?? [:]
+        let sheet = book.objs("sheets").first ?? [:]
+        let css = (book["css"] as? [String]) ?? []
+        check(book.bool("styled"), "a formatted workbook is read with its look")
+        check(css.count == 4 && css[1].contains("font-weight:700") && css[1].contains("background:#4472C4") && css[1].contains("border-bottom:2px solid #000000") && css[1].contains("text-align:center"),
+              "bold, theme fill, border and centring become CSS: \(css.count > 1 ? css[1] : "-")")
+        let text = sheet["text"] as? [[Any]] ?? []
+        check(text.count > 1 && (text[1].first as? String) == "Rp 1,250,000", "a number shows in its own format: \(text.count > 1 ? "\(text[1].first ?? "-")" : "-")")
+        check(text.count > 1 && text[1].count > 1 && (text[1][1] as? String) == "01/01/2026", "a date shows as a date: \(text.count > 1 && text[1].count > 1 ? "\(text[1][1])" : "-")")
+        check((sheet["merges"] as? [[Int]]) == [[0, 0, 0, 2]], "merged cells are kept")
+        check(((sheet["cols"] as? [J])?.first?["width"] as? Double) == 24, "column widths are kept")
+        next()
+    }
     print("== modes")
     step { next in
-        api.call("agentPresets/select", ["agentId": sid, "agentPreset": "plan"]) { _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                check(api.backend.projections(sid)["agentPreset"] as? String == "plan", "Plan mode is chosen from the mode menu")
-                api.call("agentPresets/select", ["agentId": sid, "agentPreset": "standard"]) { _ in next() }
+        api.call("agentPresets/list") { r in
+            let ids = ((get(r) as? J)?.objs("presets") ?? []).compactMap { $0.str("id") }
+            check(["standard", "ptc", "minimal", "cordis"].allSatisfy(ids.contains), "the four DSH presets are listed: \(ids.joined(separator: ", "))")
+            api.call("agentPresets/select", ["agentId": sid, "agentPreset": "plan"]) { _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    check((api.backend.projections(sid)["plan"] as? J)?.bool("active") == true, "Plan mode is chosen from the mode menu")
+                    backend.host(sid)?.command("/plan off") { _ in next() }
+                }
+            }
+        }
+    }
+    print("== sandbox and approval")
+    step { next in
+        let made = (folder as NSString).appendingPathComponent("made.txt")
+        // Outside the folder and the temporary folders the sandbox allows (the test's HOME is one of them).
+        let outside = "/Users/Shared/mieru-sandbox-test-\(getpid()).txt"
+        try? FileManager.default.removeItem(atPath: made)
+        try? FileManager.default.removeItem(atPath: outside)
+        let before = hooks.asked()
+        let n = hooks.turns()
+        backend.host(sid)?.command("/permission read-only") { _ in
+            check((api.backend.projections(sid)["permissions"] as? J)?.str("currentValue") == Sandbox.readOnly, "the sandbox is now Read Only")
+            hooks.prompt("Make a file called made.txt here.")
+            hooks.afterTurns(n + 1) {
+                check(!FileManager.default.fileExists(atPath: made) && hooks.asked() == before, "Read Only: no file is written and nothing is asked")
+                backend.host(sid)?.command("/permission workspace-write") { _ in
+                    backend.host(sid)?.command("/approval auto") { _ in
+                        check((api.backend.projections(sid)["approval"] as? J)?.str("currentValue") == Access.auto, "approval is Auto Mode")
+                        hooks.prompt("Make a file called made.txt here.")
+                        hooks.afterTurns(n + 2) {
+                            check(FileManager.default.fileExists(atPath: made) && hooks.asked() == before, "Workspace Write: a file in the folder is written without asking")
+                            hooks.prompt("Run: touch '\(outside)'")
+                            hooks.afterTurns(n + 3) {
+                                check(!FileManager.default.fileExists(atPath: outside), "Workspace Write: a command cannot write outside the folder")
+                                try? FileManager.default.removeItem(atPath: outside)
+                                let inside = (folder as NSString).appendingPathComponent("inside.txt")
+                                hooks.prompt("Run: touch '\(inside)'")
+                                hooks.afterTurns(n + 4) {
+                                    check(FileManager.default.fileExists(atPath: inside), "Workspace Write: a command can write inside the folder")
+                                check(hooks.asked() == before, "Auto Mode: commands in the sandbox run without asking")
+                                check(SessionHost.risky("git push origin main") && SessionHost.risky("rm -rf build") && !SessionHost.risky("npm test"), "risky commands still ask")
+                                    try? FileManager.default.removeItem(atPath: inside)
+                                    next()
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

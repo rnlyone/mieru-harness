@@ -183,8 +183,10 @@ final class RightPanel: NSView {
     /// A file of this session's workspace, in a tab of its own.
     func preview(_ path: String) {
         guard let s = session else { return }
-        // Video and audio play in a browser tab, which has a player; the preview tab reads text.
-        if RightPanel.mediaExtensions.contains((path as NSString).pathExtension.lowercased()), let root = workspaceRoot?() {
+        // Video and audio play in a browser tab, which has a player, and spreadsheets in its
+        // grid with their own styles; the preview tab reads text and lays out documents.
+        let ext = (path as NSString).pathExtension.lowercased()
+        if RightPanel.mediaExtensions.contains(ext) || LocalViewer.sheets.contains(ext), let root = workspaceRoot?() {
             let abs = path.hasPrefix("/") ? path : (root as NSString).appendingPathComponent(path)
             onReveal?()
             show(.browser)

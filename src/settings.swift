@@ -31,8 +31,12 @@ final class SettingsWindow: PagedWindow {
     private var account: J = [:]
     private var accountStream: RemoteStream?
     /// The everyday pages. Every other harness setting lives under Advanced.
-    enum Page: Int { case account, deepseek, providers, permissions, general, appearance, advanced }
-    private let fixed = ["Antix Account", "DeepSeek API", "Models & Providers", "Permissions", "General", "Appearance", "Advanced"]
+    enum Page: Int { case account, deepseek, providers, permissions, presets, plugins, general, appearance, advanced }
+    private let fixed = ["Antix Account", "DeepSeek API", "Models & Providers", "Permissions", "Agent Presets", "Built-in Plugins", "General", "Appearance", "Advanced"]
+    /// "Let the agent help me create a preset": a new task in Creator mode.
+    var onCreatePreset: (() -> Void)?
+    /// The preset Built-in Plugins shows.
+    private var pluginPreset = Presets.defaultId
     /// The section Advanced shows, by namespace name.
     private var advancedNs: String?
     private var addSheet: AddProviderSheet?
@@ -79,6 +83,8 @@ final class SettingsWindow: PagedWindow {
         case .deepseek: deepSeekPage()
         case .providers: providersPage()
         case .permissions: permissionsPage()
+        case .presets: presetsPage()
+        case .plugins: pluginsPage()
         case .general: generalPage()
         case .appearance: appearancePage()
         case .advanced: advancedPage()
@@ -486,40 +492,235 @@ final class SettingsWindow: PagedWindow {
         objc_setAssociatedObject(fonts, "target", fontTarget, .OBJC_ASSOCIATION_RETAIN)
         let fontRow = hstack([makeLabel("Interface font", size: 13), NSView(), fontNote, fonts], spacing: 8)
 
-        let panel = NSPopUpButton(frame: .zero, pullsDown: false)
-        panel.addItems(withTitles: ["Divider", "Card"])
-        panel.selectItem(at: MainWindow.panelCards ? 1 : 0)
-        let panelTarget = ClosureTarget {
-            UserDefaults.standard.set(panel.indexOfSelectedItem == 1 ? "card" : "divider", forKey: "sidePanelStyle")
+        func choice(_ title: String, _ items: [String], _ selected: Int, _ changed: @escaping (Int) -> Void) -> NSView {
+            let p = NSPopUpButton(frame: .zero, pullsDown: false)
+            p.addItems(withTitles: items)
+            p.selectItem(at: selected)
+            let t = ClosureTarget { [weak p] in changed(max(0, p?.indexOfSelectedItem ?? 0)) }
+            p.target = t
+            p.action = #selector(ClosureTarget.fire)
+            objc_setAssociatedObject(p, "target", t, .OBJC_ASSOCIATION_RETAIN)
+            return hstack([makeLabel(title, size: 13), NSView(), p], spacing: 8)
+        }
+        let modes = [AppearanceMode.system, AppearanceMode.light, AppearanceMode.dark]
+        let modeRow = choice("Appearance", ["System", "Light", "Dark"], modes.firstIndex(of: AppearanceMode.current) ?? 0) { i in
+            AppearanceMode.current = modes[i]
+        }
+        let styles = ["divider", "card"]
+        let leftRow = choice("Sidebar", ["Divider", "Card"], MainWindow.sidebarCards ? 1 : 0) { i in
+            UserDefaults.standard.set(styles[i], forKey: "sidebarStyle")
             NotificationCenter.default.post(name: MainWindow.panelStyleChanged, object: nil)
         }
-        panel.target = panelTarget
-        panel.action = #selector(ClosureTarget.fire)
-        objc_setAssociatedObject(panel, "target", panelTarget, .OBJC_ASSOCIATION_RETAIN)
-        let panelRow = hstack([makeLabel("Side panel", size: 13), NSView(), panel], spacing: 8)
+        let rightRow = choice("Side panel", ["Divider", "Card"], MainWindow.panelCards ? 1 : 0) { i in
+            UserDefaults.standard.set(styles[i], forKey: "sidePanelStyle")
+            NotificationCenter.default.post(name: MainWindow.panelStyleChanged, object: nil)
+        }
 
         setPage([heading("Appearance", "How Mieru looks."),
-                 card([panelRow, selectable(plain("Divider puts the side panel flush against the conversation behind one thin line, which leaves the most room. Card floats it as a rounded card with a margin.", size: 11.5, color: Theme.inkSoft))]),
+                 card([modeRow, selectable(plain("System follows the Mac: light by day, dark at night if you set it so in System Settings.", size: 11.5, color: Theme.inkSoft))]),
+                 card([leftRow, rightRow, selectable(plain("The sidebar is the list of folders and sessions on the left; the side panel holds files, the browser and previews on the right. Divider puts a panel flush against the conversation behind one thin line, which leaves the most room. Card floats it as a rounded card with a margin.", size: 11.5, color: Theme.inkSoft))]),
                  card([fontRow, selectable(plain("Lexend is a typeface made for easy reading. Code always stays in a monospaced font.", size: 11.5, color: Theme.inkSoft))])])
     }
 
     private func permissionsPage() {
-        var views: [NSView] = [heading("Permissions", "Access modes decide what Mieru may do without asking. Each session can change its own in the message box.")]
+        var views: [NSView] = [heading("Permissions", "Two separate choices for new sessions: when the agent stops to ask you, and where it may write. Each session can change its own under the message box.")]
         api?.call("permissionPresets/catalog") { [weak self] r in
             guard let self = self, self.list.selectedRow == Page.permissions.rawValue, case .success(let v) = r, let cat = v as? J else { return }
-            let popup = NSPopUpButton(frame: .zero, pullsDown: false)
-            let opts = cat.objs("options")
-            for o in opts { popup.addItem(withTitle: accessTitle(o.str("value") ?? "")) }
             let ns = self.namespaces.first { $0.str("ns") == "permission" }
-            let current = (ns?.obj("value")?.str("defaultPreset")) ?? cat.str("defaultPreset") ?? ""
-            if let i = opts.firstIndex(where: { $0.str("value") == current }) { popup.selectItem(at: i) }
-            let save = pushButton("Save") { [weak self] in
-                guard let ns = ns, opts.indices.contains(popup.indexOfSelectedItem) else { return }
-                self?.update(ns, patch: ["defaultPreset": opts[popup.indexOfSelectedItem].str("value") ?? ""])
+            let value = ns?.obj("value") ?? [:]
+            func popup(_ values: [String], _ current: String, title: (String) -> String, symbol sym: (String) -> String, key: String) -> NSPopUpButton {
+                let p = NSPopUpButton(frame: .zero, pullsDown: false)
+                for v in values {
+                    p.addItem(withTitle: title(v))
+                    p.lastItem?.image = symbol(sym(v), "", size: 12)
+                    p.lastItem?.representedObject = v
+                }
+                if let i = values.firstIndex(of: current) { p.selectItem(at: i) }
+                let t = ClosureTarget { [weak self, weak p] in
+                    guard let ns = ns, let v = p?.selectedItem?.representedObject as? String else { return }
+                    self?.update(ns, patch: [key: v])
+                }
+                p.target = t
+                p.action = #selector(ClosureTarget.fire)
+                objc_setAssociatedObject(p, "target", t, .OBJC_ASSOCIATION_RETAIN)
+                return p
             }
-            views.append(self.card([makeLabel("Default access for new sessions", size: 13, weight: .semibold), hstack([popup, save], spacing: 8),
-                                    selectable(plain("Read only: reads files, asks before every change.\nWorkspace write: edits the workspace freely, asks for anything outside it.\nFull access: no sandbox and no questions. Use with care.", size: 11.5, color: Theme.inkSoft))]))
+            let approvals = Access.all
+            let approval = popup(approvals, value.str("defaultApproval") ?? cat.str("defaultApproval") ?? Access.auto,
+                                 title: Approval.title, symbol: Approval.symbol, key: "defaultApproval")
+            views.append(self.card([hstack([makeLabel("Approval", size: 13, weight: .semibold), NSView(), approval], spacing: 8),
+                                    selectable(plain(approvals.map { "\(Approval.title($0)): \(Approval.detail($0))" }.joined(separator: "\n"), size: 11.5, color: Theme.inkSoft))]))
+            let sandbox = popup(Sandbox.all, value.str("defaultPreset") ?? cat.str("defaultPreset") ?? Sandbox.workspace,
+                                title: Sandbox.title, symbol: Sandbox.symbol, key: "defaultPreset")
+            views.append(self.card([hstack([makeLabel("Sandbox", size: 13, weight: .semibold), NSView(), sandbox], spacing: 8),
+                                    selectable(plain("Read Only: reads files and runs commands, but nothing can write.\nWorkspace Write: writes inside the session's folder and temporary folders; anything else is refused or asks you.\nFull Access: no sandbox. Commands can change any file on this Mac.", size: 11.5, color: Theme.inkSoft))]))
             self.setPage(views)
+        }
+        setPage(views)
+    }
+
+    // -- agent presets ------------------------------------------------------------------
+
+    private func presetsPage() {
+        let def = Presets.defaultId
+        var views: [NSView] = [heading("Agent Presets", "Choose the agent’s tools and how it works. Use Standard mode for everyday tasks, or Creator mode to add capabilities to Mieru.")]
+        let all = Presets.all()
+        func presetCard(_ p: AgentPreset) -> NSView {
+            var titleRow: [NSView] = [makeLabel(p.name, size: 13.5, weight: .semibold), makeLabel(p.id, size: 11, color: Theme.inkSoft)]
+            if p.id == def {
+                let badge = FillView(NSColor.controlAccentColor.withAlphaComponent(0.16), radius: 6)
+                pin(makeLabel("New task default", size: 10.5, weight: .semibold, color: .controlAccentColor), in: badge, NSEdgeInsets(top: 2, left: 6, bottom: 2, right: 6))
+                titleRow.append(badge)
+            }
+            titleRow.append(NSView())
+            var buttons: [NSView] = []
+            if !p.explanation.isEmpty {
+                buttons.append(ActionButton("Mode Details", symbol: "doc.text", size: 11.5) { [weak self] in self?.showGuide(p.name, p.explanation) })
+            }
+            if !p.usage.isEmpty {
+                buttons.append(ActionButton("How to Use", symbol: "lightbulb", size: 11.5) { [weak self] in self?.showGuide(p.name + ": How to Use", p.usage) })
+            }
+            buttons.append(ActionButton("Plugins", symbol: "puzzlepiece.extension", size: 11.5) { [weak self] in
+                self?.pluginPreset = p.id
+                self?.show(page: Page.plugins.rawValue)
+            })
+            buttons.append(NSView())
+            if p.id != def {
+                buttons.append(pushButton("Set as New Task Default") { [weak self] in
+                    Presets.defaultId = p.id
+                    self?.showPage(Page.presets.rawValue)
+                })
+            }
+            if !p.builtIn {
+                buttons.append(pushButton("Remove") { [weak self] in
+                    guard let self = self else { return }
+                    confirm("Remove \(p.name)?", "Sessions that use it switch to Standard mode the next time they start.", button: "Remove", in: self.window) {
+                        Presets.removeCustom(p.id)
+                        self.showPage(Page.presets.rawValue)
+                    }
+                })
+            }
+            return card([hstack(titleRow, spacing: 8),
+                         selectable(plain(p.detail, size: 12, color: Theme.inkSoft)),
+                         hstack(buttons, spacing: 10)])
+        }
+        for p in all where p.builtIn { views.append(presetCard(p)) }
+
+        views.append(makeLabel("Custom", size: 13, weight: .semibold, color: Theme.inkSoft))
+        let custom = all.filter { !$0.builtIn }
+        for p in custom { views.append(presetCard(p)) }
+        let create = pushButton("Let the Agent Help Me Create a Preset", primary: custom.isEmpty) { [weak self] in self?.onCreatePreset?() }
+        create.image = symbol("plus", "", size: 11)
+        create.imagePosition = .imageLeading
+        views.append(card([create, selectable(plain(custom.isEmpty ? "No presets of your own yet. Creator mode can build one with you: pick the plugins and write its instructions, then it shows here." : "Presets you make in Creator mode show here.", size: 11.5, color: Theme.inkSoft))]))
+
+        let plan = NSButton(checkboxWithTitle: "Start new tasks in Plan mode", target: nil, action: nil)
+        plan.state = Presets.planByDefault ? .on : .off
+        let planTarget = ClosureTarget { Presets.planByDefault = plan.state == .on }
+        plan.target = planTarget
+        plan.action = #selector(ClosureTarget.fire)
+        objc_setAssociatedObject(plan, "target", planTarget, .OBJC_ASSOCIATION_RETAIN)
+        views.append(card([plan, selectable(plain("Plan mode investigates and proposes a plan before it changes anything; you approve the plan to start the work. Turn it on or off for one task with /plan.", size: 11.5, color: Theme.inkSoft))]))
+
+        let open = pushButton("Open Configuration File") {
+            if !FileManager.default.fileExists(atPath: Presets.file) { JSONFile.write(Presets.file, ["default": Presets.defaultId, "custom": [] as [J]] as J) }
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: Presets.file)])
+        }
+        views.append(hstack([open, NSView()], spacing: 8))
+        setPage(views)
+    }
+
+    /// Mode Details and How to Use: the preset's guide in a sheet.
+    private func showGuide(_ title: String, _ markdown: String) {
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 520, height: 440), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        panel.title = title
+        var parts: [NSView] = [makeLabel(title, size: 16, weight: .semibold)]
+        for b in Markdown.blocks(markdown.replacingOccurrences(of: "\n> ", with: "\n").replacingOccurrences(of: "> ", with: "")) {
+            if case .text(let t) = b { parts.append(selectable(t)) }
+        }
+        let stack = vstack(parts, spacing: 10)
+        let doc = FlippedView()
+        doc.translatesAutoresizingMaskIntoConstraints = false
+        doc.addSubview(stack)
+        let scroll = NSScrollView()
+        scroll.documentView = doc
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        let done = pushButton("Done", primary: true) { [weak self, weak panel] in if let p = panel { self?.window.endSheet(p) } }
+        done.keyEquivalent = "\r"
+        let root = NSView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        done.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(scroll)
+        root.addSubview(done)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: root.topAnchor, constant: 16),
+            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
+            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+            scroll.bottomAnchor.constraint(equalTo: done.topAnchor, constant: -12),
+            done.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
+            done.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -14),
+            doc.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            doc.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            doc.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            stack.topAnchor.constraint(equalTo: doc.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: doc.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: doc.trailingAnchor, constant: -8),
+            stack.bottomAnchor.constraint(equalTo: doc.bottomAnchor, constant: -8),
+        ])
+        for v in parts { v.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true }
+        panel.contentView = root
+        window.beginSheet(panel)
+    }
+
+    // -- built-in plugins -----------------------------------------------------------------
+
+    private func pluginsPage() {
+        let all = Presets.all()
+        if !all.contains(where: { $0.id == pluginPreset }) { pluginPreset = Presets.defaultId }
+        let current = Presets.preset(pluginPreset)
+        let pick = NSPopUpButton(frame: .zero, pullsDown: false)
+        for p in all { pick.addItem(withTitle: p.name); pick.lastItem?.representedObject = p.id }
+        if let i = all.firstIndex(where: { $0.id == current.id }) { pick.selectItem(at: i) }
+        let pickTarget = ClosureTarget { [weak self, weak pick] in
+            guard let id = pick?.selectedItem?.representedObject as? String else { return }
+            self?.pluginPreset = id
+            self?.showPage(Page.plugins.rawValue)
+        }
+        pick.target = pickTarget
+        pick.action = #selector(ClosureTarget.fire)
+        objc_setAssociatedObject(pick, "target", pickTarget, .OBJC_ASSOCIATION_RETAIN)
+
+        var views: [NSView] = [heading("Built-in Plugins", "What each agent preset can use. Changes apply to a session the next time its engine starts; new tasks get them at once."),
+                               hstack([makeLabel("Preset", size: 13), NSView(), pick], spacing: 8)]
+        let on = Set(current.plugins)
+        var rows: [NSView] = []
+        for pl in Presets.plugins {
+            // Only plugins the preset can have: its own, or any that are not tied to another preset.
+            // Parts of the engine a preset has or lacks as a whole are listed only where it has them.
+            if pl.fixed && !on.contains(pl.id) { continue }
+            let box = NSButton(checkboxWithTitle: pl.title, target: nil, action: nil)
+            box.font = .systemFont(ofSize: 13, weight: .medium)
+            box.state = on.contains(pl.id) ? .on : .off
+            box.isEnabled = !pl.fixed
+            let t = ClosureTarget { [weak box] in
+                Presets.setPlugin(pl.id, on: box?.state == .on, in: current.id)
+            }
+            box.target = t
+            box.action = #selector(ClosureTarget.fire)
+            objc_setAssociatedObject(box, "target", t, .OBJC_ASSOCIATION_RETAIN)
+            var detail = pl.detail
+            if pl.fixed { detail += on.contains(pl.id) ? " Part of this preset." : " Not part of this preset." }
+            if !pl.tools.isEmpty { detail += " Tools: " + pl.tools.map { $0.replacingOccurrences(of: "mcp__mieru__", with: "") }.joined(separator: ", ") + "." }
+            let note = selectable(plain(detail, size: 11.5, color: Theme.inkSoft))
+            rows.append(vstack([box, note], spacing: 2))
+        }
+        views.append(card(rows))
+        if current.builtIn {
+            views.append(hstack([pushButton("Restore Defaults") { [weak self] in
+                Presets.reset(current.id)
+                self?.showPage(Page.plugins.rawValue)
+            }, NSView()], spacing: 8))
         }
         setPage(views)
     }
@@ -658,6 +859,22 @@ final class ClosureTarget: NSObject {
     let f: () -> Void
     init(_ f: @escaping () -> Void) { self.f = f }
     @objc func fire() { f() }
+}
+
+/// Light, Dark, or the Mac's own setting, for the whole app.
+enum AppearanceMode {
+    static let system = "system", light = "light", dark = "dark"
+    static var current: String {
+        get { UserDefaults.standard.string(forKey: "appearanceMode") ?? system }
+        set { UserDefaults.standard.set(newValue, forKey: "appearanceMode"); apply() }
+    }
+    static func apply() {
+        switch current {
+        case light: NSApp.appearance = NSAppearance(named: .aqua)
+        case dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        default: NSApp.appearance = nil
+        }
+    }
 }
 
 func accessTitle(_ v: String) -> String {

@@ -58,8 +58,10 @@ enum Kit {
         }
     }
 
+    /// xlsx and xlsm are read in Swift, which also reads how they look; the kit reads the rest.
     static func sheetRead(_ file: String) -> Result<Data, Failure> {
-        path == nil ? KitLite.sheetRead(file) : run(["sheet-read", file], timeout: 60)
+        let ext = (file as NSString).pathExtension.lowercased()
+        return path == nil || ["xlsx", "xlsm", "csv", "tsv"].contains(ext) ? KitLite.sheetRead(file) : run(["sheet-read", file], timeout: 60)
     }
 
     static func sheetWrite(_ file: String, _ data: Data) -> Result<Data, Failure> {
@@ -246,7 +248,15 @@ enum LocalViewer {
         .tabs{display:flex;gap:2px;padding:4px 6px;border-top:1px solid var(--line);background:var(--head);overflow-x:auto}
         .tabs button{border:none;background:transparent;border-radius:5px}
         .tabs button.on{background:var(--bg);box-shadow:0 0 0 1px var(--line)}
-        </style></head><body>
+        /* A workbook with its own formatting is drawn as it prints: on paper, in its fonts and colours. */
+        body.paper .grid{background:#fff}
+        body.paper table{table-layout:fixed;color:#000;background:#fff}
+        body.paper td{border:1px solid transparent;padding:1px 4px;max-width:none;min-width:0;vertical-align:bottom;line-height:1.25}
+        body.paper.lines td{border-color:#e2e2e2}
+        body.paper th{background:#f3f3f3;color:#666;border:1px solid #d4d4d4;min-width:0}
+        body.paper td.rn{background:#f3f3f3;color:#666;border:1px solid #d4d4d4;text-align:center}
+        body.paper td.hc,body.paper th.hc{padding:0;border:none;font-size:0}
+        </style><style id="xf"></style></head><body>
         <div class="bar"><span class="name"></span><span class="note"></span><button id="save" disabled>Save</button></div>
         <div class="grid"><table id="t"></table></div>
         <div class="tabs" id="tabs"></div>
@@ -257,12 +267,37 @@ enum LocalViewer {
         const $ = s => document.querySelector(s);
         $('.name').textContent = path.split('/').pop();
         function col(i){let s='';i++;while(i>0){const m=(i-1)%26;s=String.fromCharCode(65+m)+s;i=Math.floor((i-1)/26)}return s}
-        function note(){const sh=book.sheets[cur];$('.note').textContent=(sh.truncated?'Showing the first '+sh.rows.length+' rows · read only':'')+(book.saveAs?' · saves as '+book.saveAs.split('/').pop():'')}
+        function note(){const sh=book.sheets[cur];$('.note').textContent=(sh.truncated?'Showing the first '+sh.rows.length+' rows · read only':book.styled?'View only: saving here would drop its formatting':'')+(book.saveAs?' · saves as '+book.saveAs.split('/').pop():'')}
+        if(book.styled){
+          document.body.classList.add('paper');
+          $('#xf').textContent=(book.baseFont?'body.paper table{'+book.baseFont+'}':'')+(book.css||[]).map((c,i)=>c?'body.paper td.x'+i+'{'+c+'}':'').join('');
+        }
         function draw(){
           const sh=book.sheets[cur]||{rows:[]}; const t=$('#t'); t.innerHTML='';
-          const w=Math.max(1,...sh.rows.map(r=>r.length)); const head=t.insertRow(); head.innerHTML='<th class="rn"></th>'+Array.from({length:w},(_,i)=>'<th>'+col(i)+'</th>').join('');
+          const styled=!!book.styled;
+          document.body.classList.toggle('lines',styled&&sh.gridLines!==false);
+          let w=Math.max(1,...sh.rows.map(r=>r.length));
+          // Merged ranges: the first cell spans the rest, which are not drawn.
+          const span={}, covered=new Set();
+          (sh.merges||[]).forEach(([r1,c1,r2,c2])=>{span[r1+','+c1]=[r2-r1+1,c2-c1+1]; w=Math.max(w,c2+1);
+            for(let r=r1;r<=r2;r++)for(let c=c1;c<=c2;c++)if(r!==r1||c!==c1)covered.add(r+','+c);});
+          const widths=[], hidden=new Set();
+          if(styled){
+            const def=sh.defaultWidth||8.43;
+            for(let i=0;i<w;i++)widths[i]=def;
+            (sh.cols||[]).forEach(c=>{for(let i=c.min;i<=Math.min(c.max,w-1);i++){widths[i]=c.width; if(c.hidden)hidden.add(i);}});
+            const cg=document.createElement('colgroup'); cg.innerHTML='<col style="width:40px">'+widths.map((x,i)=>'<col style="width:'+(hidden.has(i)?0:Math.round(x*7+5))+'px">').join('');
+            t.appendChild(cg);
+          }
+          const head=t.insertRow(); head.innerHTML='<th class="rn"></th>'+Array.from({length:w},(_,i)=>'<th'+(hidden.has(i)?' class="hc"':'')+'>'+col(i)+'</th>').join('');
           sh.rows.forEach((r,ri)=>{const tr=t.insertRow(); const n=tr.insertCell(); n.className='rn'; n.textContent=ri+1;
-            for(let ci=0;ci<w;ci++){const td=tr.insertCell(); const v=r[ci]; td.textContent=v==null?'':String(v); if(typeof v==='number')td.className='num';
+            const h=sh.heights&&sh.heights[ri]; if(styled&&h)tr.style.height=Math.round(h*4/3)+'px';
+            const sr=(sh.s&&sh.s[ri])||[], tx=(sh.text&&sh.text[ri])||[];
+            for(let ci=0;ci<w;ci++){if(covered.has(ri+','+ci))continue; const td=tr.insertCell(); const v=r[ci]; const shown=tx[ci];
+              td.textContent=shown!=null?shown:v==null?'':String(v); if(typeof v==='number')td.className='num';
+              if(styled){const x=sr[ci]; if(x!=null)td.classList.add('x'+x); if(hidden.has(ci))td.classList.add('hc');
+                const sp=span[ri+','+ci]; if(sp){td.rowSpan=sp[0]; td.colSpan=sp[1];}
+                if(td.textContent.length>12)td.title=td.textContent;}
               if(!sh.truncated&&!book.readOnly){td.contentEditable='true'; td.oninput=()=>{const x=td.textContent; while(r.length<=ci)r.push(''); const num=x.trim()!==''&&!isNaN(Number(x))&&!/^0\\d/.test(x.trim()); r[ci]=num?Number(x):x; td.classList.add('changed'); dirty=true; $('#save').disabled=false;};
                 td.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault(); const next=t.rows[ri+2]&&t.rows[ri+2].cells[ci+1]; if(next)next.focus();}}}}});
           const tabs=$('#tabs'); tabs.innerHTML=''; book.sheets.forEach((s,i)=>{const b=document.createElement('button'); b.textContent=s.name; if(i===cur)b.className='on'; b.onclick=()=>{cur=i;draw()}; tabs.appendChild(b)});

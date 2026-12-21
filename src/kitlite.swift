@@ -22,7 +22,7 @@ enum KitLite {
             out = ["sheets": [["name": name, "rows": rows.map { $0.map(numberOrText) }, "truncated": truncated] as J]]
         case "xlsx", "xlsm":
             switch xlsx(path) {
-            case .success(let sheets): out = ["sheets": sheets]
+            case .success(let book): out = book
             case .failure(let f): return .failure(f)
             }
         default:
@@ -64,8 +64,8 @@ enum KitLite {
         return s
     }
 
-    /// Reads an xlsx: its shared strings and each sheet's cells, values only.
-    private static func xlsx(_ path: String) -> Result<[J], Kit.Failure> {
+    /// Reads an xlsx: its shared strings, each sheet's cells, and how they look.
+    private static func xlsx(_ path: String) -> Result<J, Kit.Failure> {
         func part(_ name: String) -> Data? {
             let r = runSync("/usr/bin/unzip", ["-p", path, name])
             return r.status == 0 ? Data(r.stdout.utf8) : nil
@@ -74,6 +74,8 @@ enum KitLite {
         let strings = part("xl/sharedStrings.xml").map { XMLCollect(data: $0, item: "si", text: "t").items } ?? []
         let rels = part("xl/_rels/workbook.xml.rels").map { XMLAttrs(data: $0, element: "Relationship").all } ?? []
         let sheets = XMLAttrs(data: wbData, element: "sheet").all
+        let themeTarget = rels.first { ($0["Type"] ?? "").hasSuffix("/theme") }?["Target"].map { $0.hasPrefix("/") ? String($0.dropFirst()) : "xl/" + $0 }
+        let styles = XlsxStyles(styles: part("xl/styles.xml"), theme: part(themeTarget ?? "xl/theme/theme1.xml"))
         var out: [J] = []
         for s in sheets {
             let rid = s["r:id"] ?? ""
@@ -84,9 +86,33 @@ enum KitLite {
             var rows = cells.rows
             let truncated = rows.count > maxRows
             if truncated { rows = Array(rows.prefix(maxRows)) }
-            out.append(["name": s["name"] ?? "Sheet", "rows": rows, "truncated": truncated])
+            var sheet: J = ["name": s["name"] ?? "Sheet", "rows": rows, "truncated": truncated]
+            // How it looks: a style per cell, the text Excel shows for numbers, sizes, merges.
+            var styleRows: [[Any]] = [], textRows: [[Any]] = []
+            for (ri, r) in rows.enumerated() {
+                let sr = cells.styles[safe: ri] ?? []
+                styleRows.append(sr.map { $0 >= 0 ? $0 as Any : NSNull() })
+                textRows.append(r.enumerated().map { ci, v -> Any in
+                    guard let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), let x = sr[safe: ci], x >= 0,
+                          let shown = XlsxStyles.display(n.doubleValue, styles.formats[safe: x] ?? nil) else { return NSNull() }
+                    return shown
+                })
+            }
+            sheet["s"] = styleRows
+            sheet["text"] = textRows
+            sheet["cols"] = cells.widths.map { ["min": $0.min, "max": $0.max, "width": $0.width, "hidden": $0.hidden] as J }
+            sheet["heights"] = Dictionary(uniqueKeysWithValues: cells.heights.map { (String($0.key), $0.value) })
+            sheet["merges"] = cells.merges.map { [$0.r1, $0.c1, $0.r2, $0.c2] }
+            sheet["defaultWidth"] = cells.defaultWidth
+            sheet["defaultHeight"] = cells.defaultHeight
+            sheet["gridLines"] = cells.gridLines
+            out.append(sheet)
         }
-        return .success(out)
+        // A workbook with its own look is drawn as it would print; saving it back from the
+        // grid would drop that look, so such a workbook is view-only here.
+        var book: J = ["sheets": out]
+        if styles.styled { book["css"] = styles.css; book["baseFont"] = styles.baseFont; book["styled"] = true; book["readOnly"] = true }
+        return .success(book)
     }
 
     // -- writing --------------------------------------------------------------------------
@@ -308,10 +334,19 @@ final class XMLAttrs: NSObject, XMLParserDelegate {
     }
 }
 
-/// A worksheet's cells as rows of values: numbers, text (shared or inline), booleans.
+/// A worksheet's cells as rows of values: numbers, text (shared or inline), booleans; and
+/// each cell's format, the column widths, row heights and merged ranges.
 final class XMLCells: NSObject, XMLParserDelegate {
     private(set) var rows: [[Any]] = []
+    /// The cell format (cellXfs index) of each cell, -1 for none.
+    private(set) var styles: [[Int]] = []
+    private(set) var widths: [(min: Int, max: Int, width: Double, hidden: Bool)] = []
+    private(set) var heights: [Int: Double] = [:]
+    private(set) var merges: [(r1: Int, c1: Int, r2: Int, c2: Int)] = []
+    private(set) var defaultWidth = 8.43, defaultHeight = 15.0
+    private(set) var gridLines = true
     private let strings: [String]
+    private var style = -1
     private var ref = "", type = "", value = "", formula = "", reading = false, inInline = false, inFormula = false
     init(data: Data, strings: [String]) {
         self.strings = strings
@@ -327,7 +362,20 @@ final class XMLCells: NSObject, XMLParserDelegate {
     }
     func parser(_ parser: XMLParser, didStartElement e: String, namespaceURI: String?, qualifiedName: String?, attributes a: [String: String] = [:]) {
         switch e {
-        case "c": ref = a["r"] ?? ""; type = a["t"] ?? ""; value = ""; formula = ""
+        case "c": ref = a["r"] ?? ""; type = a["t"] ?? ""; value = ""; formula = ""; style = a["s"].flatMap(Int.init) ?? -1
+        case "col":
+            if let mn = a["min"].flatMap(Int.init), let mx = a["max"].flatMap(Int.init) {
+                widths.append((mn - 1, min(mx, 16384) - 1, a["width"].flatMap(Double.init) ?? defaultWidth, a["hidden"] == "1"))
+            }
+        case "row":
+            if let r = a["r"].flatMap(Int.init), let h = a["ht"].flatMap(Double.init), a["customHeight"] == "1" || a["ht"] != nil { heights[r - 1] = h }
+        case "mergeCell":
+            let parts = (a["ref"] ?? "").split(separator: ":").map(String.init)
+            if parts.count == 2 { let (r1, c1) = position(parts[0]), (r2, c2) = position(parts[1]); merges.append((r1, c1, r2, c2)) }
+        case "sheetFormatPr":
+            if let w = a["defaultColWidth"].flatMap(Double.init) { defaultWidth = w } else if let b = a["baseColWidth"].flatMap(Double.init) { defaultWidth = b + 0.71 }
+            if let h = a["defaultRowHeight"].flatMap(Double.init) { defaultHeight = h }
+        case "sheetView": gridLines = a["showGridLines"] != "0" && a["showGridLines"] != "false"
         case "v": reading = true
         case "f": inFormula = true
         case "t": if type == "inlineStr" { inInline = true }
@@ -355,6 +403,11 @@ final class XMLCells: NSObject, XMLParserDelegate {
             while rows.count <= r { rows.append([]) }
             while rows[r].count <= c { rows[r].append(NSNull()) }
             rows[r][c] = v
+            if style >= 0 {
+                while styles.count <= r { styles.append([]) }
+                while styles[r].count <= c { styles[r].append(-1) }
+                styles[r][c] = style
+            }
         default: break
         }
     }

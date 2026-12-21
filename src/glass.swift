@@ -395,7 +395,16 @@ enum Markdown {
 /// A solid rounded panel (the left sidebar), drawn like Finder's sidebar.
 final class SolidPanel: AdaptiveView {
     let content = NSView()
-    private let radius: CGFloat
+    private var radius: CGFloat
+    /// A rounded card with a rim (Settings > Appearance > Sidebar > Card), or flush with one line.
+    var card = false {
+        didSet {
+            radius = card ? 14 : 0
+            layer?.cornerRadius = radius
+            edgeRule.isHidden = card
+            refresh()
+        }
+    }
 
     init(radius: CGFloat) {
         self.radius = radius

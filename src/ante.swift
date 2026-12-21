@@ -158,13 +158,14 @@ final class AnteEngine {
         return env
     }
 
-    func start(cwd: String) throws {
+    func start(cwd: String, extra: [String: String] = [:]) throws {
         guard let bin = AnteEngine.binaryPath() else {
             throw APIError(code: "ante-missing", message: "This copy of Mieru does not include the Ante engine.")
         }
         try? FileManager.default.createDirectory(atPath: AnteEngine.home(), withIntermediateDirectories: true)
         var env = ProcessInfo.processInfo.environment
         for (k, v) in AnteEngine.environment() { env[k] = v }
+        for (k, v) in extra { env[k] = v }
         process.executableURL = URL(fileURLWithPath: bin)
         process.arguments = ["serve", "--stdio"]
         process.currentDirectoryURL = URL(fileURLWithPath: exists(cwd) ? cwd : NSHomeDirectory())

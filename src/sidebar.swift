@@ -47,7 +47,8 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
     let search = SidebarSearchRow()
     private var roots: [SidebarNode] = []
     private var syncing = false
-    let accountButton = SidebarButton()
+    /// Settings, at the foot: the same kind of row as Archive above it, so the two line up.
+    private(set) lazy var accountButton = SidebarRow("Settings", symbol: "gearshape") { [weak self] in self?.account() }
     /// The logo's centre, from the top: MainWindow lines it up with the window buttons.
     var logoY: NSLayoutConstraint!
     let connection = makeLabel("", size: 11, color: Theme.inkSoft)
@@ -172,20 +173,13 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
             self?.fitColumn()
         }
 
-        accountButton.isBordered = false
-        accountButton.alignment = .left
-        accountButton.font = .systemFont(ofSize: 13)
-        accountButton.contentTintColor = Theme.ink
-        accountButton.image = symbol("gearshape", "Settings", size: 15)
-        accountButton.imagePosition = .imageLeading
-        accountButton.title = "  Settings"
-        accountButton.target = self
-        accountButton.action = #selector(account)
         accountButton.toolTip = "Settings (⌘,)"
         let archiveRow = SidebarRow("Archive", symbol: "archivebox") { [weak self] in self?.showArchive() }
         archiveRow.toolTip = "Archived folders and sessions"
         self.archiveRow = archiveRow
         let foot = vstack([accountButton, connection], spacing: 2)
+        foot.alignment = .leading
+        accountButton.widthAnchor.constraint(equalTo: foot.widthAnchor).isActive = true
         let rule = NSBox()
         rule.boxType = .separator
 
@@ -203,7 +197,7 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
 
             wsBar.topAnchor.constraint(equalTo: navs.bottomAnchor, constant: 18),
             wsBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: i + 2),
-            wsBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -i),
+            wsBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(i + 6)),
             scroll.topAnchor.constraint(equalTo: wsBar.bottomAnchor, constant: 6),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 0),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: 0),
@@ -214,14 +208,14 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
             rule.leadingAnchor.constraint(equalTo: leadingAnchor, constant: i),
             rule.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -i),
             rule.bottomAnchor.constraint(equalTo: foot.topAnchor, constant: -8),
-            foot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: i + 2),
-            foot.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -i),
+            foot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: i - 4),
+            foot.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(i - 4)),
             foot.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
         ])
     }
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    @objc private func account() { onNav?("account") }
+    private func account() { onNav?("account") }
     private weak var archiveRow: SidebarRow?
 
     /// Archived folders, each with Restore, and the switch for archived sessions.
@@ -354,7 +348,8 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
             }
             let row = hstack(views, spacing: 8)
             let cell = NSTableCellView()
-            pin(row, in: cell, NSEdgeInsets(top: 4, left: 0, bottom: 4, right: 8))
+            // Ends inside the selection lane (8pt in from the list's edge), as the left side does.
+            pin(row, in: cell, NSEdgeInsets(top: 4, left: 0, bottom: 4, right: 14))
             return cell
         case .session:
             let s = sessions?.sessions[n.id]
@@ -372,7 +367,7 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
             t.setContentCompressionResistancePriority(.required, for: .horizontal)
             let row = hstack([dot, l, NSView(), t], spacing: 7)
             let cell = NSTableCellView()
-            pin(row, in: cell, NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 8))
+            pin(row, in: cell, NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 18))
             cell.setAccessibilityLabel(n.title + ((s?.running ?? false) ? ", working" : ""))
             return cell
         }
@@ -415,14 +410,24 @@ final class SidebarRow: NSView {
     private let action: () -> Void
     private var hovering = false { didSet { needsDisplay = true } }
     private var area: NSTrackingArea?
+    private let label: NSTextField
+    private let icon: NSImageView
+    var title: String {
+        get { label.stringValue }
+        set { label.stringValue = newValue; setAccessibilityLabel(newValue) }
+    }
+    /// The colour of the words and icon (orange asks for attention).
+    var tint: NSColor? {
+        didSet { label.textColor = tint ?? Theme.ink; icon.contentTintColor = tint ?? Theme.inkSoft }
+    }
 
     init(_ title: String, symbol name: String, _ action: @escaping () -> Void) {
         self.action = action
+        icon = NSImageView(image: symbol(name, title, size: 15))
+        label = makeLabel(title, size: 13, color: Theme.ink)
         super.init(frame: .zero)
-        let icon = NSImageView(image: symbol(name, title, size: 15))
         icon.contentTintColor = Theme.inkSoft
         icon.widthAnchor.constraint(equalToConstant: 20).isActive = true
-        let label = makeLabel(title, size: 13, color: Theme.ink)
         let row = hstack([icon, label, NSView()], spacing: 8)
         pin(row, in: self, NSEdgeInsets(top: 0, left: 6, bottom: 0, right: 6))
         heightAnchor.constraint(equalToConstant: 30).isActive = true
@@ -439,14 +444,21 @@ final class SidebarRow: NSView {
         addTrackingArea(a)
         area = a
     }
-    override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false; pressed = false }
+    override func mouseEntered(with event: NSEvent) { hovering = true; if let t = tip { HoverTip.shared.schedule(t, for: self) } }
+    override func mouseExited(with event: NSEvent) { hovering = false; pressed = false; HoverTip.shared.hide(for: self) }
     private var pressed = false { didSet { needsDisplay = true } }
+    /// Mieru's own tooltip, under the row (AppKit's drifted to the window corner).
+    private var tip: String?
+    override var toolTip: String? {
+        get { tip }
+        set { tip = newValue; super.toolTip = nil; setAccessibilityHelp(newValue) }
+    }
     override func mouseDown(with event: NSEvent) { pressed = true }
     override func mouseDragged(with event: NSEvent) { pressed = bounds.contains(convert(event.locationInWindow, from: nil)) }
     override func mouseUp(with event: NSEvent) {
         let inside = bounds.contains(convert(event.locationInWindow, from: nil))
         pressed = false
+        HoverTip.shared.hide(for: self)
         if inside { action() }
     }
     override func accessibilityPerformPress() -> Bool { action(); return true }
@@ -562,38 +574,3 @@ final class SidebarSearchRow: NSView, NSTextFieldDelegate {
     }
 }
 
-/// The Settings row at the foot of the sidebar: a button that lights up under the pointer
-/// and darkens while pressed, like the rows above it.
-final class SidebarButton: NSButton {
-    private lazy var states: HoverStates = {
-        let h = HoverStates(self)
-        h.radius = 7
-        return h
-    }()
-    override func updateTrackingAreas() { super.updateTrackingAreas(); states.update() }
-    override func mouseEntered(with event: NSEvent) { states.entered() }
-    override func mouseExited(with event: NSEvent) { states.exited() }
-    override func mouseDown(with event: NSEvent) {
-        states.down = true
-        super.mouseDown(with: event)   // tracks until the button is let go
-        states.down = false
-    }
-    override var intrinsicContentSize: NSSize {
-        let s = super.intrinsicContentSize
-        return NSSize(width: s.width + 12, height: max(30, s.height + 10))
-    }
-    /// Text and symbol sit inside the rounded fill, not on its edge.
-    override func draw(_ dirtyRect: NSRect) {
-        NSGraphicsContext.saveGraphicsState()
-        let t = NSAffineTransform()
-        t.translateX(by: 6, yBy: 0)
-        t.concat()
-        super.draw(dirtyRect)
-        NSGraphicsContext.restoreGraphicsState()
-    }
-    /// Mieru's own tooltip, under the button (AppKit's drifted to the window corner).
-    override var toolTip: String? {
-        get { states.tip }
-        set { states.tip = newValue; super.toolTip = nil; setAccessibilityHelp(newValue) }
-    }
-}

@@ -14,9 +14,18 @@ final class ComposerText: NSTextView {
     var placeholder = "Describe what you want to build, / commands, @ files or sessions"
     /// While suggestions show, arrows and Return/Tab drive them.
     var suggestionKeys: ((UInt16) -> Bool)?
+    /// Up in an empty box brings back the last message sent in this session.
+    var recall: (() -> String?)?
 
     override func keyDown(with e: NSEvent) {
         if !hasMarkedText(), let handle = suggestionKeys, [125, 126, 36, 48, 53].contains(e.keyCode), handle(e.keyCode) { return }
+        if e.keyCode == 126, string.isEmpty, !hasMarkedText(), e.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
+           let last = recall?(), !last.isEmpty {
+            string = last
+            didChangeText()
+            setSelectedRange(NSRange(location: (last as NSString).length, length: 0))
+            return
+        }
         if e.keyCode == 36, !e.modifierFlags.contains(.shift), !e.modifierFlags.contains(.option), !hasMarkedText() { onSend?() } else { super.keyDown(with: e) }
     }
     override func didChangeText() { super.didChangeText(); needsDisplay = true; onChange?() }
@@ -46,8 +55,10 @@ final class ComposerView: NSView {
     private var textHeight: NSLayoutConstraint!
     let send = InkButton()
     let plus = NSPopUpButton(frame: .zero, pullsDown: true)
+    /// Approval (Always Ask, Auto Mode, Always Allow) and sandbox (Read Only, Workspace Write,
+    /// Full Access): two choices on the line under the box.
     let access = NSPopUpButton(frame: .zero, pullsDown: false)
-    let preset = NSPopUpButton(frame: .zero, pullsDown: false)
+    let sandbox = NSPopUpButton(frame: .zero, pullsDown: false)
     let model = NSPopUpButton(frame: .zero, pullsDown: true)
     private let chips = hstack([], spacing: 6)
     private let suggestionCard = FillView(Theme.solid, radius: 12, border: Theme.hairline)
@@ -108,18 +119,18 @@ final class ComposerView: NSView {
         plus.item(at: 0)?.image = symbol("plus", "Add files or run commands", size: 13)
         (plus.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
         plus.setAccessibilityLabel("Add files or run commands")
-        for p in [access, preset, model] {
+        for p in [access, sandbox, model] {
             p.isBordered = false
             p.font = .systemFont(ofSize: 12, weight: .medium)
             p.contentTintColor = Theme.inkSoft
         }
-        access.setAccessibilityLabel("Access mode")
-        preset.setAccessibilityLabel("Agent preset")
+        access.setAccessibilityLabel("Approval")
+        sandbox.setAccessibilityLabel("Sandbox")
         model.setAccessibilityLabel("Model")
-        access.toolTip = "Ask First: every change waits for you. Auto Mode: edits in the folder go ahead, risky commands ask. Always Allow: nothing waits for review."
-        preset.toolTip = "Agent preset for this session"
+        access.toolTip = "When the agent stops to ask you"
+        sandbox.toolTip = "Where the agent may write"
 
-        // Access mode and preset live on the line under the box (MainWindow's footer).
+        // Approval and sandbox live on the line under the box (MainWindow's footer).
         let bar = hstack([plus, NSView(), model, send], spacing: 6)
         // In a narrow column the pickers shorten their titles instead of widening the window.
         for (v, p) in [(model, 300)] as [(NSView, Float)] {

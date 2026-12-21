@@ -115,9 +115,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         main = MainWindow()
         main.onRestart = { [weak self] in self?.restartEngine(nil) }
         buildMenu()
-        main.window.makeKeyAndOrderFront(nil)
-        NSApplication.shared.activate(ignoringOtherApps: true)
+        let env = ProcessInfo.processInfo.environment
+        // For checks and screenshots: MIERU_BACKGROUND opens behind the app in front.
+        if env["MIERU_BACKGROUND"] == nil {
+            main.window.makeKeyAndOrderFront(nil)
+            NSApplication.shared.activate(ignoringOtherApps: true)
+        } else {
+            main.window.orderFrontRegardless()
+        }
         start()
+        // MIERU_SHOW_SETTINGS=<page number> opens Settings on that page.
+        if let page = env["MIERU_SHOW_SETTINGS"].flatMap(Int.init) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                guard let w = self?.main.openSettings() else { return }
+                w.show(page: page)
+                if env["MIERU_BACKGROUND"] != nil { w.window.orderFrontRegardless() }
+            }
+        }
         // For screenshots and demos: sends this text in a new session once the engine is up.
         if let demo = ProcessInfo.processInfo.environment["MIERU_DEMO_PROMPT"], !demo.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.main.demoSend(demo) }
@@ -278,6 +292,13 @@ if CommandLine.arguments.contains("--self-test") {
 if let i = CommandLine.arguments.firstIndex(of: "--backend-test") {
     let rest = Array(CommandLine.arguments.dropFirst(i + 1))
     runBackendTest(rest)
+}
+
+// `--viewer-page <file>`: writes the page the Browser tab would show for a local file
+// (a sheet, Markdown, media) and prints its path, for checking the viewer outside the app.
+if let i = CommandLine.arguments.firstIndex(of: "--viewer-page"), CommandLine.arguments.indices.contains(i + 1) {
+    print(LocalViewer.page(for: URL(fileURLWithPath: CommandLine.arguments[i + 1])).0.path)
+    exit(0)
 }
 
 if CommandLine.arguments.contains("--version") {
