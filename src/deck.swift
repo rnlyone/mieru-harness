@@ -1,7 +1,7 @@
 // Mieru Slides: decks are *.deck.json files, plain JSON the agent writes with its ordinary
-// file tools. assets/deck/deck.html edits, presents and prints them, as a page of the Browser
-// tab like sheets and notes; this file reads and saves for it and exports. PowerPoint files
-// open in the same page, converted by mieru-kit.
+// file tools. assets/deck/deck.html edits, presents and prints them in a document tab
+// (docs.swift); this file reads and saves for it and exports. PowerPoint files open in the
+// same page, converted by mieru-kit.
 
 import AppKit
 import PDFKit
@@ -60,15 +60,14 @@ enum Deck {
         return .success(html.replacingOccurrences(of: "/*BOOT*/null", with: script(boot)))
     }
     /// JSON that can stand inside a script tag.
-    static func script(_ v: J) -> String { jsonText(v, pretty: false).replacingOccurrences(of: "</", with: "<\\/").replacingOccurrences(of: "\u{2028}", with: "\\u2028").replacingOccurrences(of: "\u{2029}", with: "\\u2029") }
+    static func script(_ v: J) -> String { script(json: jsonText(v, pretty: false)) }
+    static func script(json: String) -> String { json.replacingOccurrences(of: "</", with: "<\\/").replacingOccurrences(of: "\u{2028}", with: "\\u2028").replacingOccurrences(of: "\u{2029}", with: "\\u2029") }
 
     /// Chart data from a sheet or CSV beside the deck.
     static func rows(_ ref: String, beside file: URL) -> [[Any]]? {
         let u = file.deletingLastPathComponent().appendingPathComponent(ref)
-        guard LocalViewer.sheets.contains(u.pathExtension.lowercased()), case .success(let d) = Kit.sheetRead(u.path),
-              let rows = ((try? JSONSerialization.jsonObject(with: d)) as? J)?.objs("sheets").first?["rows"] as? [[Any]] else { return nil }
-        // A styled sheet's cells carry their look; the chart wants the values.
-        return rows.map { $0.map { ($0 as? J)?["v"] ?? $0 } }
+        guard LocalViewer.sheets.contains(u.pathExtension.lowercased()), case .success(let l) = Sheet.values(u) else { return nil }
+        return l.first?.rows
     }
 
     /// Every chart's data, and pictures as absolute paths (or inlined), for a deck that leaves its folder.
@@ -107,10 +106,6 @@ enum Deck {
 
 final class DeckBridge: NSObject, WKScriptMessageHandler {
     static let shared = DeckBridge()
-    /// Sends a comment to the session as a message.
-    var onComment: ((String) -> Void)?
-    var onOpen: ((URL) -> Void)?
-
     private final class Page { weak var web: WKWebView?; let file: URL; var seen: Date?; init(_ w: WKWebView, _ f: URL) { web = w; file = f } }
     private var pages: [Page] = []
     private var timer: Timer?
@@ -133,10 +128,10 @@ final class DeckBridge: NSObject, WKScriptMessageHandler {
         case "comment":
             save(m.str("json") ?? "", to: file, web)
             guard let k = m.obj("comment") else { return }
-            let quote = (m.str("quote") ?? "").replacingOccurrences(of: "\n", with: " ").prefix(200)
-            onComment?("Comment on slide \(m.int("n") ?? 1) of `\(file.path)`"
-                + (k.str("element").map { " (slide id \(k.str("slide") ?? ""), element id \($0), “\(quote)”)" } ?? " (slide id \(k.str("slide") ?? ""))")
-                + ":\n\n\(k.str("text") ?? "")\n\n" + (file.pathExtension.lowercased() == "pptx" ? "Make this change in the PowerPoint file." : "Make this change in the deck file, then set `done: true` and a one-line `reply` on comment `\(k.str("id") ?? "")` in its `comments` list."))
+            let fixed = file.pathExtension.lowercased() == "pptx", at = "slide id `\(k.str("slide") ?? "")`" + (k.str("element").map { ", element id `\($0)`" } ?? "")
+            DocView.onComment?(DocComment(file: file, title: m.str("title") ?? "", place: "Slide \(m.int("n") ?? 1)", quote: m.str("quote") ?? "", text: k.str("text") ?? "", context: fixed
+                ? "Make this change in the PowerPoint file (\(at))."
+                : "This is comment id `\(k.str("id") ?? "")` in the deck file's `comments` list (\(at)). Make the change in the deck file, then set `done: true` and a one-line `reply` on that comment. Don't mention ids to the user."))
         case "data":
             let ref = m.str("ref") ?? ""
             disk.async {
@@ -222,7 +217,7 @@ final class DeckBridge: NSObject, WKScriptMessageHandler {
             }
             return s
         }
-        do { try jsonText(deck).write(to: out, atomically: true, encoding: .utf8); onOpen?(out) } catch { say(web, "Not saved: \(error.localizedDescription)") }
+        do { try jsonText(deck).write(to: out, atomically: true, encoding: .utf8); DocView.onOpen?(out) } catch { say(web, "Not saved: \(error.localizedDescription)") }
     }
 
     // -- presenting with notes ---------------------------------------------------------------
@@ -258,7 +253,7 @@ final class DeckBridge: NSObject, WKScriptMessageHandler {
         let dir = file.deletingLastPathComponent(), name = Deck.name(file)
         if kind == "copy" {
             let out = Deck.free(dir, name + " copy", "deck.json")
-            do { try jsonText(deck).write(to: out, atomically: true, encoding: .utf8); say(web, ""); onOpen?(out) } catch { say(web, "Not copied: \(error.localizedDescription)") }
+            do { try jsonText(deck).write(to: out, atomically: true, encoding: .utf8); say(web, ""); DocView.onOpen?(out) } catch { say(web, "Not copied: \(error.localizedDescription)") }
             return
         }
         let ext = kind.hasPrefix("pptx") ? "pptx" : kind
@@ -309,22 +304,31 @@ final class DeckBridge: NSObject, WKScriptMessageHandler {
     }
 }
 
-/// Draws a deck's slides out of sight, at full size, for the exports.
+/// Draws a deck's slides, or a Word document's pages, out of sight at full size, for the exports.
 final class DeckRenderer: NSObject, WKNavigationDelegate {
     private let web: WKWebView
     private let deck: J
     private let size: NSSize
     private var ready: [() -> Void]? = []
 
-    init?(_ deck: J, _ data: J, _ file: URL) {
-        size = NSSize(width: deck.obj("size")?.num("w") ?? 1600, height: deck.obj("size")?.num("h") ?? 900)
+    init(page: URL, size: NSSize, deck: J = [:]) {
+        self.size = size
         self.deck = deck
         web = WKWebView(frame: NSRect(origin: .zero, size: size))
         super.init()
-        guard case .success(let html) = Deck.page(deck, file: file, mode: "print", extra: ["data": data]), let page = LocalViewer.write(html, for: file) else { return nil }
         web.navigationDelegate = self
         web.appearance = NSAppearance(named: .aqua)
         web.loadFileURL(page, allowingReadAccessTo: URL(fileURLWithPath: "/"))
+    }
+    convenience init?(_ deck: J, _ data: J, _ file: URL) {
+        guard case .success(let html) = Deck.page(deck, file: file, mode: "print", extra: ["data": data]), let page = LocalViewer.write(html, for: file) else { return nil }
+        self.init(page: page, size: NSSize(width: deck.obj("size")?.num("w") ?? 1600, height: deck.obj("size")?.num("h") ?? 900), deck: deck)
+    }
+
+    /// How many pages a document makes.
+    func count(_ done: @escaping (Int) -> Void) {
+        if ready != nil { ready?.append { self.count(done) }; return }
+        web.evaluateJavaScript("mieruPages()") { r, _ in done((r as? NSNumber)?.intValue ?? 0) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { let l = ready; ready = nil; l?.forEach { $0() } }
@@ -352,8 +356,8 @@ final class DeckRenderer: NSObject, WKNavigationDelegate {
         }
     }
 
-    func pdf(_ done: @escaping (Data?) -> Void) {
-        let out = PDFDocument(), list = deck.objs("slides").indices.filter { !deck.objs("slides")[$0].bool("skip") }
+    func pdf(_ pages: [Int]? = nil, _ done: @escaping (Data?) -> Void) {
+        let out = PDFDocument(), list = pages ?? deck.objs("slides").indices.filter { !deck.objs("slides")[$0].bool("skip") }
         func next(_ k: Int) {
             guard k < list.count else { return done(out.pageCount > 0 ? out.dataRepresentation() : nil) }
             let add: (PDFPage?) -> Void = { p in if let p = p { out.insert(p, at: out.pageCount) }; next(k + 1) }

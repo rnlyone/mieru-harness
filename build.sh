@@ -5,7 +5,8 @@ cd "$(dirname "$0")"
 APP="${APP:-Mieru.app}"
 EXE="Mieru"
 
-rm -rf "$APP" build
+# Trial apps in build/coba* stay: one may be running.
+rm -rf "$APP"; [ -d build ] && find build -mindepth 1 -maxdepth 1 ! -name "coba*" -exec rm -rf {} +
 mkdir -p build/module-cache build/tmp
 export TMPDIR="$PWD/build/tmp"
 export CLANG_MODULE_CACHE_PATH="$PWD/build/module-cache"
@@ -34,6 +35,8 @@ cp Info.plist "$APP/Contents/Info.plist"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 cp assets/mieru-mark.png "$APP/Contents/Resources/"
 mkdir -p "$APP/Contents/Resources/deck" && cp assets/deck/deck.html "$APP/Contents/Resources/deck/"
+mkdir -p "$APP/Contents/Resources/doc" && cp assets/doc/doc.html "$APP/Contents/Resources/doc/"
+mkdir -p "$APP/Contents/Resources/sheet" && cp assets/sheet/sheet.html assets/sheet/calc.js "$APP/Contents/Resources/sheet/"
 mkdir -p "$APP/Contents/Resources/fonts" && cp assets/fonts/*.ttf assets/fonts/OFL.txt "$APP/Contents/Resources/fonts/"
 [ -f icon.icns ] && cp icon.icns "$APP/Contents/Resources/icon.icns"
 

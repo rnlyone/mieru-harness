@@ -409,8 +409,7 @@ enum Markdown {
                 a[.font] = NSFontManager.shared.convert(f, toHaveTrait: .italicFontMask)
                 out.append(NSAttributedString(string: ns.substring(with: italic), attributes: a))
             } else {
-                a[.font] = NSFont.systemFont(ofSize: size, weight: .semibold)
-                out.append(NSAttributedString(string: ns.substring(with: bold), attributes: a))
+                out.append(inline(ns.substring(with: bold), size: size, weight: .semibold))
             }
             at = m.range.location + m.range.length
         }

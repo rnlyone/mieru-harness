@@ -273,7 +273,7 @@ final class AnteTranslator {
     var onChange: (() -> Void)?
     var onNotice: ((String, Bool) -> Void)?
     var onTodos: (([J]) -> Void)?
-    var onToolEnd: ((_ name: String, _ args: J, _ ok: Bool) -> Void)?
+    var onToolEnd: ((_ name: String, _ text: String) -> Void)?
     /// Called before turn/end is recorded, so last files can still be presented.
     var beforeTurnEnd: (() -> Void)?
     var onTurnEnd: ((J) -> Void)?
@@ -404,6 +404,8 @@ final class AnteTranslator {
             onChange?()
         case "UserInput":
             let text = v as? String ?? jsonText(v)
+            // A line for the agent alone (the sandbox changed) is no message of the user's.
+            if text.hasPrefix(UserText.context), UserText.content(text).first?.str("text") == "" { return }
             counter += 1
             var data: J = ["source": ["kind": "user"], "id": "u\(Int(time))\(counter)", "content": UserText.content(text)]
             if let p = parent { data["turnId"] = p }
@@ -478,7 +480,11 @@ final class AnteTranslator {
                 default: break
                 }
             }
-            if live { onToolEnd?(raw, args, ok) }
+            // Ante keeps no name for a command it moved to the background: the Jobs tab shows this one.
+            if let job = t.obj("result_json")?.obj("Background")?.str("proc_id"), !job.contains("/"), let cmd = args.str("description") ?? args.str("command") {
+                try? cmd.write(toFile: Jobs.dir + "/" + job + "/command.txt", atomically: true, encoding: .utf8)
+            }
+            if live { onToolEnd?(raw, text) }
         case "UsageUpdate":
             let u = (v as? J)?.obj("usage") ?? [:]
             for (k, x) in u { if let n = (x as? NSNumber)?.doubleValue { usage[k, default: 0] += n } }
@@ -550,6 +556,10 @@ enum UserText {
     /// The first line of a prompt sent in plan mode; the transcript leaves it out.
     static let planLine = "<mieru-mode plan/> Plan mode is on: investigate only. Do not create, change or delete files and do not run commands that change anything. Finish with a clear, numbered plan for the user to approve."
 
+    /// A line only the agent reads (where a comment on a document belongs); the transcript leaves it out.
+    static let context = "<mieru-context>"
+    static func hidden(_ t: String) -> String { context + t.replacingOccurrences(of: "\n", with: " ") + "</mieru-context>" }
+
     /// The text Ante receives: the message, then one line per attachment.
     static func compose(_ text: String, _ files: [(kind: String, path: String, name: String)]) -> String {
         var s = text
@@ -565,6 +575,7 @@ enum UserText {
     static func content(_ text: String) -> [J] {
         var text = text
         if text.hasPrefix("<mieru-mode") { text = text.components(separatedBy: "\n").dropFirst().joined(separator: "\n") }
+        if text.contains(context) { text = text.components(separatedBy: "\n").filter { !$0.hasPrefix(context) }.joined(separator: "\n") }
         guard text.contains(open) else { return [["type": "text", "text": text]] }
         var blocks: [J] = []
         var lines: [String] = []

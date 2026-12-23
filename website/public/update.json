@@ -1,24 +1,24 @@
 {
   "schemaVersion": 1,
   "latest": {
-    "version": "1.5.0-preview.0.5",
-    "notes": "Mieru 1.5.0 Preview 0.5: Mieru Slides: minta presentasi, lalu sunting di samping obrolan. Bentuk, gambar, tabel, grafik, catatan pembicara, komentar yang dikerjakan agen, presentasi layar penuh dengan jendela catatan, dan ekspor ke PowerPoint, PDF, PNG atau HTML; Edit pesan langsung di gelembungnya, dengan Cancel dan Send; Obrolan panjang terbuka lebih cepat dan digulir lebih mulus: giliran lama dimuat saat Anda menggulir ke atas, dan judul tidak lagi tertulis New Session saat obrolan dimuat; Browser agen bisa mengarahkan kursor, menyeret, mengklik posisi, memilih file dan menjawab dialog. File HTML dan Markdown terbuka dalam bentuk jadi, sumbernya satu klik saja, dan alamat localhost berfungsi; Gambar kotak di pratinjau PDF, Word atau PowerPoint untuk mengomentari gambar atau area; Tempel gambar dengan ⌘V, dan klik kanan teks terpilih untuk mengutipnya atau bertanya di side chat; Diperbaiki: jendela yang membesar sendiri, header di layar penuh, pembatas panel yang sulit diseret, giliran yang dihentikan tampil sebagai error, pemberitahuan update yang menjeda pekerjaan, dan pesan yang hilang bila plugin atau pengaturan berubah tepat setelah dikirim; Halaman donasi kini punya pilihan nominal.",
-    "releasedAt": "2026-12-22T20:42:28Z",
+    "version": "1.5.0-preview.0.6",
+    "notes": "Mieru 1.5.0 Preview 0.6: Spreadsheet kini editor penuh: rumus yang dihitung ulang, format angka, garis tepi, sel gabungan, baris dan kolom, urutkan, filter, bekukan, grafik, banyak sheet, cari dan ganti, serta ekspor ke Excel, CSV atau PDF; File Word bisa disunting: gaya, daftar, tabel, gambar, tautan, cari dan ganti, serta ekspor ke PDF, Word, HTML, Markdown atau teks. Bagian yang tidak dikenal editor tetap utuh di filenya; Alat PDF: sorotan, catatan, teks, bentuk, coretan, gambar dan tanda tangan, formulir, pencarian, serta halaman yang bisa dipindah, diputar, disisipkan, dihapus dan diekstrak; Dokumen, slide, gambar, video dan audio terbuka di tab sendiri di samping Files dan Browser, bukan lagi di dalam Browser; Gambar bisa di-zoom, dan panah berpindah ke gambar sebelum dan sesudahnya di sesi yang sama; Tiap sesi punya panel sampingnya sendiri: tab, halaman web, dan terbuka atau tertutupnya panel; Dokumen panjang terbuka lebih cepat: yang dimuat dan digambar dulu hanya yang tampak di layar; Diperbaiki: aplikasi tertutup sendiri saat satu item tercatat dua kali, jendela memanjang saat banyak file dilampirkan, Full Access tidak berlaku pada percobaan pertama, tautan dari halaman lokal ke dokumen lokal, gambar animasi di slide yang tidak mulai ulang, persetujuan yang tertinggal setelah Stop, dan komentar slide yang terkirim sebagai teks teknis.",
+    "releasedAt": "2026-12-23T06:10:40Z",
     "minMacOS": "10.15",
     "downloads": {
-      "macos-universal": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.5-macos.dmg",
-      "macos-arm64": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.5-macos-arm64.dmg",
-      "macos-x64": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.5-macos-x64.dmg"
+      "macos-universal": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.6-macos.dmg",
+      "macos-arm64": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.6-macos-arm64.dmg",
+      "macos-x64": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.6-macos-x64.dmg"
     },
     "sha256": {
-      "macos-universal": "9922537b78b0c82bc93c91fd95e90e4e6ae922354d1654b81818c950c921031b",
-      "macos-arm64": "7cc34f7abd9595377b1e27ea63679a754933950cea1b88a9182745ddaaad88de",
-      "macos-x64": "a4098698f00519d7a0563cf7d78775d257e00dc903dc80a779bca08409ecd74e"
+      "macos-universal": "a221a4db6746c3a0e984b65ab52be8689d8bfbc8846b2aa08ab7bc5b253cb9fe",
+      "macos-arm64": "d7230721bc606d472e0800634420ef9f3e7ada22af0e029634ad2c5f9fd11076",
+      "macos-x64": "4e80a290910263a51c31dadf46e5a38552f7bb04624a0557984febdecc958e5a"
     },
     "size": {
-      "macos-universal": 41435584,
-      "macos-arm64": 19261690,
-      "macos-x64": 21370473
+      "macos-universal": 42087377,
+      "macos-arm64": 19538075,
+      "macos-x64": 21675365
     }
   }
 }

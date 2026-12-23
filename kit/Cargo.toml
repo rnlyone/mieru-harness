@@ -8,14 +8,15 @@ publish = false
 
 [dependencies]
 calamine = { version = "0.26", features = ["dates"] }
-rust_xlsxwriter = "0.79"
-csv = "1.3"
 pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["alloc"] }
 zip = { version = "~2.2", default-features = false, features = ["deflate"] }
 quick-xml = "0.31"
+
+[dev-dependencies]
+rust_xlsxwriter = "0.79"
 
 [profile.release]
 opt-level = "s"

@@ -70,9 +70,10 @@ enum Sandbox {
         if v == workspace { allowed.insert(real(root), at: 0) }
         let rules = allowed.map { "(subpath \(q($0)))" }.joined(separator: " ")
         // Commands may not hand files to other apps (Excel, Preview…): what the agent makes shows in Mieru.
-        let text = "(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write* \(rules) (literal \"/dev/null\"))\n"
-            + "(deny process-exec (literal \"/usr/bin/open\") (literal \"/usr/bin/qlmanage\"))\n"
+        // The sandbox's own files are in the temporary folder: no command may rewrite them.
         let dir = (NSTemporaryDirectory() as NSString).appendingPathComponent("mieru-sandbox")
+        let text = "(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write* \(rules) (literal \"/dev/null\"))\n(deny file-write* (subpath \(q(real(dir)))))\n"
+            + "(deny process-exec (literal \"/usr/bin/open\") (literal \"/usr/bin/qlmanage\"))\n"
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         // A name that stays the same across launches for the same folder (hashValue does not).
         let key = real(root).utf8.reduce(UInt64(5381)) { ($0 &* 33) ^ UInt64($1) }
@@ -82,10 +83,16 @@ enum Sandbox {
         return path
     }
 
-    /// The value for ANTE_BASH: each command runs as `sandbox-exec -f profile /bin/bash -c "command"`.
-    static func bashWrapper(_ v: String, root: String) -> String? {
-        guard FileManager.default.isExecutableFile(atPath: "/usr/bin/sandbox-exec"), let p = profile(v, root: root), !p.contains(" ") else { return nil }
-        return "/usr/bin/sandbox-exec -f \(p) /bin/bash -c"
+    /// The value for ANTE_BASH: a one-line script of the session's own, which runs each command as
+    /// `sandbox-exec -f profile /bin/bash -c "command"`. It is read again for every command, so
+    /// writing it anew changes the sandbox of a running Ante from the next command on.
+    @discardableResult
+    static func shell(_ v: String, root: String, session: String) -> String? {
+        let path = (NSTemporaryDirectory() as NSString).appendingPathComponent("mieru-sandbox/\(session).sh")
+        guard FileManager.default.isExecutableFile(atPath: "/usr/bin/sandbox-exec"), !path.contains(" "), let p = profile(v == full ? workspace : v, root: root) else { return nil }
+        let line = (v == full ? "exec /bin/bash -c \"$1\"" : "exec /usr/bin/sandbox-exec -f '\(p)' /bin/bash -c \"$1\"") + "\n"
+        guard (try? line.write(toFile: path, atomically: true, encoding: .utf8)) != nil else { return nil }
+        return "/bin/sh \(path)"
     }
 
     /// Whether the sandbox lets a file tool write `path` (absolute, or relative to the root).
@@ -102,7 +109,7 @@ enum Sandbox {
             let d = canonical(dir)
             return target == d || target.hasPrefix(d.hasSuffix("/") ? d : d + "/")
         }
-        return inside(root) || scratchDirs().contains(where: inside)
+        return !inside(NSTemporaryDirectory() + "mieru-sandbox") && (inside(root) || scratchDirs().contains(where: inside))
     }
 }
 

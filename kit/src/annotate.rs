@@ -167,17 +167,6 @@ fn pptx_place(slides: &[String], n: &Note) -> String {
 
 // -- sheets ----------------------------------------------------------------------------
 
-fn column(mut c: usize) -> String {
-    let mut s = String::new();
-    c += 1;
-    while c > 0 {
-        let r = (c - 1) % 26;
-        s.insert(0, (b'A' + r as u8) as char);
-        c = (c - 1) / 26;
-    }
-    s
-}
-
 /// Every non-empty cell as (Sheet!A1, text).
 fn sheet_cells(path: &Path) -> Vec<(String, String)> {
     let Ok(mut book) = open_workbook_auto(path) else { return vec![] };
@@ -192,7 +181,7 @@ fn sheet_cells(path: &Path) -> Vec<(String, String)> {
                     Data::String(s) => s.clone(),
                     other => other.to_string(),
                 };
-                out.push((format!("{}!{}{}", name, column(c0 as usize + c), r0 as usize + r + 1), t));
+                out.push((format!("{}!{}{}", name, crate::sheet::column(c0 as usize + c), r0 as usize + r + 1), t));
             }
             if out.len() > 200_000 {
                 return out;
@@ -266,7 +255,7 @@ mod tests {
     fn finds_quotes_across_line_breaks() {
         assert!(contains("The quick brown\nfox jumps", "quick brown fox"));
         assert!(!contains("abc", ""));
-        assert_eq!(column(0), "A");
-        assert_eq!(column(27), "AB");
+        assert_eq!(crate::sheet::column(0), "A");
+        assert_eq!(crate::sheet::column(27), "AB");
     }
 }

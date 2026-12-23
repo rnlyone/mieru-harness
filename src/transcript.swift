@@ -306,7 +306,9 @@ final class TranscriptView: NSView {
     }
 
     func show(_ items: [Item], hasMore: Bool, loadEarlier: (() -> Void)?) {
-        let items = TranscriptView.grouped(items)
+        // Two items with one id would share a row, and a stack view throws on a view added twice.
+        var seen = Set<String>()
+        let items = TranscriptView.grouped(items).filter { seen.insert($0.id).inserted }
         let follow = isAtEnd
         let firstBefore = order.first(where: { rows[$0] != nil })
         let oldTop = firstBefore.flatMap { rows[$0]?.frame.minY }
@@ -505,6 +507,8 @@ final class RowView: NSView {
 
     /// error, stopped, live or done, for the summary's icon.
     private static let fileThumbs: NSCache<NSString, NSImage> = { let c = NSCache<NSString, NSImage>(); c.countLimit = 60; return c }()
+    /// Arguments of a tool that name the file it is about.
+    static let pathKeys = ["path", "file_path", "filePath", "output", "outputPath", "out", "destination", "target"]
     static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "bmp", "tiff"]
 
     /// The last three pictures the steps made: images in tool results, and image files
@@ -513,8 +517,8 @@ final class RowView: NSView {
         var out: [(image: NSImage, path: String?)] = []
         var seen = Set<String>()
         for s in steps where s.kind == .tool {
-            for a in s.attachments { if let img = AttachmentThumb.load(a) { out.append((img, nil)) } }
-            for key in ["path", "file_path", "filePath", "output", "outputPath", "out", "destination", "target"] {
+            for a in s.attachments { if let img = AttachmentThumb.load(a) { out.append((img, AttachmentThumb.path(a))) } }
+            for key in pathKeys {
                 guard let raw = s.args[key] as? String, imageExtensions.contains((raw as NSString).pathExtension.lowercased()) else { continue }
                 let abs = resolve?((raw as NSString).expandingTildeInPath) ?? raw
                 guard !seen.contains(abs), let attrs = try? FileManager.default.attributesOfItem(atPath: abs),
@@ -548,7 +552,7 @@ final class RowView: NSView {
         let line = StepHeader(title: title, expanded: expanded, live: live, since: since,
                               thumbs: shots.map { $0.image }, onThumb: { [weak self] i in
             guard shots.indices.contains(i) else { return }
-            ImageViewer.show(shots[i].image, title: shots[i].path.map { ($0 as NSString).lastPathComponent } ?? "Step image", in: self?.window)
+            ImageViewer.show(shots[i].image, path: shots[i].path, title: "Step image", in: self?.window)
         }) { [weak self] in self?.toggle() }
         let stack = vstack([line], spacing: 8)
         line.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
@@ -731,15 +735,17 @@ final class RowView: NSView {
                             open: { [weak self] p in self?.owner?.onOpenPath?(p) })
         }
         let grid = vstack([], spacing: 8)
+        // ponytail: decided when the row is made; a panel dragged wider later keeps one column until the chat is opened again.
+        let across = (owner?.bounds.width ?? 0) < 640 ? 1 : 2
         var i = 0
         while i < cards.count {
-            let pair = Array(cards[i..<min(i + 2, cards.count)])
-            let row = NSStackView(views: pair.count == 1 ? pair + [NSView()] : pair)
+            let pair = Array(cards[i..<min(i + across, cards.count)])
+            let row = NSStackView(views: across == 2 && pair.count == 1 ? pair + [NSView()] : pair)
             row.orientation = .horizontal
             row.distribution = .fillEqually
             row.spacing = 8
             addFull(row, to: grid)
-            i += 2
+            i += across
         }
         pin(grid, in: self)
     }
@@ -1109,7 +1115,7 @@ final class AttachmentThumb: NSView {
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
         guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-        if let img = AttachmentThumb.load(attachment) { ImageViewer.show(img, title: attachment.str("name") ?? "Image", in: window); return }
+        if let img = AttachmentThumb.load(attachment) { ImageViewer.show(img, path: AttachmentThumb.path(attachment), title: attachment.str("name") ?? "Image", in: window); return }
         if let p = AttachmentThumb.path(attachment), let open = onOpenPath { open(p) }
     }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
@@ -1166,10 +1172,16 @@ final class DeliverableCard: NSView {
         layer?.cornerRadius = 12
         layer?.cornerCurve = .continuous
         layer?.borderWidth = 1
-        let name = (path as NSString).lastPathComponent
         let exists = FileManager.default.fileExists(atPath: path)
-        let icon = NSImageView(image: exists ? NSWorkspace.shared.icon(forFile: path) : fileIcon(name, isDir: false))
-        icon.image?.size = NSSize(width: 32, height: 32)
+        // Slides are a presentation to the user, not a JSON file.
+        var name = (path as NSString).lastPathComponent, description = description
+        if deck, case .success(let d) = Deck.read(URL(fileURLWithPath: path)) {
+            let n = d.objs("slides").count
+            name = d.str("title").flatMap { $0.isEmpty ? nil : $0 } ?? Deck.name(URL(fileURLWithPath: path))
+            description = "Mieru Slides, \(n) slide\(n == 1 ? "" : "s")"
+        }
+        let icon = NSImageView(image: deck ? symbol("play.rectangle", "Slides", size: 22) : exists ? NSWorkspace.shared.icon(forFile: path) : fileIcon(name, isDir: false))
+        if !deck { icon.image?.size = NSSize(width: 32, height: 32) }
         icon.widthAnchor.constraint(equalToConstant: 32).isActive = true
         icon.heightAnchor.constraint(equalToConstant: 32).isActive = true
         let title = makeLabel(name, size: 13, weight: .medium)
@@ -1199,11 +1211,34 @@ final class DeliverableCard: NSView {
     }
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    private var deck: Bool { path.lowercased().hasSuffix(".deck.json") }
+
+    private func exportDeck(_ kind: String) {
+        let file = URL(fileURLWithPath: path)
+        guard case .success(let d) = Deck.read(file) else { return showError("The slides could not be read.", in: window) }
+        let p = NSSavePanel()
+        p.nameFieldStringValue = Deck.name(file) + "." + kind
+        p.directoryURL = file.deletingLastPathComponent()
+        let go: (NSApplication.ModalResponse) -> Void = { [weak self] r in
+            guard r == .OK, let out = p.url else { return }
+            DeckBridge.shared.write(kind: kind, d, file, slide: 0, to: out) { e in
+                if let e = e { showError(e, in: self?.window) } else { NSWorkspace.shared.activateFileViewerSelecting([out]) }
+            }
+        }
+        if let w = window { p.beginSheetModal(for: w, completionHandler: go) } else { go(p.runModal()) }
+    }
+
     private func actionsMenu(_ exists: Bool) -> NSMenu {
         let p = path
-        let items: [NSMenuItem?] = [
+        let items: [NSMenuItem?] = (deck ? [
+            ClosureMenuItem("Open", symbol: "eye") { [weak self] in self?.open(p) },
+            ClosureMenuItem("Present", symbol: "play.rectangle") { [weak self] in self?.open("present:" + p) },
+            ClosureMenuItem("Export as PDF…") { [weak self] in self?.exportDeck("pdf") },
+            ClosureMenuItem("Export as PowerPoint…") { [weak self] in self?.exportDeck("pptx") },
+        ] : [
             ClosureMenuItem("Preview", symbol: "eye") { [weak self] in self?.open(p) },
             ClosureMenuItem("Open with Default App", symbol: "arrow.up.forward.app") { NSWorkspace.shared.open(URL(fileURLWithPath: p)) },
+        ]) + [
             ClosureMenuItem("Show in Finder", symbol: "folder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)]) },
             nil,
             ClosureMenuItem("Download", symbol: "arrow.down.to.line") { [weak self] in self?.download() },
@@ -1354,101 +1389,4 @@ final class TableBlockView: NSView {
         }
     }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); colorize() }
-}
-
-/// A picture over the whole window, as in Claude: the window dims behind it, and a click
-/// anywhere but the picture, or Esc, puts it away.
-enum ImageViewer {
-    static func show(_ image: NSImage, title: String, in window: NSWindow? = nil) {
-        guard let w = window ?? NSApp.keyWindow ?? NSApp.mainWindow, let host = w.contentView else { return }
-        host.subviews.compactMap { $0 as? Lightbox }.forEach { $0.close(animated: false) }
-        let box = Lightbox(image: image, title: title)
-        box.frame = host.bounds
-        box.autoresizingMask = [.width, .height]
-        host.addSubview(box)
-        box.open()
-    }
-
-    /// An image file, when it is one: shown in the lightbox.
-    @discardableResult
-    static func show(path: String, in window: NSWindow? = nil) -> Bool {
-        guard RowView.imageExtensions.contains((path as NSString).pathExtension.lowercased()) || (path as NSString).pathExtension.lowercased() == "svg",
-              let img = NSImage(contentsOfFile: path) else { return false }
-        show(img, title: (path as NSString).lastPathComponent, in: window)
-        return true
-    }
-}
-
-final class Lightbox: NSView {
-    private let imageView = NSImageView()
-    private let caption: NSTextField
-    private let image: NSImage
-
-    init(image: NSImage, title: String) {
-        self.image = image
-        caption = makeLabel(title, size: 12, weight: .medium, color: NSColor.white.withAlphaComponent(0.85))
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.72).cgColor
-        imageView.image = image
-        imageView.imageScaling = .scaleProportionallyUpOrDown
-        imageView.animates = true
-        imageView.wantsLayer = true
-        imageView.layer?.cornerRadius = 6
-        imageView.layer?.masksToBounds = true
-        imageView.layer?.shadowOpacity = 0
-        addSubview(imageView)
-        caption.alignment = .center
-        caption.lineBreakMode = .byTruncatingMiddle
-        addSubview(caption)
-        setAccessibilityElement(true)
-        setAccessibilityRole(.image)
-        setAccessibilityLabel(title + ". Press Escape to close.")
-    }
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    override func layout() {
-        super.layout()
-        let room = bounds.insetBy(dx: max(40, bounds.width * 0.06), dy: max(48, bounds.height * 0.07))
-        let size = image.size
-        // Small pictures stay their own size; large ones fit the window.
-        let scale = min(1, room.width / max(size.width, 1), room.height / max(size.height, 1))
-        let w = (size.width * scale).rounded(), h = (size.height * scale).rounded()
-        imageView.frame = NSRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2 + 10, width: w, height: h)
-        caption.frame = NSRect(x: 40, y: max(12, imageView.frame.minY - 30), width: bounds.width - 80, height: 18)
-    }
-
-    func open() {
-        window?.makeFirstResponder(self)
-        alphaValue = 0
-        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = reduce ? 0 : 0.16
-            animator().alphaValue = 1
-        }
-    }
-
-    func close(animated: Bool = true) {
-        guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { removeFromSuperview(); return }
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.14
-            animator().alphaValue = 0
-        }, completionHandler: { [weak self] in self?.removeFromSuperview() })
-    }
-
-    override var acceptsFirstResponder: Bool { true }
-    override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 || event.keyCode == 49 { close() } else { super.keyDown(with: event) }
-    }
-    override func cancelOperation(_ sender: Any?) { close() }
-    // Everything under the dimmed layer is out of reach while it shows.
-    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
-    override func mouseDown(with event: NSEvent) {}
-    override func mouseUp(with event: NSEvent) {
-        let p = convert(event.locationInWindow, from: nil)
-        if !imageView.frame.contains(p) { close() }
-    }
-    override func rightMouseDown(with event: NSEvent) {}
-    override func scrollWheel(with event: NSEvent) {}
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
 }

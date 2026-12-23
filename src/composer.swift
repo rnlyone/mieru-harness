@@ -92,9 +92,12 @@ final class ComposerView: NSView {
     let access = NSPopUpButton(frame: .zero, pullsDown: false)
     let sandbox = NSPopUpButton(frame: .zero, pullsDown: false)
     let model = NSPopUpButton(frame: .zero, pullsDown: true)
-    private let chips = hstack([], spacing: 6)
+    /// What is attached, three to a row: a long row would not get narrower with the column.
+    private let chips = vstack([], spacing: 6)
     /// Text quoted from the conversation, sent above the message as a Markdown quote.
-    private(set) var quotes: [String] = []
+    private var quotes: [Quote] = []
+    /// A quote, or a comment made on a document: where it is, what it is about, what to do.
+    private struct Quote { var title = "Quote"; let shown: String; let sent: String; var context: String? }
     private let quoteStack = vstack([], spacing: 4)
     private let suggestionCard = FillView(Theme.solid, radius: 12, border: Theme.hairline)
     private let suggestionStack = vstack([], spacing: 0)
@@ -107,7 +110,8 @@ final class ComposerView: NSView {
     private(set) var attachments: [Attachment] = []
 
     var running = false { didSet { refreshSend() } }
-    var onSend: ((String, [Attachment]) -> Void)?
+    /// The message, its attachments, and notes only the agent reads.
+    var onSend: ((String, [Attachment], [String]) -> Void)?
     var onStop: (() -> Void)?
     var onUpload: ((URL, @escaping (String?) -> Void) -> Void)?
     var suggest: ((String, Int, @escaping ([Suggestion]) -> Void) -> Void)?
@@ -216,10 +220,10 @@ final class ComposerView: NSView {
         guard !value.isEmpty || !attachments.isEmpty || !quotes.isEmpty else { return }
         guard !attachments.contains(where: { $0.uploading }) else { NSSound.beep(); return }
         if !quotes.isEmpty {
-            let quoted = quotes.map { q in q.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n") }.joined(separator: "\n\n")
+            let quoted = quotes.map { $0.sent }.joined(separator: "\n\n")
             value = value.isEmpty ? quoted : quoted + "\n\n" + value
         }
-        onSend?(value, attachments)
+        onSend?(value, attachments, quotes.compactMap { $0.context })
         text.string = ""
         attachments = []
         quotes = []
@@ -237,8 +241,19 @@ final class ComposerView: NSView {
     /// Quotes a part of the conversation: shown above the box, like "Reply to" in a chat app.
     func quote(_ s: String) {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty, !quotes.contains(t) else { return }
-        quotes.append(t)
+        guard !t.isEmpty, !quotes.contains(where: { $0.shown == t }) else { return }
+        quotes.append(Quote(shown: t, sent: ComposerView.quoted(t)))
+        refreshQuotes()
+        window?.makeFirstResponder(text)
+    }
+    private static func quoted(_ t: String) -> String { t.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n") }
+
+    /// A comment made on a document: a card above the box, sent with the message.
+    func comment(_ c: DocComment) {
+        let about = c.quote.trimmingCharacters(in: .whitespacesAndNewlines), place = [c.place, "“\(c.name)”"].filter { !$0.isEmpty }.joined(separator: " of ")
+        quotes.append(Quote(title: place, shown: about.isEmpty ? c.text : c.text + "\n“" + about.replacingOccurrences(of: "\n", with: " ") + "”",
+                            sent: ComposerView.quoted(place + (about.isEmpty ? "" : ":\n" + about)) + "\n\n" + c.text,
+                            context: "File: \(c.file.path). \(c.place). \(c.context)"))
         refreshQuotes()
         window?.makeFirstResponder(text)
     }
@@ -249,21 +264,23 @@ final class ComposerView: NSView {
             let card = FillView(Theme.fillStrong, radius: 8)
             let accent = FillView(Theme.inkSoft, radius: 1.5)
             accent.widthAnchor.constraint(equalToConstant: 3).isActive = true
-            let icon = NSImageView(image: symbol("arrowshape.turn.up.left", "Quote", size: 11))
+            let icon = NSImageView(image: symbol(q.context == nil ? "arrowshape.turn.up.left" : "text.bubble", q.title, size: 11))
             icon.contentTintColor = Theme.inkSoft
-            let title = makeLabel("Quote", size: 11, weight: .semibold, color: Theme.inkSoft)
-            let body = makeLabel(q, size: 12, color: Theme.ink)
+            let title = makeLabel(q.title, size: 11, weight: .semibold, color: Theme.inkSoft)
+            let body = makeLabel(q.shown, size: 12, color: Theme.ink)
             body.maximumNumberOfLines = 3
             body.lineBreakMode = .byTruncatingTail
             body.cell?.truncatesLastVisibleLine = true
             body.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            body.toolTip = q
+            body.toolTip = q.shown
+            title.lineBreakMode = .byTruncatingMiddle
+            title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             let remove = ActionButton("", symbol: "xmark", size: 9) { [weak self] in
                 guard let self = self, i < self.quotes.count else { return }
                 self.quotes.remove(at: i)
                 self.refreshQuotes()
             }
-            remove.toolTip = "Remove quote"
+            remove.toolTip = q.context == nil ? "Remove quote" : "Remove comment"
             let words = vstack([hstack([icon, title], spacing: 4), body], spacing: 2)
             let row = hstack([accent, words, NSView(), remove], spacing: 8)
             row.alignment = .top
@@ -318,6 +335,7 @@ final class ComposerView: NSView {
         chips.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (i, a) in attachments.enumerated() {
             let chip = FillView(Theme.fillStrong, radius: 8, border: Theme.hairline)
+            chip.translatesAutoresizingMaskIntoConstraints = false
             let icon = NSImageView(image: a.image.flatMap { NSImage(data: $0) } ?? symbol("doc", "file", size: 12))
             icon.imageScaling = .scaleProportionallyUpOrDown
             icon.widthAnchor.constraint(equalToConstant: 18).isActive = true
@@ -331,7 +349,8 @@ final class ComposerView: NSView {
             }
             remove.toolTip = "Remove \(a.name)"
             pin(hstack([icon, name, remove], spacing: 4), in: chip, NSEdgeInsets(top: 3, left: 6, bottom: 3, right: 6))
-            chips.addArrangedSubview(chip)
+            if i % 3 == 0 { chips.addArrangedSubview(hstack([], spacing: 6)) }
+            (chips.arrangedSubviews.last as? NSStackView)?.addArrangedSubview(chip)
         }
         chips.isHidden = attachments.isEmpty
         refreshSend()

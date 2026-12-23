@@ -155,6 +155,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let r = main?.right, r.hasDocuments else { return .terminateNow }
+        Documents.settle(r.unsaved, in: main.window) { ok in
+            guard ok else { return sender.reply(toApplicationShouldTerminate: false) }
+            // Slides save by themselves; a change made just now needs a moment.
+            r.flush()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { sender.reply(toApplicationShouldTerminate: true) }
+        }
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         api?.close()
         backend?.shutdown()
@@ -313,6 +324,9 @@ if let i = CommandLine.arguments.firstIndex(of: "--backend-test") {
     let rest = Array(CommandLine.arguments.dropFirst(i + 1))
     runBackendTest(rest)
 }
+
+if let i = CommandLine.arguments.firstIndex(of: "--doc-test"), CommandLine.arguments.indices.contains(i + 1) { runDocTest(CommandLine.arguments[i + 1]) }
+if CommandLine.arguments.contains("--window-test") { runWindowTest() }
 
 // `--deck-export <deck> <out.pdf|png|html|pptx>`: writes a deck in another format, for checks.
 if let i = CommandLine.arguments.firstIndex(of: "--deck-export"), CommandLine.arguments.indices.contains(i + 2) {

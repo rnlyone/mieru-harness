@@ -10,36 +10,38 @@ use std::path::Path;
 use quick_xml::events::Event;
 use serde_json::{json, Map, Value};
 
-type Zip = zip::ZipArchive<File>;
+pub(crate) type Zip = zip::ZipArchive<File>;
 
 // -- a small XML tree ------------------------------------------------------------------------
 
 #[derive(Default, Debug)]
-struct Node {
-    name: String, // without its prefix: "sp", "off", "t"
-    attrs: Vec<(String, String)>,
-    kids: Vec<Node>,
-    text: String,
+pub(crate) struct Node {
+    pub name: String, // without its prefix: "sp", "off", "t"
+    pub attrs: Vec<(String, String)>,
+    pub kids: Vec<Node>,
+    pub text: String,
+    /// Where it stands in the source, for copying it as it is.
+    pub span: (usize, usize),
 }
 
 impl Node {
-    fn get(&self, name: &str) -> Option<&Node> {
+    pub fn get(&self, name: &str) -> Option<&Node> {
         self.kids.iter().find(|k| k.name == name)
     }
     /// A child by path: "spPr/xfrm/off".
-    fn at(&self, path: &str) -> Option<&Node> {
+    pub fn at(&self, path: &str) -> Option<&Node> {
         path.split('/').try_fold(self, |n, p| n.get(p))
     }
-    fn attr(&self, name: &str) -> Option<&str> {
+    pub fn attr(&self, name: &str) -> Option<&str> {
         self.attrs.iter().find(|a| a.0 == name).map(|a| a.1.as_str())
     }
-    fn num(&self, name: &str) -> f64 {
+    pub fn num(&self, name: &str) -> f64 {
         self.attr(name).and_then(|v| v.parse().ok()).unwrap_or(0.0)
     }
-    fn find(&self, name: &str) -> Option<&Node> {
+    pub fn find(&self, name: &str) -> Option<&Node> {
         self.kids.iter().find_map(|k| if k.name == name { Some(k) } else { k.find(name) })
     }
-    fn all<'a>(&'a self, name: &str, out: &mut Vec<&'a Node>) {
+    pub fn all<'a>(&'a self, name: &str, out: &mut Vec<&'a Node>) {
         for k in &self.kids {
             if k.name == name {
                 out.push(k);
@@ -50,7 +52,7 @@ impl Node {
     }
 }
 
-fn parse(xml: &str) -> Node {
+pub(crate) fn parse(xml: &str) -> Node {
     fn node(e: &quick_xml::events::BytesStart) -> Node {
         Node {
             name: String::from_utf8_lossy(e.local_name().as_ref()).into(),
@@ -65,13 +67,17 @@ fn parse(xml: &str) -> Node {
     let mut r = quick_xml::Reader::from_str(xml);
     let mut stack = vec![Node::default()];
     loop {
-        match r.read_event() {
+        let from = r.buffer_position();
+        let event = r.read_event();
+        let to = r.buffer_position();
+        match event {
             // A file nested this deep is not a document; stop rather than run out of stack.
-            Ok(Event::Start(e)) if stack.len() < 200 => stack.push(node(&e)),
-            Ok(Event::Empty(e)) => stack.last_mut().unwrap().kids.push(node(&e)),
+            Ok(Event::Start(e)) if stack.len() < 200 => stack.push(Node { span: (from, to), ..node(&e) }),
+            Ok(Event::Empty(e)) => stack.last_mut().unwrap().kids.push(Node { span: (from, to), ..node(&e) }),
             Ok(Event::Text(t)) => stack.last_mut().unwrap().text.push_str(&t.unescape().unwrap_or_default()),
             Ok(Event::End(_)) if stack.len() > 1 => {
-                let n = stack.pop().unwrap();
+                let mut n = stack.pop().unwrap();
+                n.span.1 = to;
                 stack.last_mut().unwrap().kids.push(n);
             }
             Ok(Event::Eof) | Err(_) | Ok(Event::Start(_)) => break,
@@ -85,7 +91,7 @@ fn parse(xml: &str) -> Node {
     stack.pop().unwrap()
 }
 
-fn read(z: &mut Zip, name: &str) -> Option<Node> {
+pub(crate) fn read(z: &mut Zip, name: &str) -> Option<Node> {
     let mut s = String::new();
     z.by_name(name).ok()?.take(64 << 20).read_to_string(&mut s).ok()?;
     Some(parse(&s))
@@ -104,7 +110,7 @@ fn join(dir: &str, target: &str) -> String {
 }
 
 /// A part's relationships: id → (type's last word, full path).
-fn rels(z: &mut Zip, part: &str) -> HashMap<String, (String, String)> {
+pub(crate) fn rels(z: &mut Zip, part: &str) -> HashMap<String, (String, String)> {
     let (dir, file) = part.rsplit_once('/').unwrap_or(("", part));
     let Some(n) = read(z, &format!("{dir}/_rels/{file}.rels")) else { return HashMap::new() };
     let mut l = vec![];
@@ -118,7 +124,7 @@ fn rels(z: &mut Zip, part: &str) -> HashMap<String, (String, String)> {
         .collect()
 }
 
-fn of_kind(r: &HashMap<String, (String, String)>, kind: &str) -> Option<String> {
+pub(crate) fn of_kind(r: &HashMap<String, (String, String)>, kind: &str) -> Option<String> {
     r.values().find(|v| v.0 == kind).map(|v| v.1.clone())
 }
 
@@ -440,7 +446,7 @@ const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relatio
 const GROUP: &str = r#"<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>"#;
 const CLRMAP: &str = r#"bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink""#;
 
-fn esc(s: &str) -> String {
+pub(crate) fn esc(s: &str) -> String {
     let clean: String = s.chars().filter(|c| *c >= ' ' || *c == '\t').collect();
     quick_xml::escape::escape(&clean).to_string()
 }

@@ -946,6 +946,11 @@ final class SessionHost {
     private(set) var access: String
     /// Where the agent may write: read-only, workspace-write or danger-full-access.
     private(set) var sandbox: String
+    /// The sandbox to go back to when this turn ends: Full Access was allowed for the turn only.
+    private var afterTurn: String?
+    /// Whether this turn already asked for that.
+    private var offered = false
+    private let shellId = ULID.make()
     /// The agent preset: which built-in plugins it has.
     private(set) var preset: String
     private var model: (provider: String, model: String, effort: String?)?
@@ -1173,8 +1178,9 @@ final class SessionHost {
         translator.onTodos = { [weak self] todos in self?.set("todos", todos) }
         translator.beforeTurnEnd = { [weak self] in self?.presentFallback() }
         translator.onTurnEnd = { [weak self] reason in self?.turnEnded(reason) }
-        translator.onToolEnd = { [weak self] name, _, _ in
+        translator.onToolEnd = { [weak self] name, text in
             if name.hasPrefix("mcp__mieru__schedule") { self?.backend.schedules.reload() }
+            if name == "Bash", text.contains("Operation not permitted") || text.contains("EPERM") { self?.offerFullAccess() }
         }
         translator.onContextReport = { [weak self] r in
             guard let self = self else { return }
@@ -1261,7 +1267,7 @@ final class SessionHost {
         }
         SessionHost.ensureFileRules()
         var extra: [String: String] = [:]
-        if let w = Sandbox.bashWrapper(sandbox, root: cwd) { extra["ANTE_BASH"] = w }
+        if let w = Sandbox.shell(sandbox, root: cwd, session: shellId) { extra["ANTE_BASH"] = w }
         try e.start(cwd: cwd, extra: extra)
         engine = e
         return e
@@ -1304,7 +1310,7 @@ final class SessionHost {
         case Sandbox.readOnly:
             return "\n\nSandbox: Read Only. You can read files and run commands, but nothing can write files; do not try to work around it. Say what you would change instead."
         case Sandbox.workspace:
-            return "\n\nSandbox: Workspace Write. Commands and file tools can write only inside \(root) and temporary folders; writes elsewhere fail or need the user's approval."
+            return "\n\nSandbox: Workspace Write. Commands and file tools can write only inside \(root) and temporary folders; writes elsewhere fail or need the user's approval. When a command fails with 'Operation not permitted', Mieru asks the user to allow it: say what you need to write and why, and do not look for a way around the sandbox."
         default: return ""
         }
     }
@@ -1473,6 +1479,7 @@ final class SessionHost {
             }
             switch b.str("type") {
             case "text": text.append(b.str("text") ?? "")
+            case "context": text.append(UserText.hidden(b.str("text") ?? ""))
             case "image":
                 guard let d = b.str("data").flatMap({ Data(base64Encoded: $0) }) else { continue }
                 let name = (b.str("name") ?? "image.png").replacingOccurrences(of: "/", with: "_")
@@ -1566,15 +1573,21 @@ final class SessionHost {
         backend.refreshMeta(id)
         set("sessionStats", ["turns": turns, "toolCalls": translator.toolCalls] as J)
         if pendingModel { applyModel() }
+        offered = false
+        if let v = afterTurn { afterTurn = nil; applySandbox(v); notice("The sandbox is back to \(Sandbox.title(v)).", error: false) }
+        var next: String?
         if planMode && reason.str("kind") == "completed" && !translator.lastReply.isEmpty {
             askPlanApproval(translator.lastReply)
         } else if !queue.isEmpty, reason.str("kind") == "completed" {
-            let next = queue.removeFirst()
+            next = queue.removeFirst().str("text") ?? ""
             publishQueue()
-            run(next.str("text") ?? "")
         }
-        if reloadPending { DispatchQueue.main.async { [weak self] in self?.reloadExtensions(added: []) } }
-        else { scheduleIdleStop() }
+        // What waited for the turn's end (a preset, a plugin) is in place before the next message.
+        guard reloadPending else { if let t = next { run(t) } else { scheduleIdleStop() }; return }
+        DispatchQueue.main.async { [weak self] in
+            self?.reloadExtensions(added: [])
+            if let t = next { self?.run(t) }
+        }
     }
 
     /// Skills or MCP servers changed on disk (Plugins, or the agent itself installed one):
@@ -1792,14 +1805,36 @@ final class SessionHost {
         if engine != nil && ready { send(["UpdateSession": ["permission_mode": anteMode] as J]) }
     }
 
-    /// The sandbox is fixed when Ante starts (it wraps every command), so a change restarts
-    /// the process between turns; the next message resumes the session in the new sandbox.
+    /// A new sandbox holds from the next command on, also in the middle of a turn; Ante restarts
+    /// between turns because its instructions name the sandbox.
     func setSandbox(_ v: String) {
-        guard v != sandbox else { return }
-        sandbox = v
+        guard v != sandbox || afterTurn != nil else { return }
+        afterTurn = nil
         backend.setOption(id, "sandbox", v)
-        set("permissions", ["currentValue": v] as J)
+        applySandbox(v)
         restartBetweenTurns()
+    }
+
+    private func applySandbox(_ v: String) {
+        sandbox = v
+        set("permissions", ["currentValue": v] as J)
+        guard engine != nil else { return }
+        Sandbox.shell(v, root: cwd, session: shellId)
+        if ready { send(["UpdateSession": ["permission_mode": anteMode] as J]) }
+        if running { send(["Steer": UserText.hidden("The user changed the sandbox to \(Sandbox.title(v)). It holds from the next command on: try again what it stopped.")]) }
+    }
+
+    /// The sandbox stopped a command: offers Full Access until this turn ends, once per turn.
+    private func offerFullAccess() {
+        guard running, !offered, sandbox == Sandbox.workspace else { return }
+        offered = true
+        _ = backend.ask("approval/request", agent: id, request: ["toolName": "full_access", "callId": "sandbox_" + ULID.make(), "sessionId": id,
+                                                                "reason": "The sandbox stopped a command that writes outside \((cwd as NSString).abbreviatingWithTildeInPath). With Full Access, commands can change any file on this Mac. It ends with this turn."]) { [weak self] v in
+            guard let self = self, v as? String == "allowed-once", self.running, self.sandbox == Sandbox.workspace else { return }
+            self.afterTurn = self.sandbox
+            self.applySandbox(Sandbox.full)
+            self.notice("Full Access is on until this turn ends.", error: false)
+        }
     }
 
     func setPreset(_ v: String) {

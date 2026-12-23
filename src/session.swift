@@ -450,6 +450,8 @@ final class SessionModel {
                     out[i].status = "running"
                 }
             case "approval/asked":
+                // Ante pauses again for the same call when a waiting turn is stopped: one row.
+                if approvalIndex[d.str("id") ?? ""] != nil { continue }
                 var it = Item(id: "a" + (d.str("id") ?? "\(seq)"), kind: .approval, text: d.str("reason") ?? "", seq: seq)
                 it.name = d.str("toolName") ?? ""
                 it.status = "asked"
@@ -464,7 +466,12 @@ final class SessionModel {
             case "turn/end":
                 flushPresented()
                 let kind = d.at("reason.kind") as? String ?? "completed"
-                if ["cancelled", "interrupted", "aborted", "stopped"].contains(kind) { out.append(Item(id: "e\(seq)", kind: .notice, text: d.at("reason.message") as? String ?? "Stopped.", seq: seq)) }
+                // Nobody can answer what the turn was still asking.
+                for i in approvalIndex.values where out[i].status == "asked" { out[i].status = "cancelled" }
+                if ["cancelled", "interrupted", "aborted", "stopped"].contains(kind) {
+                    let why = d.at("reason.message") as? String ?? ""
+                    out.append(Item(id: "e\(seq)", kind: .notice, text: why.isEmpty || why == "turn cancelled" ? "Stopped." : why, seq: seq))
+                }
                 else if kind != "completed" {
                     let msg = (d.at("reason.error.message") as? String) ?? (d.at("reason.message") as? String) ?? kind
                     var it = Item(id: "e\(seq)", kind: .error, text: msg, seq: seq)

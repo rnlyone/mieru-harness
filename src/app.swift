@@ -5,9 +5,9 @@ import AppKit
 final class MainWindow: NSObject, NSWindowDelegate {
     let window: NSWindow
     private let sidebar = SidebarView()
-    private let transcript = TranscriptView()
+    let transcript = TranscriptView()
     private let trajectory = TrajectoryView()
-    private let composer = ComposerView()
+    let composer = ComposerView()
     let right = RightPanel()
     private let titleLabel = makeLabel("Mieru", size: 14, weight: .semibold)
     private let subtitle = makeLabel("", size: 11.5, color: Theme.inkSoft)
@@ -24,7 +24,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private let footerBranch = ActionButton("main", symbol: "arrow.triangle.branch", size: 11.5) {}
     private var contextPopover: NSPopover?
     private let contextView = ContextPopoverView()
-    private var rightPanel: GlassPanel!
+    private(set) var rightPanel: GlassPanel!
     private var sidePanel: SolidPanel!
     private var backdrop: NSView!
     // Side panels slide in and out: their widths stay put while the edge constraints
@@ -37,7 +37,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private(set) var sideShown = true
     private(set) var rightShown = true
     private let sideHandle = ResizeHandle()
-    private let rightHandle = ResizeHandle()
+    let rightHandle = ResizeHandle()
     static let mainMinWidth: CGFloat = 440
     /// Top gaps that leave room for the window buttons; smaller in full screen.
     /// Keeps the header clear of the window buttons when the sidebar is closed.
@@ -159,7 +159,9 @@ final class MainWindow: NSObject, NSWindowDelegate {
         AppearanceMode.apply()
         watchTitleDoubleClicks()
         let back = SeaBackdrop()
-        window.contentView = back
+        // The window alone sets the size of what is in it: tied by constraints, a column with no
+        // room left (a panel dragged wide) pushed the window wider than the screen.
+        window.contentView = WindowRoot(back)
         back.onDropFiles = { [weak self] urls in
             guard let self = self, self.api != nil else { return }
             urls.forEach { self.composer.attach($0) }
@@ -245,6 +247,10 @@ final class MainWindow: NSObject, NSWindowDelegate {
             let root = self.current().flatMap { self.workspaces?.workspace(of: $0)?.path } ?? self.model?.header.str("cwd") ?? NSHomeDirectory()
             return (root as NSString).appendingPathComponent(p)
         }
+        Pictures.inSession = { [weak self] in
+            guard let self = self, let m = self.model else { return [] }
+            return Pictures.of(m.items()) { self.transcript.resolvePath?($0) ?? $0 }
+        }
         transcript.onReport = { [weak self] it in self?.reportProblem(it) }
 
         // Footer and message box
@@ -289,7 +295,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         overlay.maximumNumberOfLines = 6
         main.addSubview(overlay)
 
-        composer.onSend = { [weak self] text, att in self?.send(text, att) }
+        composer.onSend = { [weak self] text, att, notes in self?.send(text, att, kept: notes.map { ["type": "context", "text": $0] }) }
         composer.text.recall = { [weak self] in self?.lastMessage() }
         composer.onStop = { [weak self] in self?.stop(nil) }
         composer.onUpload = { [weak self] url, done in self?.upload(url, done) }
@@ -311,7 +317,9 @@ final class MainWindow: NSObject, NSWindowDelegate {
         right.info.onJumpToSeq = { [weak self] seq in self?.transcript.scrollTo(seq: seq) }
         right.info.onOpenSession = { [weak self] id in self?.open(id) }
         right.onReveal = { [weak self] in if self?.rightShown == false { self?.toggleRight(nil) } }
-        right.onDraftAttachment = { [weak self] u in
+        DocView.onComment = { [weak self] c in self?.composer.comment(c) }
+        DocView.onOpen = { [weak self] f in self?.right.openDocument(f) }
+        DocView.onDraft = { [weak self] u in
             guard let self = self else { return }
             self.composer.attach(u)
             let base = u.lastPathComponent.components(separatedBy: " review ").first ?? "the file"
@@ -327,6 +335,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
             return self.current().flatMap { self.workspaces?.workspace(of: $0)?.path } ?? self.model?.header.str("cwd")
         }
 
+        right.folder = { [weak self] s in self?.folder(of: s) }
+
         // Sidebar
         sidebar.onSelect = { [weak self] id in self?.open(id) }
         sidebar.onNewSession = { [weak self] ws in self?.newSession(in: ws) }
@@ -337,6 +347,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
         let d = UserDefaults.standard
         rightShown = d.object(forKey: "rightPanel") as? Bool ?? true
+        right.opened = rightShown
         sideShown = d.object(forKey: "sidePanel") as? Bool ?? true
         let rw = CGFloat(d.object(forKey: "rightPanelWidth") as? Double ?? 340)
         let sw = CGFloat(d.object(forKey: "sidePanelWidth") as? Double ?? 260)
@@ -383,7 +394,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
             { let c = back.bottomAnchor.constraint(equalTo: side.bottomAnchor); sideBottom = c; return c }(),
             rightBottom,
             main.leadingAnchor.constraint(equalTo: side.trailingAnchor, constant: e),
-            main.trailingAnchor.constraint(equalTo: rightPanel.leadingAnchor, constant: -e),
+            // Content that will not get narrower runs under the panel instead of moving it.
+            { let c = main.trailingAnchor.constraint(equalTo: rightPanel.leadingAnchor, constant: -e); c.priority = NSLayoutConstraint.Priority(999); return c }(),
             sideHandle.centerXAnchor.constraint(equalTo: side.trailingAnchor, constant: e / 2),
             sideHandle.topAnchor.constraint(equalTo: side.topAnchor),
             sideHandle.bottomAnchor.constraint(equalTo: side.bottomAnchor, constant: -12),
@@ -507,8 +519,6 @@ final class MainWindow: NSObject, NSWindowDelegate {
         }
         loadCatalogs()
         checkKey()
-        DeckBridge.shared.onComment = { [weak self] text in self?.send(text, []) }
-        DeckBridge.shared.onOpen = { [weak self] f in self?.right.show(.browser); self?.right.browser.openLocal(f) }
         // A new install gets ~/Documents/Mieru Workspace; an existing list is left alone.
         withWorkspace { _ in }
         if let last = UserDefaults.standard.string(forKey: "lastSession") { open(last) } else { newSession(in: nil) }
@@ -587,8 +597,6 @@ final class MainWindow: NSObject, NSWindowDelegate {
         currentId = id
         if wasDraft {
             applyDraftLayout()
-            if rightBeforeDraft == true && !rightShown { setPanels(side: sideShown, right: true, opening: .right) }
-            rightBeforeDraft = nil
         }
         UserDefaults.standard.set(id, forKey: "lastSession")
         transcript.clear()
@@ -622,6 +630,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
         workspacePicker.isHidden = true
         subtitle.isHidden = false
         right.bind(api: api, session: id, projections: projections)
+        // Open or closed, as this session had it; where there is no room for both, the sidebar stays.
+        if right.opened != rightShown { setPanels(side: sideShown, right: right.opened, opening: .side, remember: false) }
         loadFeedback()
         refreshHeader()
         refreshControls()
@@ -639,8 +649,6 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private let presetChip = NSButton()
     private var footerDocked: NSLayoutConstraint!
     private var composerCentered: NSLayoutConstraint!
-    /// The side panel is put away for a new session and comes back with the next one opened.
-    private var rightBeforeDraft: Bool?
 
     private func buildNewSessionHero(in main: NSView) {
         let mark = NSImageView()
@@ -759,7 +767,6 @@ final class MainWindow: NSObject, NSWindowDelegate {
         sidebar.select(nil)
         right.bind(api: api, session: nil, projections: projections)
         if rightShown {
-            if rightBeforeDraft == nil { rightBeforeDraft = true }
             setPanels(side: sideShown, right: false, opening: .right, remember: false)
         }
         refreshWorkspacePicker()
@@ -906,7 +913,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
         // runs through the first one, and names any others, which the agent loads as well.
         if !text.hasPrefix("/"), !attachments.contains(where: { $0.image != nil }),
            let skill = MainWindow.firstSkill(in: text, among: Set((current().flatMap { commands[$0] } ?? []).filter { $0["skill"] as? Bool == true }.compactMap { $0.str("name") })) {
-            ensureSession { [weak self] _ in self?.runCommand("/\(skill) \(text)", receipts: attachments.compactMap { $0.receipt }) }
+            let notes = kept.filter { $0.str("type") == "context" }.map { "\n" + UserText.hidden($0.str("text") ?? "") }.joined()
+            ensureSession { [weak self] _ in self?.runCommand("/\(skill) \(text)\(notes)", receipts: attachments.compactMap { $0.receipt }) }
             return
         }
         // Slash commands run directly.
@@ -929,7 +937,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
             }
             content += kept
             if !self.composer.running || cut != nil {
-                self.showPending(text, content.filter { $0.str("type") != "text" }.map { var b = $0; b["block"] = b["type"]; return b }, replacing: cut)
+                self.showPending(text, content.filter { !["text", "context"].contains($0.str("type")) }.map { var b = $0; b["block"] = b["type"]; return b }, replacing: cut)
             }
             let req: J = ["requestId": UUID().uuidString.lowercased(), "sessionId": id, "mode": "queue", "content": content,
                           "clientTimeZone": TimeZone.current.identifier]
@@ -1620,7 +1628,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     private func approvalCard(_ session: String, _ index: Int, _ req: J) -> NSView {
         let tool = req.str("toolName") ?? "tool"
-        var views: [NSView] = [makeLabel("Allow \(humanize(tool.replacingOccurrences(of: "_", with: " ")))?", size: 14, weight: .semibold)]
+        var views: [NSView] = [makeLabel(tool == "full_access" ? "Allow Full Access for this turn?" : "Allow \(humanize(tool.replacingOccurrences(of: "_", with: " ")))?", size: 14, weight: .semibold)]
         let reason = (req.obj("displayReason")?.str("en")) ?? req.str("reason")
         if let r = reason, !r.isEmpty { views.append(selectable(plain(r, size: 12.5, color: Theme.inkSoft))) }
         if let cid = req.str("callId"), let it = model?.items().first(where: { $0.kind == .tool && $0.id == "c" + cid }) {
@@ -1633,7 +1641,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         if tool == "exit_plan_mode", let plan = (projections?.get(session, "plan") as? J)?.obj("pending"), let text = plan.str("plan") ?? plan.str("text") {
             for b in Markdown.blocks(text) { if case .text(let t) = b { views.append(selectable(t)) } }
         }
-        let allow = pushButton(tool == "exit_plan_mode" ? "Approve Plan" : "Allow Once", primary: true) { [weak self] in self?.answerApproval(session, index, "allowed-once") }
+        let allow = pushButton(tool == "exit_plan_mode" ? "Approve Plan" : tool == "full_access" ? "Allow This Turn" : "Allow Once", primary: true) { [weak self] in self?.answerApproval(session, index, "allowed-once") }
         let reject = pushButton("Reject") { [weak self] in self?.answerApproval(session, index, "rejected") }
         reject.keyEquivalent = "\u{1b}"
         views.append(hstack([allow, reject, makeLabel("Return allows, Esc rejects", size: 11, color: Theme.inkSoft)], spacing: 8))
@@ -2055,6 +2063,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         if remember {
             UserDefaults.standard.set(side, forKey: "sidePanel")
             UserDefaults.standard.set(right, forKey: "rightPanel")
+            self.right.opened = right
         }
         let moving = changes.filter { $0.show != $0.was }
         guard !moving.isEmpty else { return }
@@ -2085,7 +2094,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         })
     }
 
-    private func resizePanel(side: Bool, by dx: CGFloat) {
+    func resizePanel(side: Bool, by dx: CGFloat) {
         let c = side ? sideWidth! : rightWidth!
         let room = mainWidth(side: sideShown, right: rightShown) - MainWindow.mainMinWidth
         let delta = side ? dx : -dx
@@ -2139,25 +2148,30 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     /// The folder a session works in.
     func folder(of session: String) -> String? { workspaces?.workspace(of: session)?.path }
+    func shows(_ session: String) -> Bool { current() == session }
 
     private func openPath(_ path: String) {
         var p = path
         let reveal = p.hasPrefix("reveal:")
         if reveal { p = String(p.dropFirst(7)) }
+        let present = p.hasPrefix("present:")
+        if present { p = String(p.dropFirst(8)) }
         if p.hasPrefix("file://") { p = URL(string: p)?.path ?? p }
         if p.contains("://") { if let u = URL(string: p) { NSWorkspace.shared.open(u) }; return }
         let root = current().flatMap { workspaces?.workspace(of: $0)?.path } ?? model?.header.str("cwd")
         let abs = p.hasPrefix("/") ? p : ((root ?? NSHomeDirectory()) as NSString).appendingPathComponent(p)
         if reveal { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: abs)]); return }
+        if present { right.openDocument(URL(fileURLWithPath: abs)); (right.document as? WebDoc)?.present(); return }
         // Pictures open over the window, as in Claude.
-        if ImageViewer.show(path: abs, in: window) { return }
-        // Inside the workspace: the side panel. Elsewhere, what the Browser shows opens in a tab
-        // there; only other kinds go to their own app.
+        if Pictures.isPicture(abs), FileManager.default.fileExists(atPath: abs) { ImageViewer.show(path: abs, in: window); return }
+        // Documents, and all in the workspace: a tab of the side panel. Elsewhere, what the
+        // Browser shows opens there; only other kinds go to their own app.
         let ext = (abs as NSString).pathExtension.lowercased()
         if let r = root, abs.hasPrefix(r + "/") {
             if !rightShown { toggleRight(nil) }
             right.preview(String(abs.dropFirst(r.count + 1)))
-        } else if FileManager.default.fileExists(atPath: abs), LocalViewer.inBrowser(abs) || LocalViewer.word.contains(ext) || ["pdf", "svg", "txt", "json"].contains(ext) {
+        } else if FileManager.default.fileExists(atPath: abs), Documents.isDocument(abs) { right.openDocument(URL(fileURLWithPath: abs))
+        } else if FileManager.default.fileExists(atPath: abs), LocalViewer.inBrowser(abs) || ["txt", "json"].contains(ext) {
             if !rightShown { toggleRight(nil) }
             right.show(.browser)
             right.browser.openLocal(URL(fileURLWithPath: abs))
@@ -2191,7 +2205,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         if let deck = paths.first(where: { $0.lowercased().hasSuffix(".deck.json") }) { if !rightShown { toggleRight(nil) }; right.preview(deck); return }
         let rank = ["md", "pdf", "html", "htm", "xlsx", "csv", "docx", "pptx", "png", "jpg", "jpeg", "svg", "mp4", "mov"]
         guard let pick = paths.min(by: { (rank.firstIndex(of: ($0 as NSString).pathExtension.lowercased()) ?? 99) < (rank.firstIndex(of: ($1 as NSString).pathExtension.lowercased()) ?? 99) }) else { return }
-        if LocalViewer.inBrowser(pick) || root.map({ pick.hasPrefix($0 + "/") }) == true {
+        if LocalViewer.inBrowser(pick) || Documents.isDocument(pick) || root.map({ pick.hasPrefix($0 + "/") }) == true {
             if !rightShown { toggleRight(nil) }
             right.preview(root.map { pick.hasPrefix($0 + "/") ? String(pick.dropFirst($0.count + 1)) : pick } ?? pick)
         }
@@ -2203,6 +2217,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
     @objc func openSideChat(_ sender: Any?) { openSideChat(asking: nil) }
 
     func demoAnnotate(_ file: String) {
+        // A picture opens as from the chat: over the window.
+        if Pictures.isPicture(file), ProcessInfo.processInfo.environment["MIERU_DEMO_TAB"] == nil { return openPath(file) }
         if !rightShown { toggleRight(nil) }
         right.preview(file)
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.right.demoAnnotate() }
@@ -2210,6 +2226,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     func demoSelection() {
         composer.quote("The cache keeps the parsed history, so the second open reads only what was added.")
+        composer.comment(DocComment(file: URL(fileURLWithPath: "/launch/talk.deck.json"), title: "Kyoto Tea Map", place: "Slide 2", quote: "Shops by district", text: "Sort the bars from high to low."))
         transcript.demoSelection()
     }
 
@@ -2226,7 +2243,12 @@ final class MainWindow: NSObject, NSWindowDelegate {
         if let d = draft { chat.draft(d) }
     }
 
-    func windowWillClose(_ notification: Notification) {}
+    /// Closing the window quits: documents with unsaved changes are asked about first.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard !right.unsaved.isEmpty else { return true }
+        NSApp.terminate(nil)
+        return false
+    }
 
     // In full screen the toolbar would sit over the content as an opaque strip, and the
     // window buttons are gone: drop the toolbar and close the gap left for the buttons.

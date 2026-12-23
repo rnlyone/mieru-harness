@@ -114,7 +114,7 @@ enum BrowserAgentSocket {
                                   "x": says(num, "Or: a point of the visible page, as in browser_screenshot"), "y": num]
 
     static let tools: [J] = [
-        tool("browser_open", "Open a web page, or a file of this session's folder (HTML, PDF, Word, PowerPoint, spreadsheets, Markdown, pictures), in Mieru's Browser panel, where the user watches. Use it to look things up, check a site or a local dev server, or carry out a procedure on the web for the user. Returns the page's text and its interactive elements, each with a ref number for browser_click and browser_type.",
+        tool("browser_open", "Open a web page, or a file of this session's folder (HTML, PDF, Word, PowerPoint, Mieru Slides, spreadsheets, Markdown, pictures), in Mieru's side panel, where the user watches. Documents open in a tab of their own and answer with their text. Use it to look things up, check a site or a local dev server, or carry out a procedure on the web for the user. Returns the page's text and its interactive elements, each with a ref number for browser_click and browser_type.",
              ["url": says(str, "Address or file path, e.g. https://example.com, localhost:3000 or docs/report.pdf")], required: ["url"]),
         tool("browser_read", "Read the page shown in the Browser panel (your tab, or the tab the user has open): its title, address, text and interactive elements with ref numbers. Long pages come in parts, PDFs by page.",
              ["offset": says(int, "Start the text at this character"), "page": says(int, "For a PDF: start at this page")]),
@@ -164,10 +164,19 @@ final class BrowserAgent {
         if Date() < stoppedUntil {
             return done(["error": "The user stopped you from using the browser. Ask them before you use it again."])
         }
-        let b = w.right.browser
+        let session = req.str("session") ?? "", b = w.right.browser(of: session)
         let a = req.obj("args") ?? [:]
         let tool = req.str("tool") ?? ""
-        if tool == "browser_open" || b.agentWeb() == nil { w.right.show(.browser) }
+        if let done = document(tool, a, session: session, w, done) { return done() }
+        if ["browser_open", "browser_back", "browser_tabs"].contains(tool) || b.agentWeb() == nil { w.right.showBrowser(of: session) }
+        // A link to a document opens it in a tab of its own: what the agent does next is about that.
+        let before = w.right.document?.url
+        let answer = done
+        let done: (J) -> Void = { [weak self] r in
+            guard let self = self, w.shows(session), let f = w.right.document?.url, f != before, r["text"] != nil else { return answer(r) }
+            self.reading[session] = f
+            answer(["text": "That opened \(f.lastPathComponent) in a document tab. browser_read reads it; browser_back returns to the page."])
+        }
         b.agentActive()
         // A page with a dialog open runs no scripts: anything that asks it would wait with it.
         if let d = b.dialog, !["browser_open", "browser_read", "browser_tabs"].contains(tool) {
@@ -186,7 +195,7 @@ final class BrowserAgent {
         switch tool {
         case "browser_open":
             let text = (a.str("url") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let root = w.folder(of: req.str("session") ?? "")
+            let root = w.folder(of: session)
             if let file = BrowserAgent.localFile(text, root: root) {
                 guard BrowserAgent.mayShow(file, root: root) else {
                     return done(["error": "That file is outside this session's folder. Ask the user to open it in the Browser panel, then use browser_read."])
@@ -194,8 +203,7 @@ final class BrowserAgent {
                 return b.agentOpen(file) { page(nil) }
             }
             // "report.pdf", "docs/x.html": a file that isn't there, not a server of that name.
-            let ext = (text as NSString).pathExtension.lowercased()
-            if !text.contains(":"), !text.hasPrefix("www."), LocalViewer.inBrowser(text) || LocalViewer.word.contains(ext) || ext == "pdf",
+            if !text.contains(":"), !text.hasPrefix("www."), LocalViewer.inBrowser(text) || Documents.isDocument(text),
                !text.contains("/") || !text.prefix(while: { $0 != "/" }).contains(".") {
                 return done(["error": "There is no file \(text) in this session's folder."])
             }
@@ -220,6 +228,56 @@ final class BrowserAgent {
         case "browser_tabs": done(["text": b.agentTabs(pick: a.int("select"))])
         case "browser_back": b.agentBack { page(nil) }
         default: done(["error": "Unknown browser tool \(tool)."])
+        }
+    }
+
+    /// The document each session's agent has open; none once it is on a web page again.
+    private var reading: [String: URL] = [:]
+
+    /// Documents have tabs of their own, without a page to click in: opening one shows it to the
+    /// user and answers with its text. nil when the call is about a web page.
+    private func document(_ tool: String, _ a: J, session: String, _ w: MainWindow, _ done: @escaping (J) -> Void) -> (() -> Void)? {
+        let root = w.folder(of: session)
+        func read(_ f: URL) {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let r = Documents.text(f, page: a.int("page") ?? 1)
+                DispatchQueue.main.async { switch r { case .success(let t): done(["text": t]); case .failure(let e): done(["error": e.message]) } }
+            }
+        }
+        if tool == "browser_open" {
+            reading[session] = nil
+            guard let f = BrowserAgent.localFile((a.str("url") ?? "").trimmingCharacters(in: .whitespacesAndNewlines), root: root), Documents.isDocument(f.path) else { return nil }
+            guard BrowserAgent.mayShow(f, root: root) else { return { done(["error": "That file is outside this session's folder. Ask the user to open it in Mieru, then use browser_read."]) } }
+            reading[session] = f
+            // Another session is on screen: its tabs are left alone.
+            if w.shows(session) { w.right.openDocument(f) }
+            return { read(f) }
+        }
+        // Without a page or document of its own, the one the user has in front.
+        if tool == "browser_read", reading[session] == nil, w.right.browser(of: session).agentWeb() == nil, w.shows(session), let d = w.right.document { reading[session] = d.url }
+        guard let f = reading[session] else { return nil }
+        switch tool {
+        case "browser_read": return { read(f) }
+        // Back from a document is the page it was opened from, which has not moved.
+        case "browser_back" where w.right.browser(of: session).agentWeb() != nil:
+            reading[session] = nil
+            w.right.showBrowser(of: session)
+            return { self.handle(["tool": "browser_read", "session": session], done) }
+        case "browser_tabs", "browser_back": reading[session] = nil; return nil
+        case "browser_screenshot":
+            guard w.shows(session) else { return { done(["error": "The user is in another session now, so the document is not on screen. Use browser_read."]) } }
+            w.right.openDocument(f)
+            // A moment for a tab that was just made to draw its pages.
+            return { DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                guard let d = w.right.document, d.url == f else { return done(["error": "The document is not on screen."]) }
+                d.picture { i in
+                    guard let i = i, let p = i.png(i.size) else { return done(["error": "The document could not be pictured."]) }
+                    let dir = mieruDataDir() + "/shots", path = dir + "/document-\(Int(Date().timeIntervalSince1970)).png"
+                    try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+                    done((try? p.write(to: URL(fileURLWithPath: path))) == nil ? ["error": "The picture could not be saved."] : ["text": "Saved to \(path) (\(Int(i.size.width))×\(Int(i.size.height)))."])
+                }
+            } }
+        default: return { done(["error": "\(f.lastPathComponent) is open as a document, not a web page: there is nothing to click or type in. To change it, edit the file; the user's tab reloads it."]) }
         }
     }
 

@@ -262,6 +262,22 @@ func textArea(_ text: NSAttributedString, editable: Bool = false) -> (NSScrollVi
     return (scroll, tv)
 }
 
+/// A window's content view that gives its one child the window's size and takes none from it.
+final class WindowRoot: NSView {
+    init(_ child: NSView) {
+        super.init(frame: NSRect(x: 0, y: 0, width: 1280, height: 820))
+        child.translatesAutoresizingMaskIntoConstraints = true
+        child.autoresizingMask = []
+        child.frame = bounds
+        addSubview(child)
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+    override func setFrameSize(_ s: NSSize) {
+        super.setFrameSize(s)
+        subviews.first?.frame = bounds
+    }
+}
+
 /// A thin vertical strip between panels: drag to resize, double-click to reset.
 final class ResizeHandle: NSView {
     static let sideMin: CGFloat = 200, sideMax: CGFloat = 440
@@ -270,7 +286,7 @@ final class ResizeHandle: NSView {
     var onEnd: (() -> Void)?
     var onReset: (() -> Void)?
     private var last: CGFloat = 0
-    private var hot = false { didSet { needsDisplay = true } }
+    private var hot = false { didSet { needsDisplay = true; hold() } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -281,13 +297,20 @@ final class ResizeHandle: NSView {
     }
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// The strip reaches into the title bar, where macOS drags the window by itself and, at a screen
+    /// edge, fills the screen with it: the window holds still while the pointer is on the strip.
+    override var mouseDownCanMoveWindow: Bool { false }
+    private var dragging = false { didSet { hold() } }
+    private func hold() { window?.isMovable = !(hot || dragging) }
+
     override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
     override func updateTrackingAreas() {
         trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
     }
     override func mouseEntered(with event: NSEvent) { hot = true }
     override func mouseExited(with event: NSEvent) { hot = false }
+    override func viewDidHide() { super.viewDidHide(); hot = false; dragging = false }
     /// The whole drag, from its first press to its release.
     func track(_ press: NSEvent) {
         mouseDown(with: press)
@@ -299,16 +322,16 @@ final class ResizeHandle: NSView {
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2 { onReset?(); return }
         last = event.locationInWindow.x
-        hot = true
+        dragging = true
     }
     override func mouseDragged(with event: NSEvent) {
         let x = event.locationInWindow.x
         onDrag?(x - last)
         last = x
     }
-    override func mouseUp(with event: NSEvent) { onEnd?() }
+    override func mouseUp(with event: NSEvent) { dragging = false; onEnd?() }
     override func draw(_ dirtyRect: NSRect) {
-        guard hot else { return }
+        guard hot || dragging else { return }
         Theme.inkSoft.withAlphaComponent(0.35).setFill()
         NSBezierPath(roundedRect: NSRect(x: bounds.midX - 1.5, y: bounds.midY - 18, width: 3, height: 36), xRadius: 1.5, yRadius: 1.5).fill()
     }

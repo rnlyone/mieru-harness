@@ -1,5 +1,44 @@
 [
   {
+    "version": "1.5.0-preview.0.6",
+    "date": "2026-12-23T06:10:40Z",
+    "size": 42087377,
+    "sha256": "a221a4db6746c3a0e984b65ab52be8689d8bfbc8846b2aa08ab7bc5b253cb9fe",
+    "dmg": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.6-macos.dmg",
+    "notes": {
+      "en": [
+        "Spreadsheets are now a full editor: formulas that recalculate, number formats, borders, merged cells, rows and columns, sort, filter, freeze, charts, several sheets, find and replace, and export to Excel, CSV or PDF.",
+        "Word files can be edited: styles, lists, tables, pictures, links, find and replace, and export to PDF, Word, HTML, Markdown or text. What the editor doesn't know stays in the file as it was.",
+        "PDF tools: highlight, notes, text, shapes, drawing, pictures and signatures, forms, search, and pages you can move, turn, insert, delete and extract.",
+        "Documents, slides, pictures, video and audio open in tabs of their own beside Files and Browser, not inside the Browser.",
+        "Pictures zoom, and arrows go to the one before and after in the same session.",
+        "Each session keeps its own side panel: tabs, web pages and whether it is open.",
+        "Long documents open sooner: only what is on screen is loaded and drawn first.",
+        "Fixed: the app quitting when an item was listed twice, the window stretching when many files were attached, Full Access not taking effect on the first try, links from local pages to local documents, animated pictures on slides not starting over, approvals left open after Stop, and slide comments sent as technical text."
+      ],
+      "id": [
+        "Spreadsheet kini editor penuh: rumus yang dihitung ulang, format angka, garis tepi, sel gabungan, baris dan kolom, urutkan, filter, bekukan, grafik, banyak sheet, cari dan ganti, serta ekspor ke Excel, CSV atau PDF.",
+        "File Word bisa disunting: gaya, daftar, tabel, gambar, tautan, cari dan ganti, serta ekspor ke PDF, Word, HTML, Markdown atau teks. Bagian yang tidak dikenal editor tetap utuh di filenya.",
+        "Alat PDF: sorotan, catatan, teks, bentuk, coretan, gambar dan tanda tangan, formulir, pencarian, serta halaman yang bisa dipindah, diputar, disisipkan, dihapus dan diekstrak.",
+        "Dokumen, slide, gambar, video dan audio terbuka di tab sendiri di samping Files dan Browser, bukan lagi di dalam Browser.",
+        "Gambar bisa di-zoom, dan panah berpindah ke gambar sebelum dan sesudahnya di sesi yang sama.",
+        "Tiap sesi punya panel sampingnya sendiri: tab, halaman web, dan terbuka atau tertutupnya panel.",
+        "Dokumen panjang terbuka lebih cepat: yang dimuat dan digambar dulu hanya yang tampak di layar.",
+        "Diperbaiki: aplikasi tertutup sendiri saat satu item tercatat dua kali, jendela memanjang saat banyak file dilampirkan, Full Access tidak berlaku pada percobaan pertama, tautan dari halaman lokal ke dokumen lokal, gambar animasi di slide yang tidak mulai ulang, persetujuan yang tertinggal setelah Stop, dan komentar slide yang terkirim sebagai teks teknis."
+      ],
+      "jp": [
+        "スプレッドシートが本格的なエディタに。再計算される数式、表示形式、罫線、セルの結合、行と列、並べ替え、フィルタ、固定、グラフ、複数シート、検索と置換、Excel・CSV・PDF への書き出しに対応。",
+        "Word ファイルを編集できます。スタイル、リスト、表、画像、リンク、検索と置換、PDF・Word・HTML・Markdown・テキストへの書き出しに対応。エディタが扱えない部分は元のまま残ります。",
+        "PDF ツール：ハイライト、メモ、テキスト、図形、手描き、画像と署名、フォーム、検索、ページの移動・回転・挿入・削除・抽出。",
+        "文書、スライド、画像、動画、音声は、Browser の中ではなく、Files や Browser と並ぶ専用のタブで開きます。",
+        "画像を拡大でき、矢印で同じセッションの前後の画像へ移動できます。",
+        "サイドパネルはセッションごとに保存されます。タブ、ウェブページ、開閉の状態が戻ります。",
+        "長い文書がより速く開きます。まず画面に見える部分だけを読み込んで描画します。",
+        "修正：同じ項目が二重に記録されるとアプリが終了する問題、多くのファイルを添付するとウインドウが伸びる問題、Full Access が初回に反映されない問題、ローカルページからローカル文書へのリンク、スライドのアニメーション画像が再開しない問題、停止後に残る承認、スライドのコメントが技術的な文面で送られる問題。"
+      ]
+    }
+  },
+  {
     "version": "1.5.0-preview.0.5",
     "date": "2026-12-22T20:42:28Z",
     "size": 41435584,

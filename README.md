@@ -56,8 +56,15 @@ After that, Mieru updates itself: **Mieru → Check for Updates…**.
   context window, with Compact Now.
 - **A right panel for the work itself.** Files, Terminal (a real PTY), Jobs, Info and
   Browser tabs. Markdown notes the agent writes open there *while they are written*, and
-  you can edit and save them. Spreadsheets (CSV, TSV, xlsx) open as editable grids, and
-  PDFs, images, Office files, video and audio preview in place.
+  you can edit and save them. Each session keeps its own tabs, pages and open panel.
+- **Documents in tabs of their own.** PDF, Word, spreadsheets, slides, pictures, video and
+  audio open beside Files and Browser. Spreadsheets: formulas that recalculate, formats,
+  borders, merged cells, rows and columns, sort, filter, freeze, charts, several sheets, find
+  and replace, and export to Excel, CSV or PDF. Word: styles, lists, tables, pictures, links,
+  find and replace, and export to PDF, HTML, Markdown or text; what the editor doesn't know
+  stays in the file as it was. PDF: highlight, notes, text, shapes, drawing, pictures and
+  signatures, forms, search, and pages you can move, turn, insert, delete and extract.
+  Pictures zoom, and arrows go through all those of the session.
 - **Mieru Slides.** Ask for a presentation and edit it beside the chat: text, shapes,
   pictures, tables, charts from a CSV, speaker notes and layouts. Comment on an element to
   have the agent change it, present full screen with a notes window, and export to
@@ -65,7 +72,7 @@ After that, Mieru updates itself: **Mieru → Check for Updates…**.
 - **A browser the agent can use.** It opens pages, clicks, hovers, drags, types and answers
   dialogs in the Browser tab while you watch, and Stop takes the page back.
 - **Comments on documents.** Select text or draw a box in a PDF, Word or PowerPoint
-  preview, and send the notes with your next message.
+  document. The comment waits in the message box as a card until you send it.
 - **Code blocks with Run in Terminal.** Shell blocks run in a terminal tab, and the output
   follows under the block.
 - **Skills and MCP servers.** Add them in **Plugins** or let the agent add them: they work
@@ -95,12 +102,15 @@ After that, Mieru updates itself: **Mieru → Check for Updates…**.
 
 ## What document previews can and cannot do
 
-Word and PowerPoint files are shown through a conversion, so they are for reading and
-commenting, not for judging the final layout. Word previews drop some table borders and
-number pages by height, not as Word does. PowerPoint previews show text, shapes, pictures,
-tables and bar, line and pie charts, but not animations or SmartArt. PDFs with a
-password must be unlocked elsewhere first, and scanned pages have no text to select: draw a
-box instead.
+The Word editor lays pages out by itself, so breaks can fall elsewhere than in Word. Headers,
+footers, notes, comments and tracked changes are shown and kept, but changed in Word. Older
+kinds (.doc, .rtf, .odt) open for reading, with a button that makes an editable copy.
+A workbook keeps what the editor doesn't know (pivot tables, macros, conditional formats);
+formulas it can't work out show Excel's last value and are worked out again in Excel. Old
+kinds (.xls, .xlsb, .ods) are saved as an .xlsx beside the file.
+PowerPoint files show text, shapes, pictures, tables and bar, line and pie charts, but not
+animations or SmartArt. The text already in a PDF can't be edited, only marked or commented
+on, and scanned pages have no text to select: draw a box instead.
 
 ## Where your data lives
 
@@ -176,8 +186,10 @@ is answered inside the app.
 | `src/composer.swift` | message box: attachments, `/` and `@`, access, mode, model |
 | `src/context.swift` | the context ring and its breakdown |
 | `src/transcript.swift` | transcript, message actions, tool cards, trajectory view |
-| `src/browser.swift`, `src/viewer.swift` | Browser tabs; local file, Markdown note and spreadsheet pages |
-| `src/kitlite.swift`, `kit/` | spreadsheets and Markdown: Swift fallback, Rust `mieru-kit` |
+| `src/docs.swift`, `src/pdf.swift`, `src/deck.swift` | document tabs: Word and sheets, PDF, Mieru Slides |
+| `src/picture.swift` | pictures: zoom and arrows, over the window and in a tab |
+| `src/browser.swift`, `src/viewer.swift` | Browser tabs; pages for Markdown notes and media |
+| `src/kitlite.swift`, `kit/` | Office files and Markdown: Rust `mieru-kit`; CSV and a Markdown fallback in Swift |
 | `src/settings.swift` | Settings and Plugins windows |
 | `src/panels.swift`, `src/term.swift` | Files, Terminal, Jobs, Info |
 | `src/glass.swift`, `src/ui.swift`, `src/hover.swift` | look, colours, Markdown, controls, tooltips |

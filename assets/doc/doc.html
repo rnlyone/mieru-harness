@@ -1,0 +1,494 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Document</title>
+<!-- Mieru Documents: one page that edits, reads full screen and prints a Word document.
+     BOOT (filled in by src/doc.swift) holds what mieru-kit read; what is saved goes back as a list
+     of blocks, where one that did not change is only its number (see kit/src/docx.rs). -->
+<style>
+:root{color-scheme:light dark;--ink:#14181f;--soft:#5b6472;--line:rgba(20,24,31,.12);--bg:#fff;--head:#f3f5f8;--desk:#e6e9ee;--sel:#2b6cb0;--fallback:"Helvetica Neue",Arial,sans-serif}
+@media (prefers-color-scheme:dark){:root{--ink:#eef1f5;--soft:#9aa3b0;--line:rgba(255,255,255,.13);--bg:#1c2027;--head:#252a33;--desk:#14171c;--sel:#6fa8dc}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:12.5px -apple-system,system-ui,sans-serif}
+button,select,input,textarea{font:inherit;color:inherit}
+button{border:1px solid transparent;background:none;border-radius:6px;padding:4px 8px;cursor:pointer;white-space:nowrap}
+button:hover{background:var(--line)}button:disabled{opacity:.4;cursor:default}button.on{background:var(--sel);color:#fff}
+:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
+#app{height:100%;display:grid;grid-template:auto auto minmax(0,1fr)/minmax(0,1fr);grid-template-areas:"bar" "find" "desk"}
+body.side #app{grid-template-columns:184px minmax(0,1fr);grid-template-areas:"bar bar" "find find" "outline desk"}
+#bar{grid-area:bar;display:flex;align-items:center;gap:2px;padding:5px 8px;background:var(--head);border-bottom:1px solid var(--line);flex-wrap:wrap}#bar>*{flex:none}
+#bar .gap{flex:1}#bar .sep{width:1px;height:18px;background:var(--line);margin:0 4px}
+#bar select,#bar input[type=number]{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:3px 5px;height:25px;max-width:118px}#bar input[type=number]{width:52px}
+#bar input[type=color]{width:24px;height:22px;padding:0;border:1px solid var(--line);border-radius:5px;background:none}
+#say{color:var(--soft);padding:0 6px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.go{background:var(--sel);color:#fff}.go:hover{background:var(--sel);filter:brightness(1.1)}
+#find{grid-area:find;display:none;gap:6px;align-items:center;padding:6px 10px;background:var(--head);border-bottom:1px solid var(--line);flex-wrap:wrap}body.finding #find{display:flex}
+#find input{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 7px;width:150px}
+#outline{grid-area:outline;display:none;overflow:auto;padding:8px;border-right:1px solid var(--line)}body.side #outline{display:block}
+#outline button{display:block;width:100%;text-align:left;overflow:hidden;text-overflow:ellipsis}#outline p{color:var(--soft);margin:6px 8px}
+#desk{grid-area:desk;overflow:auto;background:var(--desk);padding:18px 0 40px;position:relative}
+.paper{background:#fff;color:#000;color-scheme:light;margin:0 auto;box-shadow:0 2px 16px rgba(0,0,0,.16);position:relative}
+#body{outline:none;min-height:60pt;caret-color:#000}
+.txt{font-family:var(--fallback);font-size:10pt;line-height:1.2}
+.txt p{margin:0;white-space:pre-wrap;overflow-wrap:break-word;tab-size:36pt;min-height:1em}
+.txt p[data-label]::before{content:attr(data-label);display:inline-block;text-indent:0;min-width:var(--hang,18pt);padding-right:4pt;white-space:pre}
+.txt p[data-label][data-b]::before{font-weight:700}
+.txt table{border-collapse:collapse;max-width:100%}.txt td{vertical-align:top;padding:0 5.4pt}.txt td.vm{display:none}
+.txt img{max-width:100%;vertical-align:bottom}
+.txt .lnk{cursor:text}.txt [data-h]:not([class*=" r"]){color:#0563c1}
+.atom{border-radius:2px}.atom.box{display:inline-block;border:1px solid #bbb;padding:4pt 6pt;white-space:pre-wrap;text-indent:0;max-width:100%}
+.atom.what{display:inline-flex;align-items:center;justify-content:center;background:#f1f3f6;border:1px dashed #a9b1bd;color:#4b5563;font:11px system-ui;text-indent:0;max-width:100%}
+.atom.brk{display:block;border-top:1px dashed #9aa3b0;color:#6b7280;font:10px system-ui;text-align:center;margin:6px 0;user-select:none}
+.atom.mark{display:inline-block;width:0;height:1em;vertical-align:text-bottom}
+.atom.mark.has{width:auto;cursor:pointer;font:600 9px system-ui;padding:1px 5px;border-radius:8px;background:#ffe08a;color:#4a3500;text-indent:0;height:auto;vertical-align:super}
+#body .atom.pic{cursor:pointer}#body .atom.pic.sel img{outline:3px solid #2b6cb0}
+#body [contenteditable=false].lock:hover{outline:1px dashed #a9b1bd}
+.sect{border-top:1px dashed #9aa3b0;margin:8px 0;height:0}
+.around{position:absolute;left:0;right:0;opacity:.62}.notes{border-top:.5pt solid #888;margin-top:14pt;padding-top:4pt;font-size:.9em}
+.notes>div{display:flex;gap:5pt}
+::highlight(hit){background:#ffe08a}
+.pop{position:fixed;z-index:20;min-width:170px;max-height:80vh;overflow:auto;padding:5px;border-radius:10px;background:var(--bg);box-shadow:0 0 0 1px var(--line),0 10px 34px rgba(0,0,0,.3);display:flex;flex-direction:column}
+.pop button{text-align:left}.pop hr{width:100%;border:0;border-top:1px solid var(--line);margin:4px 0}.pop button:disabled{cursor:default}
+.pop textarea,.pop input[type=text]{width:260px;margin:4px;color:var(--ink);background:var(--head);border:1px solid var(--line);border-radius:5px;padding:4px 6px}.pop textarea{height:70px;resize:vertical}
+.pop p{margin:4px 8px;max-width:260px;color:var(--soft)}.pop p b{color:var(--ink);font-weight:500}
+.pick{display:grid;grid-template-columns:repeat(8,18px);gap:3px;padding:6px}.pick i{height:18px;border:1px solid var(--line);border-radius:3px;cursor:pointer}.pick i.on{background:var(--sel)}
+body.fixed .edit{display:none!important}
+.sheet{position:relative;overflow:hidden;background:#fff;color:#000}.sheet .inner{position:absolute;overflow:hidden}
+#show{position:fixed;inset:0;z-index:50;background:#1b1d21;display:none}#show.live{display:block}#show .sheet{position:absolute;transform-origin:0 0}
+#show .n{position:absolute;right:16px;bottom:12px;color:#fff;opacity:.6;font-size:13px}
+</style><style id="look"></style></head><body>
+<script>
+const BOOT = /*BOOT*/null;
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const make = (tag, props = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(props)) k in e ? e[k] = v : e.setAttribute(k, v); e.append(...kids.filter(k => k != null)); return e; };
+const post = m => { try { webkit.messageHandlers.mieruDoc.postMessage(JSON.stringify({ path: BOOT.path, ...m })); } catch (e) {} };
+const doc = BOOT.doc, P = doc.page, fixed = !!BOOT.fixed, EDIT = fixed ? 'false' : 'true';
+const src = {}, styles = Object.fromEntries(doc.styles.map((s, i) => [s.id, { ...s, i }])), byName = n => doc.styles.find(s => s.name.toLowerCase() === n || s.id.toLowerCase() === n.replace(/ /g, ''));
+const fileURL = p => 'file://' + p.split('/').map(encodeURIComponent).join('/');
+const say = t => { const s = $('#say'); if (s) s.textContent = s.title = t; };
+let dirty = false, edits = 0;
+
+// -- the document's own look ------------------------------------------------------------------
+$('#look').textContent = `.txt p{${doc.base}}` + doc.styles.map((s, i) => `.txt p.s${i}{${s.css}}`).join('') + doc.runs.map((c, i) => c ? `.txt .r${i}{${c}}` : '').join('');
+
+// -- drawing ----------------------------------------------------------------------------------
+function look(o) {   // what the user changed on a run, as CSS
+  let c = ''; if (!o) return c;
+  if ('b' in o) c += `font-weight:${o.b ? 700 : 400};`; if ('i' in o) c += `font-style:${o.i ? 'italic' : 'normal'};`;
+  if ('u' in o || 'st' in o) c += `text-decoration:${[o.u && 'underline', o.st && 'line-through'].filter(Boolean).join(' ') || 'none'};`;
+  if ('color' in o) c += o.color ? `color:#${o.color};` : 'color:inherit;'; if ('hl' in o) c += o.hl ? `background:#${o.hl};` : 'background:none;';
+  if (o.size) c += `font-size:${o.size}pt;`; if (o.font) c += `font-family:'${o.font}',var(--fallback);`;
+  if ('va' in o) c += o.va ? `vertical-align:${o.va === 'superscript' ? 'super' : 'sub'};font-size:.65em;` : 'vertical-align:baseline;';
+  return c;
+}
+const comments = Object.fromEntries((doc.comments || []).map(c => [c.id, c]));
+function atom(r) {
+  const a = make('span', { className: 'atom', contentEditable: 'false' }); if (r.x != null) a.dataset.x = r.x;
+  if (r.img) { a.className = 'atom pic'; if (r.x == null) a.dataset.img = r.img; const i = make('img', { alt: r.alt || '', src: fileURL(r.img), draggable: false }); i.loading = 'lazy'; i.decoding = 'async'; if (r.w) { i.style.width = r.w + 'px'; i.style.aspectRatio = r.w + '/' + r.h; a.dataset.w = r.w; a.dataset.h = r.h; } if (r.float) a.style.cssText = `float:${r.float};margin:0 8pt;`; a.append(i); }
+  else if (r.brk) { if (r.brk === 'page') { a.className = 'atom brk'; a.textContent = 'Page break'; a.dataset.brk = 'page'; } }
+  else if (r.note) a.append(make('sup', { textContent: r.note }));
+  else if (r.box != null) { a.className = 'atom box'; a.textContent = r.box; }
+  else if (r.what) { a.className = 'atom what'; a.textContent = r.what + ' (shown in Word)'; a.style.width = (r.w || 200) + 'px'; a.style.height = (r.h || 80) + 'px'; }
+  else if (r.c != null) { a.className = 'atom mark'; const c = comments[r.c]; if (c) { a.classList.add('has'); a.textContent = (c.by || 'Comment').split(' ')[0]; a.title = c.by + ': ' + c.text; a.dataset.c = r.c; } }
+  else if (r.text) { a.textContent = r.text; if (r.css) a.style.cssText = r.css; if (r.page) a.dataset.page = 1; }
+  else a.className = 'atom mark';
+  return a;
+}
+const lines = (t, into) => { t.split('\n').forEach((l, i) => { if (i) into.append(make('br')); if (l) into.append(l); }); return into; };
+function para(b) {
+  const p = make('p', { className: 's' + (styles[b.s]?.i ?? 'x') }); if (b.id != null) { p.dataset.id = b.id; src[b.id] = b; } p.dataset.s = b.s || doc.normal;
+  if (b.num) p.dataset.num = JSON.stringify(b.num); if (b.css) p.dataset.css = b.css; if (b.mark != null) p.dataset.mark = b.mark; if (b.pb) p.dataset.pb = 1;
+  const level = styles[b.s]?.level; if (level != null) { p.setAttribute('role', 'heading'); p.setAttribute('aria-level', level + 1); }
+  for (const r of b.runs || []) {
+    if (r.t == null) { const a = atom(r); if (r.h != null) { a.dataset.h = r.h; a.dataset.to = r.to || ''; } p.append(a); continue; }
+    const s = make('span', { className: 'r' + r.r }); s.dataset.r = r.r; if (r.h != null) { s.dataset.h = r.h; s.dataset.to = r.to || ''; s.title = (r.to || '') + '  (⌘-click to open)'; } p.append(lines(r.t, s));
+  }
+  if (b.locked) { p.contentEditable = 'false'; p.classList.add('lock'); p.title = 'Word builds this part. Update it there.'; }
+  if (b.sect) p.dataset.sect = 1;
+  return pad(p);
+}
+const pad = p => { const last = [...p.childNodes].pop(); let l = last; while (l && l.nodeType === 1 && !l.classList.contains('atom') && l.lastChild) l = l.lastChild; if (!l || l.nodeName === 'BR' || !p.textContent && !$('.atom', p)) p.append(make('br')); return p; };
+function table(b) {
+  const t = make('table', { style: b.css || '' }), total = (b.grid || []).reduce((a, w) => a + w, 0), body = make('tbody'); if (b.id != null) { t.dataset.id = b.id; src[b.id] = b; }
+  if (total) { t.append(make('colgroup', {}, ...b.grid.map(w => make('col', { style: `width:${w / total * 100}%` })))); if (!/width/.test(t.style.cssText.replace('max-width', ''))) t.style.width = total + 'pt'; }
+  t.dataset.grid = JSON.stringify(b.grid || []);
+  const above = {};   // cells merged downward: the first one spans the rest
+  for (const r of b.rows) {
+    if (!r.cells) { const x = make('tr', { hidden: true }); x.dataset.id = r.id; x.dataset.keep = 1; body.append(x); continue; }
+    const tr = make('tr'); if (r.id != null) { tr.dataset.id = r.id; src[r.id] = r; } let col = 0; if (r.raw) { tr.contentEditable = 'false'; tr.dataset.keep = 1; }
+    for (const c of r.cells) {
+      const td = make('td', { style: c.css || '' }, ...c.blocks.map(block)); if (c.id != null) { td.dataset.id = c.id; src[c.id] = c; } if (c.span) td.colSpan = c.span;
+      if (c.vm === 'restart') above[col] = td; else if (c.vm && above[col]) { above[col].rowSpan++; td.className = 'vm'; } else delete above[col];
+      if (c.vm || c.span) t.dataset.merged = 1; col += c.span || 1; tr.append(td);
+    }
+    body.append(tr);
+  }
+  t.append(body); return t;
+}
+function block(b) {
+  if (b.t === 'tbl') return table(b); if (b.t === 'p') return para(b);
+  const d = make('div', { className: 'raw lock', contentEditable: 'false' }, ...(b.blocks || []).map(block)); d.dataset.id = b.id; if (!d.childNodes.length) d.hidden = true; else d.title = 'Word keeps this part. Change it there.'; return d;
+}
+const NEW = { bullet: [['•', 'bullet'], ['◦', 'bullet'], ['▪', 'bullet']], number: [['%1.', 'decimal'], ['%2.', 'lowerLetter'], ['%3.', 'lowerRoman']] };
+function levels(id) {
+  if (!doc.nums[id] && /^new/.test(id)) { const k = NEW[/bullet/.test(id) ? 'bullet' : 'number']; doc.nums[id] = { abs: id, levels: Array.from({ length: 9 }, (_, i) => ({ fmt: k[i % 3][1], text: k[i % 3][0].replace(/\d/, i + 1), start: 1, css: `margin-left:${36 * (i + 1)}pt;text-indent:-18pt;` })) }; }
+  return doc.nums[id];
+}
+const roman = n => [[1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']].reduce((s, [v, t]) => { while (n >= v) { s += t; n -= v; } return s; }, '');
+const count = (n, f) => { const a = String.fromCharCode(97 + (n - 1) % 26).repeat(Math.ceil(n / 26)); return { lowerLetter: a, upperLetter: a.toUpperCase(), lowerRoman: roman(n), upperRoman: roman(n).toUpperCase(), decimalZero: String(n).padStart(2, '0') }[f] ?? String(n); };
+/// List numbers, and each paragraph's own spacing over its list's.
+function relabel(root = $('#body')) {
+  const at = {}, used = {};
+  for (const p of $$('p', root)) {
+    const n = p.dataset.num && JSON.parse(p.dataset.num), d = n && n[0] && levels(n[0]), l = d?.levels[n[1]]; let css = '';
+    if (l) {
+      const c = at[d.abs] = at[d.abs] || []; if (l.over && !used[n[0] + n[1]]) { used[n[0] + n[1]] = 1; c[n[1]] = null; } c[n[1]] = c[n[1]] == null ? l.start : c[n[1]] + 1; c.length = n[1] + 1;
+      const label = l.fmt === 'bullet' ? ({ '\uf0b7': '•', '\uf0a7': '▪', o: '◦', '\uf0d8': '➢', '\uf0fc': '✓', '\uf076': '❖' }[l.text] || (l.text < '\ue000' ? l.text : '•')) : l.fmt === 'none' ? '' : l.text.replace(/%(\d)/g, (_, i) => count(c[i - 1] ?? d.levels[i - 1]?.start ?? 1, d.levels[i - 1]?.fmt));
+      p.dataset.label = label; if (l.bold) p.dataset.b = 1; css = l.css; const h = css.match(/text-indent:-([\d.]+)pt/); css += `--hang:${h ? h[1] : 18}pt;`;
+    } else delete p.dataset.label;
+    const s = p.dataset.set && JSON.parse(p.dataset.set) || {};
+    css += p.dataset.css || ''; if (s.al) css += `text-align:${{ both: 'justify' }[s.al] || s.al};`; if ('ind' in s) css += `margin-left:${s.ind / 20}pt;`;
+    if (p.style.cssText !== css && p.dataset.now !== css) { p.style.cssText = css; p.dataset.now = css; }
+  }
+}
+function side(blocks, where) { const d = make('div', { className: 'txt around' }, ...blocks.map(block)); d.style.cssText = where + `padding:0 ${P.right}pt 0 ${P.left}pt;`; $$('[contenteditable]', d).forEach(e => e.removeAttribute('contenteditable')); relabel(d); return d; }
+const feet = () => doc.notes.length ? make('div', { className: 'notes txt', contentEditable: 'false' }, ...doc.notes.map(n => make('div', {}, make('sup', { textContent: n.n }), make('div', {}, ...n.blocks.map(block))))) : null;
+
+// The first screens at once, the rest a slice at a time, so a long document opens as fast as a short one.
+let rest = [];
+function more(n = 1e9) { const f = document.createDocumentFragment(); f.append(...rest.splice(0, n).map(block)); $('#body').append(f); }
+const all = () => { if (rest.length) { more(); relabel(); } };
+function drip() { if (!rest.length) { relabel(); outline(); return; } more(250); setTimeout(drip, 8); }
+
+// -- back to blocks -----------------------------------------------------------------------------
+const clean = t => t.replace(/[\u200b\ufeff]/g, '');
+function runsOf(p) {
+  const out = [], add = r => { const l = out[out.length - 1]; if (l && l.t != null && r.t != null && l.r === r.r && l.h === r.h && JSON.stringify(l.o) === JSON.stringify(r.o)) l.t += r.t; else out.push(r); };
+  const nodes = []; (function walk(n) { for (const k of n.childNodes) if (k.nodeType === 3 || k.nodeName === 'BR' || k.classList?.contains('atom')) nodes.push(k); else walk(k); })(p);
+  if (nodes.length && nodes[nodes.length - 1].nodeName === 'BR') nodes.pop();   // the one that holds the line open
+  for (const n of nodes) {
+    const s = (n.nodeType === 3 ? n.parentElement : n).closest?.('[data-r]') || n.parentElement.closest('[data-r]'), h = (n.dataset?.h != null ? n : s)?.dataset?.h, link = h == null ? {} : { h: /^\d+$/.test(h) ? +h : h };
+    if (n.classList?.contains('atom')) { const d = n.dataset; add(d.img ? { img: d.img, w: +d.w, h: +d.h, alt: $('img', n).alt } : d.x != null ? { x: +d.x, ...(d.sized ? { w: +d.w, h: +d.h } : {}), ...link } : { brk: 'page' }); continue; }
+    const t = n.nodeName === 'BR' ? '\n' : clean(n.data); if (!t) continue;
+    const o = s?.dataset.o && JSON.parse(s.dataset.o), r = s ? +s.dataset.r : +(p.dataset.mark ?? NaN); add({ ...(isNaN(r) ? {} : { r }), ...(o ? { o } : {}), t, ...link });
+  }
+  return out;
+}
+/// The same shape from what the kit read, to tell whether a paragraph changed.
+const was = b => { const out = []; for (const r of b.runs) { const h = r.h != null ? { h: r.h } : {}; if (r.t == null) { out.push({ x: r.x, ...h }); continue; } const l = out[out.length - 1]; if (l && l.t != null && l.r === r.r && l.h === r.h) l.t += r.t; else if (r.t) out.push({ r: r.r, t: r.t, ...h }); } return out; };
+function dump(root, seen = new Set()) {
+  return [...root.children].filter(e => !e.classList.contains('notes')).map(e => {
+    const id = e.dataset.id != null ? +e.dataset.id : null, first = id != null && !seen.has(id); if (first) seen.add(id); const place = id == null ? (e.dataset.like != null ? { like: +e.dataset.like } : {}) : first ? { id } : { like: id };
+    if (e.classList.contains('raw')) return first ? { id, same: true } : null;
+    if (e.nodeName === 'TABLE') {
+      const old = src[id], rows = $$(':scope>tbody>tr', e).map(tr => {
+        const rid = tr.dataset.id != null ? +tr.dataset.id : null, one = rid != null && !seen.has(rid); if (one) seen.add(rid); if (tr.dataset.keep) return one ? { id: rid, same: true } : null;
+        const cells = [...tr.cells].map(td => { const cid = td.dataset.id != null ? +td.dataset.id : null, new_ = cid == null || seen.has(cid); seen.add(cid); const blocks = dump(td, seen); return !new_ && blocks.every(b => b.same) && blocks.length === src[cid].blocks.length ? { id: cid, same: true } : { ...(cid == null ? {} : new_ ? { like: cid } : { id: cid }), blocks }; });
+        return one && cells.every(c => c.same) && cells.length === src[rid].cells.length ? { id: rid, same: true } : { ...(rid == null ? {} : one ? { id: rid } : { like: rid }), cells };
+      }).filter(Boolean);
+      if (first && rows.every(r => r.same) && rows.length === old.rows.length) return { id, same: true };
+      return { t: 'tbl', ...place, rows, ...(e.dataset.regrid ? { grid: JSON.parse(e.dataset.grid) } : {}) };
+    }
+    const runs = runsOf(e), set = e.dataset.set && JSON.parse(e.dataset.set);
+    if (first && !set && JSON.stringify(runs) === JSON.stringify(was(src[id]))) return { id, same: true };
+    return { t: 'p', ...place, ...(set ? { set } : {}), runs };
+  }).filter(Boolean);
+}
+
+if (BOOT.mode !== 'edit') document.documentElement.style.background = '#fff';
+
+// -- pages, for full screen and for PDF ----------------------------------------------------------
+let sheets = null;
+function paginate() {
+  if (sheets) return sheets; all();
+  const W = P.w - P.left - P.right, H = (P.h - P.top - P.bottom) * 96 / 72;
+  const flow = make('div', { className: 'txt', style: `position:absolute;visibility:hidden;left:0;top:0;width:${W}pt` }), body = $('#body');
+  flow.append(...[...body.children].map(e => e.cloneNode(true))); $$('[contenteditable]', flow).forEach(e => e.removeAttribute('contenteditable')); $$('.sel', flow).forEach(e => e.classList.remove('sel')); $$('img', flow).forEach(i => i.loading = 'eager'); document.body.append(flow);
+  const top = flow.getBoundingClientRect().top, box = e => { const r = e.getBoundingClientRect(); return [r.top - top, r.bottom - top]; }, pages = [[]]; let start = 0;
+  const turn = y => { pages.push([]); start = y; }, put = x => pages[pages.length - 1].push(x);
+  for (const e of [...flow.children]) {
+    if (e.dataset.pb && pages[pages.length - 1].length) turn(box(e)[0]);
+    let [a, b] = box(e);
+    if (e.nodeName === 'TABLE') {   // cut between rows
+      const shell = () => { const t = e.cloneNode(false); if ($('colgroup', e)) t.append($('colgroup', e).cloneNode(true)); t.append(make('tbody')); return t; }; let t = shell(); put({ el: t });
+      for (const r of $$(':scope>tbody>tr', e).map(r => [r, box(r)])) { if (r[1][1] - start > H && (t.lastChild.childNodes.length || pages[pages.length - 1].length > 1)) { turn(r[1][0]); t = shell(); put({ el: t }); } t.lastChild.append(r[0].cloneNode(true)); }
+      continue;
+    }
+    if (b - start > H) {
+      const range = document.createRange(); range.selectNodeContents(e); const ends = [...new Set([...range.getClientRects()].map(r => Math.round(r.bottom - top)))].sort((x, y) => x - y);
+      let from = a;   // cut between lines, two at least on each side
+      while (b - start > H) {
+        const fit = ends.filter(y => y > from + 1 && y - start <= H), left = ends.filter(y => y > (fit[fit.length - 1] ?? 0));
+        if (left.length === 1 && fit.length > 2) fit.pop();
+        const alone = !pages[pages.length - 1].length;
+        if (fit.length < 2 || !ends.length) { if (alone && !fit.length) break; if (!fit.length || !alone) { const l = pages[pages.length - 1], k = l[l.length - 1]; if (k && l.length > 1 && k.el.getAttribute('role') === 'heading' && !k.cut) { l.pop(); turn(k.y); put(k); } else turn(from); if (b - start <= H || !alone) continue; break; } }
+        const cut = fit[fit.length - 1]; put({ el: e.cloneNode(true), y: from, cut: [from - a, cut - from] }); from = cut; turn(cut);
+      }
+      put(from === a ? { el: e, y: a } : { el: e, y: from, cut: [from - a, b - from] });
+    } else put({ el: e, y: a });
+    if ($('.brk', e)) turn(b);
+  }
+  flow.remove();
+  if (pages.length > 1 && !pages[pages.length - 1].length) pages.pop();
+  const f = doc.notes.length ? feet() : null; if (f) pages[pages.length - 1].push({ el: f });
+  sheets = pages.map((l, i) => {
+    const s = make('div', { className: 'sheet', style: `width:${P.w}pt;height:${P.h}pt` }), inner = make('div', { className: 'txt inner', style: `left:${P.left}pt;top:${P.top}pt;width:${W}pt;height:${H + 2}px` });
+    for (const x of l) if (x.cut) { x.el.style.marginTop = -x.cut[0] + 'px'; x.el.style.marginBottom = 0; inner.append(make('div', { style: `height:${x.cut[1]}px;overflow:hidden` }, x.el)); } else inner.append(x.el);
+    $$('.brk', inner).forEach(b => b.style.visibility = 'hidden'); if (inner.firstElementChild) inner.firstElementChild.style.marginTop = l[0].cut ? '' : 0;
+    s.append(inner); if (doc.header) s.append(side(doc.header, `top:${P.head}pt;`)); if (doc.footer) s.append(side(doc.footer, `bottom:${P.foot}pt;`));
+    $$('.around', s).forEach(a => a.style.opacity = 1); $$('[data-page]', s).forEach(a => a.textContent = i + 1); $$('.mark', s).forEach(m => m.remove()); return s;
+  });
+  return sheets;
+}
+window.mieruPages = () => paginate().length;
+window.mieruPrint = i => { $$('body>*').forEach(e => e.style.display = 'none'); $('#print')?.remove(); const s = paginate()[i].cloneNode(true); s.id = 'print'; s.style.position = 'absolute'; s.style.left = s.style.top = 0; s.style.transformOrigin = '0 0'; s.style.transform = 'scale(.75)'; document.body.append(s); return 1; };
+window.mieruReady = () => $$('#print img').every(m => m.complete);
+
+let live = false, page = 0;
+const stage = make('div', { id: 'show', role: 'dialog', 'aria-label': 'Reading full screen' });
+function turnTo(i) { const l = paginate(); page = Math.max(0, Math.min(l.length - 1, i)); const s = l[page].cloneNode(true), w = P.w * 96 / 72, h = P.h * 96 / 72, k = Math.min(innerWidth / w, innerHeight / h); s.style.transform = `scale(${k})`; s.style.left = (innerWidth - w * k) / 2 + 'px'; s.style.top = (innerHeight - h * k) / 2 + 'px'; stage.replaceChildren(s, make('span', { className: 'n', textContent: `${page + 1} / ${l.length}`, role: 'status' })); }
+function readAll() { sheets = null; live = true; stage.classList.add('live'); turnTo(0); stage.requestFullscreen?.()?.catch(() => {}); }
+function leave() { live = false; stage.classList.remove('live'); sheets = null; if (document.fullscreenElement) document.exitFullscreen(); }
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && live) leave(); });
+stage.onclick = e => turnTo(page + (e.clientX < innerWidth / 3 ? -1 : 1));
+
+// -- selection and undo ----------------------------------------------------------------------------
+const body = () => $('#body');
+const caret = () => { const s = getSelection(); return s.rangeCount && body().contains(s.anchorNode) ? s.getRangeAt(0) : null; };
+const paraOf = n => (n?.nodeType === 1 ? n : n?.parentElement)?.closest('#body p');
+let last = null;   // the selection, while a menu or a field has the focus
+document.addEventListener('selectionchange', () => { const r = caret(); if (r) { last = r.cloneRange(); state(); } });
+const back = () => { if (!caret() && last && body().contains(last.startContainer)) { body().focus({ preventScroll: true }); const s = getSelection(); s.removeAllRanges(); s.addRange(last); } return caret(); };
+const picked = () => { const r = back(); if (!r) return []; const l = $$('p', body()).filter(p => r.intersectsNode(p) && !p.closest('.lock')); return r.collapsed ? [paraOf(r.startContainer)].filter(Boolean) : l; };
+const path = (n, o) => { const p = []; for (; n && n !== body(); n = n.parentNode) p.unshift([...n.parentNode.childNodes].indexOf(n)); return [p, o]; }, follow = ([p, o]) => { let n = body(); for (const i of p) n = n.childNodes[i] || n; return [n, Math.min(o, n.nodeType === 3 ? n.length : n.childNodes.length)]; };
+const undo = [], redo = []; let mark = { t: 0, k: '' };
+const snap = () => { const r = caret(); return { html: body().innerHTML, at: r && [path(r.startContainer, r.startOffset), path(r.endContainer, r.endOffset)] }; };
+/// Remembers the document before a change; typing in one go is one step.
+function before(kind = '') {
+  all(); const t = Date.now(); if (kind && kind === mark.k && t - mark.t < 1200) { mark.t = t; return; } mark = { t, k: kind };
+  undo.push(snap()); redo.length = 0; let size = 0; for (let i = undo.length - 1; i >= 0; i--) if ((size += undo[i].html.length) > 3e7 || undo.length - i > 100) { undo.splice(0, i); break; }
+}
+function travel(from, to) { if (!from.length) return; to.push(snap()); const s = from.pop(); body().innerHTML = s.html; mark = { t: 0, k: '' }; if (s.at) { const g = getSelection(), r = document.createRange(); r.setStart(...follow(s.at[0])); r.setEnd(...follow(s.at[1])); g.removeAllRanges(); g.addRange(r); (paraOf(r.startContainer) || body()).scrollIntoView({ block: 'nearest' }); } changed(); }
+let soon;
+function changed() { edits++; if (!dirty) { dirty = true; post({ op: 'dirty', on: true }); } say('Edited'); clearTimeout(soon); soon = setTimeout(() => { relabel(); outline(); if (document.body.classList.contains('finding')) search(false); }, 250); state(); }
+const change = f => { before(); f(); relabel(); changed(); };
+let sent = 0;
+function save() { if (fixed || !dirty) return; all(); sent = edits; say('Saving…'); post({ op: 'save', blocks: dump(body()) }); }
+window.mieruFlush = save;
+window.mieruSaved = (ok, t) => { if (ok && sent === edits) { dirty = false; post({ op: 'dirty', on: false }); } say(ok ? 'Saved' : t); state(); };
+window.mieruSay = say;
+
+// -- words ---------------------------------------------------------------------------------------
+/// A text node alone in its run, so it can be given a look of its own.
+function alone(t) {
+  let s = t.parentElement.closest('[data-r]') || t.parentElement;
+  if (s.dataset?.r == null) { const p = paraOf(t), n = make('span'); if (p?.dataset.mark != null) { n.dataset.r = p.dataset.mark; n.className = 'r' + p.dataset.mark; } else n.dataset.r = ''; t.replaceWith(n); n.append(t); return n; }
+  const k = [...s.childNodes], i = k.findIndex(n => n.contains(t)), cut = l => { if (!l.length) return null; const c = s.cloneNode(false); c.append(...l); return c; };
+  const a = cut(k.slice(0, i)), b = cut(k.slice(i + 1)); if (a) s.before(a); if (b) s.after(b); return s;
+}
+function textsIn(r) {
+  if (r.startContainer.nodeType === 3 && r.startOffset && r.startOffset < r.startContainer.length) { const n = r.startContainer, o = r.startOffset, same = r.endContainer === n, e = r.endOffset, m = n.splitText(o); r.setStart(m, 0); if (same) r.setEnd(m, e - o); }
+  if (r.endContainer.nodeType === 3 && r.endOffset < r.endContainer.length) { const e = r.endContainer, o = r.endOffset; if (o) e.splitText(o); }
+  const w = document.createTreeWalker(body(), NodeFilter.SHOW_TEXT), out = []; while (w.nextNode()) { const n = w.currentNode; if (!r.intersectsNode(n) || !n.length || n.parentElement.closest('.atom,.lock')) continue; if (n === r.startContainer && r.startOffset >= n.length || n === r.endContainer && r.endOffset === 0) continue; out.push(n); } return out;
+}
+const dress = (s, o) => { const m = { ...(s.dataset.o ? JSON.parse(s.dataset.o) : {}), ...o }; s.dataset.o = JSON.stringify(m); s.style.cssText = look(m); };
+function format(o) {
+  const r = back(); if (!r || fixed) return; change(() => {
+    if (r.collapsed) {   // from here on
+      const t = document.createTextNode('\u200b'), p = paraOf(r.startContainer); if (!p) return; $(':scope>br:only-child', p)?.remove(); r.insertNode(t); const s = alone(t); dress(s, o); const g = getSelection(); g.collapse(t, 1); return;
+    }
+    const l = textsIn(r).map(t => { dress(alone(t), o); return t; }); if (l.length) { const g = getSelection(), n = document.createRange(); n.setStart(l[0], 0); n.setEnd(l[l.length - 1], l[l.length - 1].length); g.removeAllRanges(); g.addRange(n); }
+  });
+}
+const at = () => { const r = caret() || last; if (!r || !body().contains(r.startContainer)) return null; let n = r.startContainer; if (n.nodeType === 3 && !r.collapsed && r.startOffset === n.length) { const w = document.createTreeWalker(body(), NodeFilter.SHOW_TEXT); w.currentNode = n; n = w.nextNode() || n; } return n.nodeType === 1 ? n : n.parentElement; };
+const deco = (e, k) => { for (; e && e.nodeName !== 'P'; e = e.parentElement) { const d = getComputedStyle(e).textDecorationLine || ''; if (d.includes(k)) return true; } return false; };
+const now = () => { const e = at(); if (!e) return {}; const c = getComputedStyle(e); return { b: +c.fontWeight >= 600, i: c.fontStyle === 'italic', u: deco(e, 'underline'), st: deco(e, 'line-through'), size: Math.round(parseFloat(c.fontSize) * 1.5) / 2, font: c.fontFamily.split(',')[0].replace(/["']/g, ''), va: c.verticalAlign }; };
+const flip = k => { const n = now(); format(k === 'u' || k === 'st' ? { u: n.u, st: n.st, [k]: !n[k] } : { [k]: !n[k] }); };
+
+// -- paragraphs ---------------------------------------------------------------------------------
+const set = (p, o) => p.dataset.set = JSON.stringify({ ...(p.dataset.set ? JSON.parse(p.dataset.set) : {}), ...o });
+function style(id) { change(() => picked().forEach(p => { p.className = 's' + styles[id].i; p.dataset.s = id; set(p, { s: id }); const l = styles[id].level; if (l != null) { p.setAttribute('role', 'heading'); p.setAttribute('aria-level', l + 1); } else { p.removeAttribute('role'); p.removeAttribute('aria-level'); } })); }
+const align = a => change(() => picked().forEach(p => set(p, { al: a })));
+let lists = 0;
+const kindOf = p => { const n = p?.dataset.num && JSON.parse(p.dataset.num); return n && n[0] ? (levels(n[0])?.levels[n[1]]?.fmt === 'bullet' ? 'bullet' : 'number') : ''; };
+function list(kind) {
+  change(() => { const l = picked(); if (!l.length) return;
+    if (l.every(p => kindOf(p) === kind)) return l.forEach(p => { delete p.dataset.num; set(p, { num: [null, 0], ind: 0 }); });
+    const prev = l[0].previousElementSibling, id = kindOf(prev) === kind ? JSON.parse(prev.dataset.num)[0] : `new-${kind}-${++lists}`;
+    l.forEach(p => { const n = [id, 0]; p.dataset.num = JSON.stringify(n); const c = p.dataset.css || ''; p.dataset.css = c.replace(/(margin-left|text-indent):[^;]*;/g, ''); set(p, { num: n, ...(c !== p.dataset.css ? { ind: 0 } : {}) }); const s = JSON.parse(p.dataset.set); if (s.ind === 0) { p.dataset.set = JSON.stringify({ ...s, ind: undefined, noind: 1 }); } }); });
+}
+function indent(d) {
+  change(() => picked().forEach(p => { const n = p.dataset.num && JSON.parse(p.dataset.num); if (n && n[0]) { n[1] = Math.max(0, Math.min(8, n[1] + d)); p.dataset.num = JSON.stringify(n); set(p, { num: n }); return; } const x = Math.max(0, parseFloat(getComputedStyle(p).marginLeft) * 15 + d * 720); set(p, { ind: Math.round(x / 720) * 720 }); }));
+}
+/// Enter: the rest of the paragraph goes to a new one of the same kind.
+function split() {
+  const r = back(); if (!r) return; r.deleteContents(); const p = paraOf(r.startContainer); if (!p || p.closest('.lock')) return;
+  if (kindOf(p) && !clean(p.textContent) && !$('.atom', p)) return list(kindOf(p));   // an empty item ends the list
+  before('enter' + Math.random()); r.setEndAfter(p.lastChild || p); const q = p.cloneNode(false); if (p.dataset.id != null) { q.dataset.like = p.dataset.id; delete q.dataset.id; } delete q.dataset.pb; delete q.dataset.sect;
+  q.append(r.extractContents()); p.after(q); const empty = !clean(q.textContent) && !$('.atom', q);
+  if (empty) { const keep = [...$$('[data-r]', q)].pop() || [...$$('[data-r]', p)].pop(); q.replaceChildren(); if (keep && styles[p.dataset.s]?.level == null) { const s = keep.cloneNode(false); ['h', 'to'].forEach(k => delete s.dataset[k]); s.append('\u200b'); q.append(s); } if (styles[p.dataset.s]?.level != null || /^title$/i.test(styles[p.dataset.s]?.name || '')) { q.className = 's' + (styles[doc.normal]?.i ?? 'x'); q.dataset.s = doc.normal; q.removeAttribute('role'); set(q, { s: doc.normal }); } }
+  for (const x of [p, q]) pad(x); const g = getSelection(), t = document.createTreeWalker(q, NodeFilter.SHOW_TEXT).nextNode(); t ? g.collapse(t, t.data === '\u200b' ? 1 : 0) : g.collapse(q, 0); q.scrollIntoView({ block: 'nearest' }); relabel(); changed();
+}
+function insertText(t) {
+  const l = t.replace(/\r/g, '').split('\n'); before(); const r = back(); if (!r) return; r.deleteContents();
+  l.forEach((x, i) => { if (i) split(); if (!x) return; const g = getSelection().getRangeAt(0); let n = g.startContainer; if (n.nodeType !== 3) { const m = document.createTextNode(''); if (n.nodeName === 'P') $(':scope>br:only-child', n)?.remove(); g.insertNode(m); n = m; getSelection().collapse(m, 0); } const o = getSelection().getRangeAt(0).startOffset; n.insertData(o, x); getSelection().collapse(n, o + x.length); }); changed();
+}
+/// Puts a block after the paragraph the cursor is in.
+function place(e) { const r = back(), p = r && paraOf(r.startContainer), here = p?.closest('table') && e.nodeName === 'TABLE' ? p.closest('#body>*') : p; change(() => { here ? here.after(e) : body().append(e); if (!e.nextElementSibling) e.after(para({ s: doc.normal, runs: [] })); }); e.scrollIntoView({ block: 'nearest' }); }
+
+// -- tables ---------------------------------------------------------------------------------------
+const cellNow = () => { const e = at(); return e?.closest('#body td'); };
+const cellLike = c => { const n = c.cloneNode(false), p = $(':scope>p', c), q = p ? p.cloneNode(false) : para({ s: doc.normal, runs: [] }); for (const x of [n, q]) if (x.dataset.id != null) { x.dataset.like = x.dataset.id; delete x.dataset.id; } n.append(pad(q)); return n; };
+function tableDo(what) {
+  const c = cellNow(); if (!c) return; const tr = c.parentElement, t = tr.closest('table'), i = c.cellIndex, rows = $$(':scope>tbody>tr', t), grid = JSON.parse(t.dataset.grid);
+  if (t.dataset.merged && /col|row/.test(what)) return say('This table has merged cells. Ask Mieru to change its rows and columns.');
+  change(() => {
+    if (what === 'table') return t.remove();
+    if (what === 'del-row') return rows.length > 1 ? tr.remove() : t.remove();
+    if (what === 'row' || what === 'row-up') { const n = tr.cloneNode(false); if (n.dataset.id != null) { n.dataset.like = n.dataset.id; delete n.dataset.id; } n.append(...[...tr.cells].map(cellLike)); return what === 'row' ? tr.after(n) : tr.before(n); }
+    if (what === 'del-col') { if (tr.cells.length < 2) return t.remove(); rows.forEach(r => r.cells[i]?.remove()); grid.splice(i, 1); } else { rows.forEach(r => r.cells[i]?.after(cellLike(r.cells[i]))); grid.splice(i + 1, 0, grid[i] || 72); const sum = grid.reduce((a, b) => a + b, 0), k = (sum - (grid[i] || 72)) / sum; grid.forEach((_, j) => grid[j] *= k); }
+    t.dataset.grid = JSON.stringify(grid); t.dataset.regrid = 1; const sum = grid.reduce((a, b) => a + b, 0) || 1; $('colgroup', t)?.replaceWith(make('colgroup', {}, ...grid.map(w => make('col', { style: `width:${w / sum * 100}%` }))));
+  });
+}
+function newTable(rows, cols) {
+  const w = (P.w - P.left - P.right) / cols, b = 'border:.5pt solid #a6a6a6;', t = table({ css: 'width:100%;', grid: Array(cols).fill(w), rows: Array.from({ length: rows }, () => ({ cells: Array.from({ length: cols }, () => ({ css: b, blocks: [{ t: 'p', s: doc.normal, runs: [] }] })) })) }); t.dataset.regrid = 1; place(t); getSelection().collapse($('p', t), 0);
+}
+
+// -- pictures --------------------------------------------------------------------------------------
+const waiting = {}; let ids = 0;
+function take(file, then) { if (!file) return; const r = new FileReader(); r.onload = () => { const id = 'a' + ++ids; waiting[id] = then; post({ op: 'asset', id, name: file.name || 'picture.png', data: r.result.split(',')[1] }); }; r.readAsDataURL(file); }
+window.mieruAsset = (id, p) => { waiting[id]?.(p); delete waiting[id]; };
+const placed = (p, w) => { const i = new Image(); i.onload = () => { const max = (P.w - P.left - P.right) * 96 / 72, k = Math.min(1, (w || max) / i.width), a = atom({ img: p, w: Math.round(i.width * k), h: Math.round(i.height * k) }), r = back(); change(() => { if (r && paraOf(r.startContainer)) { r.deleteContents(); r.insertNode(a); pad(paraOf(a)); } else { const q = para({ s: doc.normal, runs: [] }); q.replaceChildren(a); body().append(q); } }); }; i.onerror = () => say('That picture could not be read.'); i.src = fileURL(p); };
+const choose = () => { const f = make('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif', onchange: () => take(f.files[0], placed) }); f.click(); };
+function picture(a, v) {
+  $$('.sel').forEach(x => x.classList.remove('sel')); a.classList.add('sel'); const w = +a.dataset.w, h = +a.dataset.h, max = (P.w - P.left - P.right) * 96 / 72, size = k => () => change(() => { const n = Math.round(k); a.dataset.h = Math.round(h * n / w); a.dataset.w = n; a.dataset.sized = 1; const i = $('img', a); i.style.width = n + 'px'; });
+  pop(v, ...items(...(w ? [['Smaller', size(w * .8)], ['Larger', size(Math.min(max, w * 1.25))], ['Half the page', size(max / 2)], ['Full width', size(max)], null] : []), ['Comment…', () => comment(v, 'Picture')], ['Delete picture', () => change(() => { const p = paraOf(a); a.remove(); if (p) pad(p); })]));
+}
+
+// -- menus and comments ------------------------------------------------------------------------------
+function pop(v, ...kids) {
+  $('.pop')?.remove(); const m = make('div', { className: 'pop' }, ...kids), t = v.currentTarget || v.target, r = v.rect || t.getBoundingClientRect(), menu = v.type === 'contextmenu', x = menu ? v.clientX : r.left, y = menu ? v.clientY : r.bottom + 4;
+  document.body.append(m); m.style.left = Math.max(6, Math.min(x, innerWidth - m.offsetWidth - 6)) + 'px'; m.style.top = Math.max(6, Math.min(y, innerHeight - m.offsetHeight - 6)) + 'px';
+  setTimeout(() => { (m.querySelector('textarea,input') || m.querySelector('button'))?.focus(); addEventListener('mousedown', function f(e) { if (!m.contains(e.target)) { m.remove(); removeEventListener('mousedown', f, true); } }, true); });
+  m.onkeydown = e => { if (e.key === 'Escape') { m.remove(); e.stopPropagation(); back(); } else if (/^Arrow(Up|Down)$/.test(e.key) && e.target.tagName === 'BUTTON') { e.preventDefault(); const l = $$('button', m), i = l.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1); l[(i + l.length) % l.length].focus(); } }; return m;
+}
+const items = (...l) => l.map(i => i ? make('button', { textContent: i[0], onclick: v => { $('.pop')?.remove(); i[1](v); } }) : make('hr'));
+/// What the comment is about, in words: the heading it is under and which paragraph.
+function where(p) { const l = $$('#body p').filter(x => clean(x.textContent).trim()), i = l.indexOf(p); let h = null; for (let k = i; k >= 0; k--) if (l[k].getAttribute('role') === 'heading') { h = clean(l[k].textContent).trim(); break; } return { n: i + 1, heading: h }; }
+function comment(v, what) {
+  const r = back(), p = r && paraOf(r.startContainer), quote = what || (r && !r.collapsed ? clean(r.toString()) : clean(p?.textContent || '')).trim(), box = r && !r.collapsed ? r.getBoundingClientRect() : p?.getBoundingClientRect(), t = make('textarea', { placeholder: 'What should change here?' });
+  const go = () => { const text = t.value.trim(); if (!text) return; m.remove(); save(); post({ op: 'comment', text, quote: quote.slice(0, 400), ...(p ? where(p) : {}) }); say('Added to your message.'); };
+  t.onkeydown = x => { if (x.key === 'Enter' && !x.shiftKey) { x.preventDefault(); go(); } };
+  const m = pop(box && box.width ? { rect: box } : v, quote ? make('p', { textContent: '“' + quote.slice(0, 120) + (quote.length > 120 ? '…”' : '”') }) : null, t, make('button', { className: 'go', textContent: 'Add to message', style: 'align-self:flex-end;margin:2px 4px', onclick: go }));
+}
+function link(v) {
+  const r = back(); if (!r) return; const old = at()?.closest('[data-h]'), t = make('input', { type: 'text', value: old?.dataset.to || '', placeholder: 'https://' }), keep = r.cloneRange();
+  const go = () => { let u = t.value.trim(); m.remove(); if (!u) return; if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) u = (u.includes('@') ? 'mailto:' : 'https://') + u; if (!/^(https?|mailto):/i.test(u)) return say('Only web and mail links can go here.'); last = keep; back(); const c = caret(); change(() => { const put = s => { s.dataset.h = u; s.dataset.to = u; s.title = u; dress(s, { color: '0563C1', u: true }); }; if (old) return $$('[data-h]', paraOf(old)).filter(s => s.dataset.to === old.dataset.to).forEach(put); if (c.collapsed) { const n = document.createTextNode(u); c.insertNode(n); return put(alone(n)); } textsIn(c).forEach(n => put(alone(n))); }); };
+  t.onkeydown = x => { if (x.key === 'Enter') { x.preventDefault(); go(); } };
+  const m = pop(v.type === 'keydown' ? { rect: r.getBoundingClientRect() } : v, t, ...items(['Use link', go], ...(old ? [['Remove link', () => change(() => $$('[data-h]', paraOf(old)).filter(s => s.dataset.to === old.dataset.to).forEach(s => { delete s.dataset.h; delete s.dataset.to; dress(s, { color: '', u: false }); }))]] : [])));
+}
+
+// -- find and replace --------------------------------------------------------------------------------
+let hits = [], hit = -1;
+function search(jump = true) {
+  all(); const q = $('#q').value.toLowerCase(); hits = []; if (q) for (const p of $$('#body p')) {
+    const nodes = []; let text = ''; const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT); while (w.nextNode()) { nodes.push([w.currentNode, text.length]); text += w.currentNode.data; }
+    const low = text.toLowerCase(); if (low.length !== text.length) continue;
+    for (let i = low.indexOf(q); i >= 0 && hits.length < 5000; i = low.indexOf(q, i + q.length)) { const find = (o, end) => { let k = nodes.length - 1; while (k > 0 && (end ? nodes[k][1] >= o : nodes[k][1] > o)) k--; return [nodes[k][0], o - nodes[k][1]]; }, r = document.createRange(); r.setStart(...find(i)); r.setEnd(...find(i + q.length, true)); hits.push(r); }
+  }
+  if (window.Highlight && CSS.highlights) CSS.highlights.set('hit', new Highlight(...hits));
+  hit = hits.length ? Math.min(Math.max(hit, 0), hits.length - 1) : -1; if (jump) step(0); else tell();
+}
+const tell = () => $('#hits').textContent = $('#q').value ? (hits.length ? `${hit + 1} of ${hits.length}` : 'Not found') : '';
+function step(d) { if (!hits.length) return tell(); hit = (hit + d + hits.length) % hits.length; const r = hits[hit], g = getSelection(), f = document.activeElement; g.removeAllRanges(); g.addRange(r); if (f?.closest('#find')) f.focus({ preventScroll: true }); const b = r.getBoundingClientRect(), k = $('#desk').getBoundingClientRect(); if (b.top < k.top + 30 || b.bottom > k.bottom - 30) $('#desk').scrollTop += b.top - k.top - k.height / 3; tell(); }
+function swap(every) {
+  if (!hits.length) return; const w = $('#w').value; change(() => (every ? [...hits].reverse() : [hits[hit]]).forEach(r => { if (r.startContainer.parentElement.closest('.atom,.lock')) return; const n = r.startContainer, o = r.startOffset; r.deleteContents(); n.insertData(Math.min(o, n.length), w); })); search(); if (every) say('Replaced.');
+}
+function finding(on) { document.body.classList.toggle('finding', on); if (on) { const t = caret() && !caret().collapsed ? caret().toString() : ''; if (t && !t.includes('\n')) $('#q').value = t; $('#q').focus(); $('#q').select(); search(); } else { window.CSS?.highlights?.clear?.(); hits = []; back(); } }
+
+// -- the page -----------------------------------------------------------------------------------------
+let zoom = 0;
+function fit() { const k = zoom || Math.min(1.25, Math.max(.35, ($('#desk').clientWidth - 24) / (P.w * 96 / 72))); $('.paper').style.zoom = k; $('#zoom').textContent = Math.round(k * 100) + '%'; return k; }
+const zoomBy = k => { zoom = k ? Math.max(.3, Math.min(4, fit() * k)) : 0; fit(); };
+function outline() {
+  const o = $('#outline'); if (!o || !document.body.classList.contains('side')) return; const l = $$('#body p[role=heading]').filter(p => clean(p.textContent).trim());
+  o.replaceChildren(...(l.length ? l.map(p => make('button', { textContent: clean(p.textContent).trim(), title: clean(p.textContent).trim(), style: `padding-left:${+p.getAttribute('aria-level') * 11 - 3}px`, onclick: () => p.scrollIntoView({ block: 'start' }) })) : [make('p', { textContent: fixed ? 'No headings in this document.' : 'No headings yet. Give a line the style Heading 1 and it shows here.' })]));
+}
+function state() {
+  if (!$('#style') || !body()) return; const n = now(), p = paraOf(at()), s = $('#style'); if (p && styles[p.dataset.s]) s.value = p.dataset.s;
+  for (const k of ['b', 'i', 'u', 'st']) $('#f-' + k)?.classList.toggle('on', !!n[k]); const k = kindOf(p); $('#bullet').classList.toggle('on', k === 'bullet'); $('#number').classList.toggle('on', k === 'number');
+  if (n.size && document.activeElement !== $('#size')) $('#size').value = n.size; if (n.font) { const f = $('#font'); if (![...f.options].some(o => o.value === n.font)) f.append(new Option(n.font, n.font)); f.value = n.font; }
+  $('#undo').disabled = !undo.length; $('#redo').disabled = !redo.length; $('#save').disabled = !dirty; $('#table').textContent = cellNow() ? 'Table ▾' : 'Table';
+}
+function info(v) { all(); const t = clean($$('#body p').map(p => p.innerText).join('\n')), w = (t.match(/\S+/g) || []).length; sheets = null; pop(v, make('p', {}, make('b', { textContent: `${w.toLocaleString()} words` })), make('p', { textContent: `${t.replace(/\s/g, '').length.toLocaleString()} characters, ${$$('#body p').filter(p => clean(p.textContent).trim()).length.toLocaleString()} paragraphs` }), make('p', { textContent: `About ${paginate().length} pages, ${Math.max(1, Math.round(w / 230))} min to read` })); sheets = null; }
+const exportAs = kind => { all(); say('Exporting…'); if (kind === 'html') { const c = make('div', {}, ...[...body().cloneNode(true).childNodes]); $$('[contenteditable]', c).forEach(e => e.removeAttribute('contenteditable')); $$('.mark', c).forEach(e => e.remove()); return post({ op: 'export', kind, html: c.innerHTML, css: $('#look').textContent, width: P.w }); } post({ op: 'export', kind, blocks: dump(body()), text: kind === 'txt' ? $$('#body p').map(p => (p.dataset.label ? p.dataset.label + ' ' : '') + clean(p.innerText).replace(/\n$/, '')).join('\n') : kind === 'md' ? markdown() : '' }); };
+function markdown() {
+  const words = p => runsOf(p).map(r => { if (r.t == null) return ''; let t = r.t.replace(/\n/g, '  \n'); const a = $$('[data-r]', p).find(s => s.dataset.r == r.r && JSON.stringify(s.dataset.o ? JSON.parse(s.dataset.o) : undefined) === JSON.stringify(r.o)), c = a && getComputedStyle(a), m = t.match(/^(\s*)([\s\S]*?)(\s*)$/); if (c && m[2] && p.getAttribute('role') !== 'heading') { if (c.fontStyle === 'italic') m[2] = `*${m[2]}*`; if (+c.fontWeight >= 600) m[2] = `**${m[2]}**`; } t = m[1] + m[2] + m[3]; const to = a?.dataset.to; return r.h != null && to ? `[${t}](${to})` : t; }).join('');
+  const one = e => { if (e.hidden) return ''; if (e.nodeName === 'TABLE') { const rows = $$(':scope>tbody>tr', e).filter(r => r.cells.length).map(r => '| ' + [...r.cells].map(c => clean(c.innerText).trim().replace(/\n+/g, '<br>').replace(/\|/g, '\\|')).join(' | ') + ' |'); if (rows[0]) rows.splice(1, 0, '|' + ' --- |'.repeat($(':scope>tbody>tr', e).cells.length)); return rows.join('\n'); } if (e.nodeName === 'DIV') return [...e.children].map(one).filter(Boolean).join('\n\n');
+    const t = words(e).trim(); if (!t) return ''; const l = e.getAttribute('aria-level'), n = e.dataset.num && JSON.parse(e.dataset.num); if (l) return '#'.repeat(Math.min(6, l)) + ' ' + t; if (n && n[0] && e.dataset.label) return '  '.repeat(n[1]) + (kindOf(e) === 'bullet' ? '- ' : '1. ') + t; return t; };
+  return [...body().children].map(one).filter(Boolean).join('\n\n').replace(/\n\n(?=(\s*)(- |1\. ))(?<=(^|\n)\s*(- |1\. )[^\n]*\n\n)/g, '\n') + '\n';
+}
+
+function build() {
+  const b = (t, title, f, c = 'edit', id) => { const e = make('button', { textContent: t, title, className: c, onclick: f, onmousedown: v => v.preventDefault() }); e.setAttribute('aria-label', title); if (id) e.id = id; return e; }, sep = () => make('span', { className: 'sep edit' });
+  document.body.classList.toggle('fixed', fixed);
+  const names = ['normal', 'title', 'heading 1', 'heading 2', 'heading 3', 'quote'], first = names.map(byName).filter(Boolean), used = new Set(doc.blocks.map(x => x.s)), others = doc.styles.filter(s => !first.includes(s) && used.has(s.id));
+  const FONTS = ['Arial', 'Calibri', 'Cambria', 'Courier New', 'Georgia', 'Helvetica Neue', 'Times New Roman', 'Verdana'];
+  const pickStyle = make('select', { id: 'style', className: 'edit', title: 'Paragraph style', onchange: v => { const id = v.target.value; back(); style(id); } }, ...[...first, ...others].map(s => new Option(s.name.replace(/^./, c => c.toUpperCase()), s.id)));
+  const pickFont = make('select', { id: 'font', className: 'edit', title: 'Font', onchange: v => { const f = v.target.value; format({ font: f }); } }, ...FONTS.map(f => new Option(f, f)));
+  const size = make('input', { id: 'size', type: 'number', min: 1, max: 400, className: 'edit', title: 'Size in points', onchange: v => { const n = +v.target.value; if (n > 0) format({ size: n }); } });
+  const col = (id, title, k, value) => make('input', { id, type: 'color', className: 'edit', title, value, onchange: v => format({ [k]: v.target.value.slice(1).toUpperCase() }) });
+  for (const e of [pickStyle, pickFont, size]) e.setAttribute('aria-label', e.title);
+  const tableMenu = v => cellNow() ? pop(v, ...items(['Row below', () => tableDo('row')], ['Row above', () => tableDo('row-up')], ['Column to the right', () => tableDo('col')], null, ['Delete row', () => tableDo('del-row')], ['Delete column', () => tableDo('del-col')], ['Delete table', () => tableDo('table')])) : (() => { const g = make('div', { className: 'pick' }), t = make('p', { textContent: 'Pick a size' }); for (let r = 1; r <= 6; r++) for (let c = 1; c <= 8; c++) { const i = make('i', { title: `${r} × ${c}`, onmouseenter: () => { $$('i', g).forEach((x, k) => x.classList.toggle('on', Math.floor(k / 8) < r && k % 8 < c)); t.textContent = `${r} rows × ${c} columns`; }, onclick: () => { $('.pop').remove(); newTable(r, c); } }); g.append(i); } pop(v, g, t); })();
+  document.body.prepend(make('div', { id: 'app' },
+    make('div', { id: 'bar', role: 'toolbar', 'aria-label': 'Document' },
+      b('☰', 'Outline', () => { document.body.classList.toggle('side'); all(); outline(); fit(); }, ''), pickStyle, pickFont, size, sep(),
+      ...[['B', 'Bold (⌘B)', 'b', 'font-weight:700'], ['I', 'Italic (⌘I)', 'i', 'font-style:italic'], ['U', 'Underline (⌘U)', 'u', 'text-decoration:underline'], ['S', 'Strikethrough', 'st', 'text-decoration:line-through']].map(([t, n, k, c]) => { const e = b(t, n, () => flip(k), 'edit', 'f-' + k); e.style.cssText = c; return e; }),
+      col('ink', 'Text color', 'color', '#b3261e'), col('hl', 'Highlight', 'hl', '#ffe08a'),
+      b('More', 'Superscript, clear formatting', v => pop(v, ...items(['Superscript', () => format({ va: now().va === 'super' ? '' : 'superscript' })], ['Subscript', () => format({ va: now().va === 'sub' ? '' : 'subscript' })], ['No highlight', () => format({ hl: '' })], ['Default color', () => format({ color: '' })]))), sep(),
+      b('•', 'Bulleted list', () => list('bullet'), 'edit', 'bullet'), b('1.', 'Numbered list', () => list('number'), 'edit', 'number'),
+      b('Align', 'Alignment and indent', v => pop(v, ...items(['Left', () => align('left')], ['Center', () => align('center')], ['Right', () => align('right')], ['Justified', () => align('both')], null, ['Indent more', () => indent(1)], ['Indent less', () => indent(-1)]))), sep(),
+      b('Table', 'Insert a table, or change this one', tableMenu, 'edit', 'table'), b('Insert', 'Pictures, links and page breaks', v => pop(v, ...items(['Picture…', choose], ['Link…  ⌘K', () => link(v)], ['Page break', () => { const p = para({ s: doc.normal, runs: [{ brk: 'page' }] }); place(p); }]))), sep(),
+      b('↺', 'Undo (⌘Z)', () => travel(undo, redo), 'edit', 'undo'), b('↻', 'Redo (⇧⌘Z)', () => travel(redo, undo), 'edit', 'redo'), b('Comment', 'Comment on the selected text for Mieru (⌥⌘M)', v => comment(v), ''), b('Find', 'Find and replace (⌘F)', () => finding(!document.body.classList.contains('finding')), ''),
+      make('span', { id: 'say', role: 'status' }), make('span', { className: 'gap' }), b('−', 'Zoom out (⌘−)', () => zoomBy(.85), ''), b('100%', 'Fit the page (⌘0)', () => zoomBy(0), '', 'zoom'), b('+', 'Zoom in (⌘+)', () => zoomBy(1.18), ''), b('Words', 'Word count', info, ''), b('Read', 'Read full screen (⌘↩)', readAll, ''),
+      b('Export', 'Save a copy in another format', v => pop(v, ...items(['PDF', () => exportAs('pdf')], ['Word', () => exportAs('docx')], ['Web page (HTML)', () => exportAs('html')], ['Markdown', () => exportAs('md')], ['Plain text', () => exportAs('txt')], null, ['Print…', () => exportAs('print')])), ''),
+      fixed ? b('Edit a Word copy', 'Makes a .docx beside this file and opens it', () => post({ op: 'adopt' }), 'go') : b('Save', 'Save (⌘S)', save, 'go', 'save')),
+    make('div', { id: 'find' }, make('input', { id: 'q', type: 'search', placeholder: 'Find', 'aria-label': 'Find', oninput: () => { hit = 0; search(); }, onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); step(e.shiftKey ? -1 : 1); } } }), b('‹', 'Previous', () => step(-1), ''), b('›', 'Next', () => step(1), ''), make('span', { id: 'hits', role: 'status' }), make('input', { id: 'w', className: 'edit', placeholder: 'Replace with', 'aria-label': 'Replace with' }), b('Replace', 'Replace this one', () => swap(false)), b('All', 'Replace all', () => swap(true)), b('Done', 'Close (Esc)', () => finding(false), '')),
+    make('div', { id: 'outline', role: 'navigation', 'aria-label': 'Outline' }),
+    make('div', { id: 'desk' }, make('div', { className: 'paper', style: `width:${P.w}pt;min-height:${P.h}pt;padding:${P.top}pt ${P.right}pt ${P.bottom}pt ${P.left}pt` }, doc.header ? side(doc.header, `top:${P.head}pt;`) : null, make('div', { id: 'body', className: 'txt', contentEditable: EDIT, spellcheck: true, role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Document text' }), feet(), doc.footer ? side(doc.footer, `bottom:${P.foot}pt;`) : null))));
+  $$('.around,.notes').forEach(e => e.title = 'Headers, footers and notes: change them in Word, or ask Mieru.');
+  hook(); addEventListener('resize', () => live ? turnTo(page) : fit()); new ResizeObserver(() => fit()).observe($('#desk'));
+}
+function hook() {
+  const d = body();
+  d.addEventListener('beforeinput', e => {
+    const k = e.inputType; if (rest.length) all(); if (k === 'historyUndo' || k === 'historyRedo') { e.preventDefault(); return k === 'historyUndo' ? travel(undo, redo) : travel(redo, undo); }
+    if (/^format/.test(k)) { e.preventDefault(); const f = { formatBold: 'b', formatItalic: 'i', formatUnderline: 'u', formatStrikeThrough: 'st' }[k]; return f && flip(f); }
+    if (k === 'insertParagraph') { e.preventDefault(); return split(); } if (/^insertFrom(Paste|Drop)/.test(k)) return e.preventDefault();
+    const p = paraOf(caret()?.startContainer); if (/^delete/.test(k) && caret()?.collapsed && kindOf(p) && /Backward/.test(k) && caretAtStart(p)) { e.preventDefault(); return list(kindOf(p)); }
+    before(/^insert/.test(k) ? 'type' : /^delete/.test(k) ? 'delete' : '');
+  });
+  d.addEventListener('input', () => { if (!body().firstElementChild) { body().append(para({ s: doc.normal, runs: [] })); getSelection().collapse($('p', body()), 0); } for (const n of [...body().childNodes]) if (n.nodeType === 3 || n.nodeName === 'BR' || n.nodeName === 'SPAN') { const p = para({ s: doc.normal, runs: [] }); n.before(p); if (n.nodeType === 3) p.replaceChildren(n); else n.remove(); } const p = paraOf(caret()?.startContainer); if (p && !p.childNodes.length) p.append(make('br')); changed(); });
+  d.addEventListener('paste', e => { e.preventDefault(); const f = [...e.clipboardData.files].find(f => /^image/.test(f.type)); f ? take(f, placed) : insertText(e.clipboardData.getData('text/plain')); });
+  d.addEventListener('drop', e => { e.preventDefault(); const r = document.caretRangeFromPoint?.(e.clientX, e.clientY); if (r) { getSelection().removeAllRanges(); getSelection().addRange(r); } [...e.dataTransfer.files].filter(f => /^image/.test(f.type)).forEach(f => take(f, placed)); });
+  $('#desk').addEventListener('click', e => { const l = e.target.closest('[data-to]'), a = e.target.closest('.atom.pic'), c = e.target.closest('[data-c]'); if (l && (e.metaKey || fixed)) { const u = l.dataset.to; if (u[0] !== '#') post({ op: 'open', url: u }); } else if (c) { const x = comments[c.dataset.c]; pop({ target: c }, make('p', {}, make('b', { textContent: x.by || 'Comment' })), make('p', { textContent: x.text }), ...items(['Ask Mieru to do this', () => { save(); post({ op: 'comment', text: x.text, quote: clean(paraOf(c)?.textContent || '').slice(0, 400), ...where(paraOf(c)) }); say('Added to your message.'); }])); } else if (a && !fixed) picture(a, { target: a }); else $$('.sel').forEach(x => x.classList.remove('sel')); });
+}
+const caretAtStart = p => { const r = caret().cloneRange(); r.setStart(p, 0); return !clean(r.toString()) && !r.cloneContents().querySelector('.atom:not(.mark)'); };
+addEventListener('keydown', e => {
+  const k = e.key, cmd = e.metaKey || e.ctrlKey, eat = () => e.preventDefault();
+  if (live) { eat(); if (k === 'Escape') leave(); else if (/Right|Down| |Enter/.test(k)) turnTo(page + (k === ' ' && e.shiftKey ? -1 : 1)); else if (/Left|Up|Backspace/.test(k)) turnTo(page - 1); else if (k === 'Home') turnTo(0); else if (k === 'End') turnTo(1e9); return; }
+  if (BOOT.mode !== 'edit') return; const low = k.toLowerCase();
+  if (cmd && low === 's') { eat(); return save(); } if (cmd && low === 'f') { eat(); return finding(true); } if (cmd && low === 'g') { eat(); return step(e.shiftKey ? -1 : 1); } if (cmd && k === 'Enter') { eat(); return readAll(); } if (cmd && low === 'p') { eat(); return exportAs('print'); }
+  if (cmd && (k === '=' || k === '+')) { eat(); return zoomBy(1.18); } if (cmd && k === '-') { eat(); return zoomBy(.85); } if (cmd && k === '0') { eat(); return zoomBy(0); }
+  if (k === 'Escape' && document.body.classList.contains('finding')) return finding(false); if (cmd && e.altKey && e.code === 'KeyM') { eat(); return comment(e); }
+  if (fixed || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+  if (cmd && low === 'z') { eat(); return e.shiftKey ? travel(redo, undo) : travel(undo, redo); } if (!caret()) return;
+  if (cmd && 'biu'.includes(low) && !e.altKey) { eat(); return flip(low); } if (cmd && low === 'k') { eat(); return link(e); }
+  if (cmd && e.altKey && /^Digit[0-3]$/.test(e.code)) { eat(); const s = byName(['normal', 'heading 1', 'heading 2', 'heading 3'][e.code[5]]); return s && style(s.id); }
+  if (k === 'Tab') { eat(); const c = cellNow(), p = paraOf(caret().startContainer); if (c) { const l = $$('td:not(.vm)', c.closest('table')), n = l[l.indexOf(c) + (e.shiftKey ? -1 : 1)]; if (!n && !e.shiftKey) tableDo('row'); const to = n || (e.shiftKey ? c : $$('td:not(.vm)', c.closest('table'))[l.length]); if (to) { const r = document.createRange(); r.selectNodeContents(to.firstElementChild); getSelection().removeAllRanges(); getSelection().addRange(r); } } else if (kindOf(p) || e.shiftKey) indent(e.shiftKey ? -1 : 1); else insertText('\t'); }
+});
+
+document.title = BOOT.name || 'Document';
+rest = doc.blocks.slice(); document.body.append(stage);
+if (BOOT.mode === 'edit') { build(); more(120); relabel(); fit(); state(); if (fixed) say('Shown from a converted copy: pictures may be missing.'); setTimeout(drip, 30); post({ op: 'hello' }); }
+else { document.body.append(make('div', { id: 'body', className: 'txt', style: `width:${P.w - P.left - P.right}pt` })); all(); relabel(); }
+</script></body></html>

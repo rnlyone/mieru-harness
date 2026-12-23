@@ -1,10 +1,9 @@
-// Local files in the Browser tab: video and audio in a player that follows the panel's
-// size, spreadsheets in an editable grid, Markdown rendered; anything WebKit shows by
-// itself (HTML, PDF, images, text) is loaded as it is.
+// Pages for local files. In the Browser: Markdown rendered; anything WebKit shows by itself
+// (HTML, images, text) is loaded as it is. In a document tab (docs.swift): video and audio in
+// a player that follows the panel's size.
 //
-// Spreadsheets and Markdown are read and written by mieru-kit, a small Rust program in
-// the app (Resources/kit/mieru-kit): calamine reads xlsx, xlsm, xls and ods; rust_xlsxwriter
-// and csv write them back; pulldown-cmark renders Markdown.
+// Markdown and Office files go through mieru-kit, a small Rust program in the app
+// (Resources/kit/mieru-kit).
 
 import AppKit
 import PDFKit
@@ -58,16 +57,6 @@ enum Kit {
         case .failure: return KitLite.markdown(text)
         }
     }
-
-    /// xlsx and xlsm are read in Swift, which also reads how they look; the kit reads the rest.
-    static func sheetRead(_ file: String) -> Result<Data, Failure> {
-        let ext = (file as NSString).pathExtension.lowercased()
-        return path == nil || ["xlsx", "xlsm", "csv", "tsv"].contains(ext) ? KitLite.sheetRead(file) : run(["sheet-read", file], timeout: 60)
-    }
-
-    static func sheetWrite(_ file: String, _ data: Data) -> Result<Data, Failure> {
-        path == nil ? KitLite.sheetWrite(file, data) : run(["sheet-write", file], input: data, timeout: 60)
-    }
 }
 
 func htmlEscape(_ s: String) -> String {
@@ -80,7 +69,8 @@ func htmlEscape(_ s: String) -> String {
 // ---------------------------------------------------------------------------
 
 enum LocalViewer {
-    static let media: Set<String> = ["mp4", "m4v", "mov", "webm", "mp3", "m4a", "wav", "aac", "ogg", "oga", "flac"]
+    static let audio: Set<String> = ["mp3", "m4a", "wav", "aac", "ogg", "oga", "flac"]
+    static let media = audio.union(["mp4", "m4v", "mov", "webm"])
     static let sheets: Set<String> = ["xlsx", "xlsm", "xls", "xlsb", "ods", "csv", "tsv"]
     static let markdown: Set<String> = ["md", "markdown", "mdown"]
     static let html: Set<String> = ["html", "htm"]
@@ -88,10 +78,10 @@ enum LocalViewer {
     /// What WebKit shows by itself.
     private static let web: Set<String> = ["html", "htm", "xhtml", "pdf", "svg", "png", "jpg", "jpeg", "gif", "webp", "heic", "avif", "tiff", "bmp", "ico", "txt"]
 
-    /// Kinds that open in the Browser tab rather than as a preview: it can play, edit, or run them.
+    /// Kinds that open in the Browser tab rather than as a preview: it can edit or run them.
     static func inBrowser(_ path: String) -> Bool {
         let ext = (path as NSString).pathExtension.lowercased()
-        return media.contains(ext) || sheets.contains(ext) || markdown.contains(ext) || html.contains(ext) || Deck.isDeck(path)
+        return markdown.contains(ext) || html.contains(ext)
     }
 
     /// A path typed in the address bar: /…, ~/…, or file://….
@@ -129,10 +119,7 @@ enum LocalViewer {
         } else if word.contains(ext) {
             guard let p = wordPage(file) else { return .failure(Kit.Failure(message: "\(file.lastPathComponent) is damaged, or isn't a Word document.")) }
             return .success((p, p.deletingLastPathComponent()))
-        } else if ext == "pdf", PDFDocument(url: file) == nil {
-            return .failure(Kit.Failure(message: "\(file.lastPathComponent) is damaged, or isn't a PDF."))
         } else if media.contains(ext) { html = mediaPage(file) }
-        else if sheets.contains(ext) { html = sheetPage(file) }
         else if markdown.contains(ext), let text = try? String(contentsOf: file, encoding: .utf8) { html = notePage(file, text, live: false) }
         else if !web.contains(ext) {
             // Code and other plain text; anything else has no page to show.
@@ -156,6 +143,12 @@ enum LocalViewer {
         guard (try? html.write(to: page, atomically: true, encoding: .utf8)) != nil else { return nil }
         lock.lock(); shows[page.lastPathComponent] = file.path; lock.unlock()
         return page
+    }
+    /// The file a viewer page shows.
+    static func source(of page: URL) -> URL? {
+        guard isViewerPage(page) else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        return shows[page.lastPathComponent].map { URL(fileURLWithPath: $0) }
     }
     /// The file `path` a page's message is about, when that page is the viewer of it.
     static func file(_ m: WKScriptMessage, _ path: String?) -> URL? {
@@ -193,7 +186,7 @@ enum LocalViewer {
     """
 
     static func mediaPage(_ file: URL) -> String {
-        let audio = ["mp3", "m4a", "wav", "aac", "ogg", "oga", "flac"].contains(file.pathExtension.lowercased())
+        let audio = LocalViewer.audio.contains(file.pathExtension.lowercased())
         let src = htmlEscape(file.absoluteString)
         // Sized by the page, so the player follows the panel as it is resized.
         return """
@@ -282,130 +275,6 @@ enum LocalViewer {
         post({op:'hello', path, live});
         </script></body></html>
         """
-    }
-
-    static func sheetPage(_ file: URL) -> String {
-        let json: String
-        switch Kit.sheetRead(file.path) {
-        case .success(let d): json = String(decoding: d, as: UTF8.self)
-        case .failure(let f):
-            return "<!doctype html><html><head>\(base)</head><body style='padding:20px'><b>\(htmlEscape(file.lastPathComponent))</b><p style='color:var(--soft)'>\(htmlEscape(f.message))</p></body></html>"
-        }
-        return """
-        <!doctype html><html><head>\(base)<title>\(htmlEscape(file.lastPathComponent))</title>
-        <style>
-        body{display:flex;flex-direction:column;height:100vh;overflow:hidden}
-        .bar{display:flex;gap:8px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--line);background:var(--head)}
-        .bar .name{font-weight:600;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-        .bar .note{color:var(--soft)}
-        .ann{display:none;align-items:center;gap:6px;padding:5px 8px;border-bottom:1px solid var(--line);background:var(--head)}
-        body.annotating .ann{display:flex}
-        .ann input{flex:1;font:inherit;padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
-        .ann .where{color:var(--soft);white-space:nowrap}
-        td.noted{box-shadow:inset 0 0 0 2px rgba(234,179,8,.9);background:rgba(234,179,8,.14)}
-        button{font:inherit;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:6px;padding:3px 10px;cursor:pointer}
-        button:disabled{opacity:.45;cursor:default}
-        .grid{flex:1;overflow:auto}
-        table{border-collapse:collapse;font-variant-numeric:tabular-nums}
-        th,td{border:1px solid var(--line);padding:3px 6px;min-width:64px;max-width:320px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-        th{position:sticky;top:0;background:var(--head);color:var(--soft);font-weight:500;z-index:1}
-        td.rn,th.rn{position:sticky;left:0;background:var(--head);color:var(--soft);min-width:36px;text-align:right;z-index:2}
-        td.num{text-align:right}
-        td:focus{outline:2px solid #2b6cb0;outline-offset:-2px;background:var(--sel)}
-        td.changed{background:rgba(255,196,0,.16)}
-        .tabs{display:flex;gap:2px;padding:4px 6px;border-top:1px solid var(--line);background:var(--head);overflow-x:auto}
-        .tabs button{border:none;background:transparent;border-radius:5px}
-        .tabs button.on{background:var(--bg);box-shadow:0 0 0 1px var(--line)}
-        /* A workbook with its own formatting is drawn as it prints: on paper, in its fonts and colours. */
-        body.paper .grid{background:#fff}
-        body.paper table{table-layout:fixed;color:#000;background:#fff}
-        body.paper td{border:1px solid transparent;padding:1px 4px;max-width:none;min-width:0;vertical-align:bottom;line-height:1.25}
-        body.paper.lines td{border-color:#e2e2e2}
-        body.paper th{background:#f3f3f3;color:#666;border:1px solid #d4d4d4;min-width:0}
-        body.paper td.rn{background:#f3f3f3;color:#666;border:1px solid #d4d4d4;text-align:center}
-        body.paper td.hc,body.paper th.hc{padding:0;border:none;font-size:0}
-        </style><style id="xf"></style></head><body>
-        <div class="bar"><span class="name"></span><span class="note"></span><button id="annotate" title="Click a cell, then comment on it">Annotate</button><button id="draft" style="display:none" title="Write the comments into a review file and attach it to your next message">Draft as Attachment</button><button id="save" disabled>Save</button></div>
-        <div class="ann"><span class="where">Click a cell</span><input id="comment" placeholder="What should change here?" disabled><button id="add" disabled>Comment</button></div>
-        <div class="grid"><table id="t"></table></div>
-        <div class="tabs" id="tabs"></div>
-        <script>
-        const book = \(json);
-        const path = \(jsonString(file.path));
-        let cur = 0, dirty = false;
-        const $ = s => document.querySelector(s);
-        $('.name').textContent = path.split('/').pop();
-        function col(i){let s='';i++;while(i>0){const m=(i-1)%26;s=String.fromCharCode(65+m)+s;i=Math.floor((i-1)/26)}return s}
-        function note(){const sh=book.sheets[cur];$('.note').textContent=(sh.truncated?'Showing the first '+sh.rows.length+' rows · read only':book.styled?'View only: saving here would drop its formatting':'')+(book.saveAs?' · saves as '+book.saveAs.split('/').pop():'')}
-        if(book.styled){
-          document.body.classList.add('paper');
-          $('#xf').textContent=(book.baseFont?'body.paper table{'+book.baseFont+'}':'')+(book.css||[]).map((c,i)=>c?'body.paper td.x'+i+'{'+c+'}':'').join('');
-        }
-        function draw(){
-          const sh=book.sheets[cur]||{rows:[]}; const t=$('#t'); t.innerHTML='';
-          const styled=!!book.styled;
-          document.body.classList.toggle('lines',styled&&sh.gridLines!==false);
-          let w=Math.max(1,...sh.rows.map(r=>r.length));
-          // Merged ranges: the first cell spans the rest, which are not drawn.
-          const span={}, covered=new Set();
-          (sh.merges||[]).forEach(([r1,c1,r2,c2])=>{span[r1+','+c1]=[r2-r1+1,c2-c1+1]; w=Math.max(w,c2+1);
-            for(let r=r1;r<=r2;r++)for(let c=c1;c<=c2;c++)if(r!==r1||c!==c1)covered.add(r+','+c);});
-          const widths=[], hidden=new Set();
-          if(styled){
-            const def=sh.defaultWidth||8.43;
-            for(let i=0;i<w;i++)widths[i]=def;
-            (sh.cols||[]).forEach(c=>{for(let i=c.min;i<=Math.min(c.max,w-1);i++){widths[i]=c.width; if(c.hidden)hidden.add(i);}});
-            const cg=document.createElement('colgroup'); cg.innerHTML='<col style="width:40px">'+widths.map((x,i)=>'<col style="width:'+(hidden.has(i)?0:Math.round(x*7+5))+'px">').join('');
-            t.appendChild(cg);
-          }
-          const head=t.insertRow(); head.innerHTML='<th class="rn"></th>'+Array.from({length:w},(_,i)=>'<th'+(hidden.has(i)?' class="hc"':'')+'>'+col(i)+'</th>').join('');
-          sh.rows.forEach((r,ri)=>{const tr=t.insertRow(); const n=tr.insertCell(); n.className='rn'; n.textContent=ri+1;
-            const h=sh.heights&&sh.heights[ri]; if(styled&&h)tr.style.height=Math.round(h*4/3)+'px';
-            const sr=(sh.s&&sh.s[ri])||[], tx=(sh.text&&sh.text[ri])||[];
-            for(let ci=0;ci<w;ci++){if(covered.has(ri+','+ci))continue; const td=tr.insertCell(); const v=r[ci]; const shown=tx[ci];
-              td.textContent=shown!=null?shown:v==null?'':String(v); if(typeof v==='number')td.className='num';
-              if(styled){const x=sr[ci]; if(x!=null)td.classList.add('x'+x); if(hidden.has(ci))td.classList.add('hc');
-                const sp=span[ri+','+ci]; if(sp){td.rowSpan=sp[0]; td.colSpan=sp[1];}
-                if(td.textContent.length>12)td.title=td.textContent;}
-              if(!sh.truncated&&!book.readOnly){td.contentEditable='true'; td.oninput=()=>{const x=td.textContent; while(r.length<=ci)r.push(''); const num=x.trim()!==''&&!isNaN(Number(x))&&!/^0\\d/.test(x.trim()); r[ci]=num?Number(x):x; td.classList.add('changed'); dirty=true; $('#save').disabled=false;};
-                td.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault(); const next=t.rows[ri+2]&&t.rows[ri+2].cells[ci+1]; if(next)next.focus();}}}}});
-          const tabs=$('#tabs'); tabs.innerHTML=''; book.sheets.forEach((s,i)=>{const b=document.createElement('button'); b.textContent=s.name; if(i===cur)b.className='on'; b.onclick=()=>{cur=i;draw()}; tabs.appendChild(b)});
-          tabs.style.display=book.sheets.length>1?'flex':'none'; note(); if(typeof refreshNotes==='function')refreshNotes();
-        }
-        // Annotation mode: a comment on a cell, kept until drafted into a review file.
-        let annotating=false, at=null; const notes=[];
-        function refreshNotes(){ $('#draft').style.display=notes.length?'':'none'; $('#draft').textContent='Draft '+notes.length+' Comment'+(notes.length===1?'':'s');
-          document.querySelectorAll('td.noted').forEach(td=>td.classList.remove('noted'));
-          const sh=book.sheets[cur]; notes.forEach(n=>{ if(n.sheet!==cur)return; const tr=$('#t').rows[n.r+1]; const td=tr&&tr.cells[n.c+1]; if(td){td.classList.add('noted'); td.title='Comment: '+n.comment;} }); }
-        $('#annotate').onclick=()=>{ annotating=!annotating; document.body.classList.toggle('annotating',annotating); $('#annotate').classList.toggle('on',annotating); };
-        $('#t').addEventListener('focusin',e=>{ const td=e.target.closest('td'); if(!td||td.classList.contains('rn'))return;
-          const ri=td.parentElement.rowIndex-1, ci=td.cellIndex-1; at={r:ri,c:ci,text:td.textContent};
-          $('.ann .where').textContent=book.sheets[cur].name+'!'+col(ci)+(ri+1); $('#comment').disabled=false; $('#add').disabled=false; });
-        function addNote(){ if(!at)return; const c=$('#comment').value.trim(); if(!c)return;
-          notes.push({sheet:cur,r:at.r,c:at.c,location:'Cell '+book.sheets[cur].name+'!'+col(at.c)+(at.r+1),quote:at.text,comment:c,page:1});
-          $('#comment').value=''; refreshNotes(); }
-        $('#add').onclick=addNote; $('#comment').onkeydown=e=>{ if(e.key==='Enter'){e.preventDefault(); addNote();} };
-        $('#draft').onclick=()=>{ window.webkit.messageHandlers.mieruAnnotate.postMessage(JSON.stringify({path, notes:notes.map(n=>({page:1,location:n.location,quote:n.quote,comment:n.comment}))})); };
-        window.mieruDrafted=(ok,msg)=>{ $('.note').textContent=ok?'Attached '+msg.split('/').pop():msg; if(ok){notes.length=0; refreshNotes();} };
-        $('#save').onclick=()=>{ $('#save').disabled=true; window.webkit.messageHandlers.mieruSheet.postMessage(JSON.stringify({path, sheets:book.sheets.map(s=>({name:s.name,rows:s.rows}))})); };
-        window.mieruSaved=(ok,msg)=>{ if(ok){dirty=false; document.querySelectorAll('td.changed').forEach(td=>td.classList.remove('changed')); $('.note').textContent='Saved '+msg.split('/').pop();} else {$('#save').disabled=false; $('.note').textContent=msg;} };
-        document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key==='s'){e.preventDefault(); if(dirty)$('#save').click();}});
-        draw();
-        </script></body></html>
-        """
-    }
-
-    /// Saves a grid sent back by the page; the path written, or why not.
-    static func saveSheet(_ message: String) -> Result<String, Kit.Failure> {
-        guard let d = message.data(using: .utf8), let o = try? JSONSerialization.jsonObject(with: d) as? J, let path = o.str("path") else {
-            return .failure(Kit.Failure(message: "The grid could not be read."))
-        }
-        switch Kit.sheetWrite(path, d) {
-        case .success(let out):
-            let written = (try? JSONSerialization.jsonObject(with: out) as? J)?.str("path") ?? path
-            return .success(written)
-        case .failure(let f): return .failure(f)
-        }
     }
 }
 

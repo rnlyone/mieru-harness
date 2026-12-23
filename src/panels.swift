@@ -20,15 +20,27 @@ final class RightPanel: NSView {
         let id: String
         let kind: Kind
         var title: String
-        let view: NSView
-        init(id: String, kind: Kind, title: String, view: NSView) { self.id = id; self.kind = kind; self.title = title; self.view = view }
+        let icon: String
+        /// The file a preview shows.
+        var file: URL?
+        private let make: () -> NSView
+        /// Made when the tab is first looked at: a tab nobody opens costs nothing.
+        private(set) var made: NSView?
+        var view: NSView { if let v = made { return v }; let v = make(); made = v; return v }
+        var doc: DocView? { made as? DocView }
+        init(id: String, kind: Kind, title: String, icon: String? = nil, file: URL? = nil, view: @escaping () -> NSView) { self.id = id; self.kind = kind; self.title = title; self.icon = icon ?? kind.icon; self.file = file; make = view }
+        /// Lets go of a document or browser; it is made again when wanted.
+        func rest() {
+            guard kind == .preview || kind == .browser, doc?.dirty != true, (made as? BrowserPanel)?.agentWorks != true else { return }
+            doc?.closing(); made?.removeFromSuperview(); made = nil
+        }
     }
 
     let files = FilesPanel()
     let terminal = TerminalPanel()
     let jobs = JobsPanel()
     let info = InfoPanel()
-    let browser = BrowserPanel()
+    var browser: BrowserPanel { browser(of: session) }
 
     private(set) var tabs: [Tab] = []
     private(set) var selected: String?
@@ -55,16 +67,17 @@ final class RightPanel: NSView {
     var onReveal: (() -> Void)?
     /// The current session's workspace folder, for files given relative to it.
     var workspaceRoot: (() -> String?)?
-    /// A review draft made in a preview's annotation mode, to attach to the next message.
-    var onDraftAttachment: ((URL) -> Void)? { didSet { browser.onDraftAttachment = onDraftAttachment } }
-    /// Files that open in a Browser tab: media in a player, spreadsheets in the grid.
+    /// The folder of any session.
+    var folder: ((String) -> String?)?
+    /// Whether this session has the panel open.
+    var opened = true { didSet { if opened != oldValue { save() } } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         strip.orientation = .horizontal
         strip.spacing = 2
         strip.alignment = .centerY
-        strip.distribution = .fillEqually
+        strip.distribution = .fill
         strip.translatesAutoresizingMaskIntoConstraints = false
         track.translatesAutoresizingMaskIntoConstraints = false
         track.addSubview(strip)
@@ -79,7 +92,7 @@ final class RightPanel: NSView {
         add.target = self
         add.action = #selector(showAddMenu)
         add.contentTintColor = Theme.inkSoft
-        add.toolTip = "Open Files, Terminal, Jobs, Info or Browser"
+        add.toolTip = "Open Files, Terminal, Jobs, Info, Browser or a document"
         add.setAccessibilityLabel("Open a tab")
         for k in Kind.menuOrder {
             let item = ClosureMenuItem(k.title) { [weak self] in self?.show(k) }
@@ -88,13 +101,14 @@ final class RightPanel: NSView {
         }
         addMenu.addItem(.separator())
         addMenu.addItem(ClosureMenuItem("New Browser Tab") { [weak self] in self?.show(.browser); self?.browser.newTab() })
+        addMenu.addItem(ClosureMenuItem("Open Document…") { [weak self] in self?.chooseDocument() })
         add.translatesAutoresizingMaskIntoConstraints = false
 
         host.translatesAutoresizingMaskIntoConstraints = false
         empty.orientation = .vertical
         empty.spacing = 6
         empty.addArrangedSubview(makeLabel("Nothing open", size: 13, weight: .semibold, color: Theme.inkSoft))
-        let hint = makeLabel("Use + to open Files, Terminal, Jobs, Info or Browser. Files and links from the chat open here too.", size: 12, color: Theme.inkSoft)
+        let hint = makeLabel("Use + to open Files, Terminal, Jobs, Info, Browser or a document. Files and links from the chat open here too.", size: 12, color: Theme.inkSoft)
         hint.alignment = .center
         hint.lineBreakMode = .byWordWrapping
         hint.cell?.wraps = true
@@ -134,15 +148,13 @@ final class RightPanel: NSView {
         ])
 
         files.onPreview = { [weak self] p in self?.preview(p) }
-        browser.onShowSource = { [weak self] f in self?.preview(f.path, source: true) }
         terminal.reveal = { [weak self] in self?.show(.terminal) }
         jobs.onCount = { [weak self] n in self?.jobsChanged(n) }
 
-        // Reopen what was open last time; a first launch starts with Files.
-        let saved = UserDefaults.standard.stringArray(forKey: "rightTabs") ?? ["files"]
-        for k in saved.compactMap(Kind.init(rawValue:)) where k != .preview { open(k, select: false) }
-        let sel = UserDefaults.standard.string(forKey: "rightTabSelected")
-        select(tabs.first { $0.id == sel }?.id ?? tabs.first?.id)
+        // A session nobody opened before starts with the kinds of tab last used; a first launch with Files.
+        tabs = (UserDefaults.standard.stringArray(forKey: "rightTabs") ?? ["files"]).compactMap(tab)
+        rebuildStrip()
+        select(tabs.first { $0.id == UserDefaults.standard.string(forKey: "rightTabSelected") }?.id ?? tabs.first?.id)
     }
     required init?(coder: NSCoder) { fatalError("not used") }
 
@@ -171,45 +183,87 @@ final class RightPanel: NSView {
 
     private func open(_ k: Kind, select doSelect: Bool) {
         if tabs.first(where: { $0.id == k.rawValue }) == nil {
-            tabs.append(Tab(id: k.rawValue, kind: k, title: title(for: k), view: view(for: k)))
+            tabs.append(tab(k))
             rebuildStrip()
         }
         if doSelect { select(k.rawValue) }
         save()
     }
 
+    private func tab(_ k: Kind) -> Tab {
+        let s = session
+        return Tab(id: k.rawValue, kind: k, title: title(for: k), view: { [unowned self] in k == .browser ? self.browser(of: s) : self.view(for: k) })
+    }
+    /// The tab an id names, as saved.
+    private func tab(_ id: String) -> Tab? {
+        guard id.hasPrefix("preview:") else { return Kind(rawValue: id).map { tab($0) } }
+        let f = String(id.dropFirst(8))
+        return FileManager.default.fileExists(atPath: f) ? fileTab(URL(fileURLWithPath: f), f) : nil
+    }
+
     private func title(for k: Kind) -> String {
         k == .jobs && jobsRunning > 0 ? "Jobs (\(jobsRunning))" : k.title
     }
 
-    /// A file of this session's workspace, in a tab of its own.
+    /// A file of this session's workspace: documents, code and pictures in a tab of their own,
+    /// what a browser runs (Markdown, HTML) in the Browser.
     func preview(_ path: String, source: Bool = false) {
-        guard let s = session else { return }
-        if !source, LocalViewer.inBrowser(path), let root = workspaceRoot?() ?? (path.hasPrefix("/") ? "/" : nil) {
-            let abs = path.hasPrefix("/") ? path : (root as NSString).appendingPathComponent(path)
-            onReveal?()
-            show(.browser)
-            browser.openLocal(URL(fileURLWithPath: abs))
-            return
+        guard session != nil else { return }
+        let abs = path.hasPrefix("/") ? path : workspaceRoot?().map { ($0 as NSString).appendingPathComponent(path) }
+        if !source, let f = abs {
+            if Documents.isDocument(f) { return openDocument(URL(fileURLWithPath: f)) }
+            if LocalViewer.inBrowser(f) { show(.browser); browser.openLocal(URL(fileURLWithPath: f)); return }
         }
-        let id = "preview:" + path
+        openFile(URL(fileURLWithPath: abs ?? path), path)
+    }
+    func openDocument(_ file: URL) { openFile(file, file.path) }
+
+    private func openFile(_ file: URL, _ path: String) {
         onReveal?()
-        if tabs.first(where: { $0.id == id }) == nil {
-            let v = FilePreview(api: api, scope: s, path: path)
-            v.absolutePath = path.hasPrefix("/") ? path : workspaceRoot?().map { ($0 as NSString).appendingPathComponent(path) }
-            v.onDraft = { [weak self] u in self?.onDraftAttachment?(u) }
-            tabs.append(Tab(id: id, kind: .preview, title: (path as NSString).lastPathComponent, view: v))
-            rebuildStrip()
-        }
+        let id = "preview:" + file.standardizedFileURL.path
+        if !tabs.contains(where: { $0.id == id }) { tabs.append(fileTab(file, path)); rebuildStrip() }
         select(id)
+        save()
+    }
+    private func fileTab(_ file: URL, _ path: String) -> Tab {
+        let doc = Documents.isDocument(file.path), s = session ?? ""
+        return Tab(id: "preview:" + file.standardizedFileURL.path, kind: .preview, title: Deck.isDeck(file.path) ? Deck.name(file) : file.lastPathComponent, icon: doc ? Documents.icon(file.path) : Pictures.isPicture(file.path) ? "photo" : nil, file: file) { [weak self] in
+            if Pictures.isPicture(file.path) { return ImageDoc(file) }
+            guard doc else { return FilePreview(api: self?.api, scope: s, path: path) }
+            let v = Documents.view(file)
+            v.onDirty = { [weak self] in self?.markDirty() }
+            return v
+        }
+    }
+    private func chooseDocument() {
+        let p = NSOpenPanel()
+        p.allowedFileTypes = Documents.types
+        p.directoryURL = workspaceRoot?().map { URL(fileURLWithPath: $0) }
+        let end: (NSApplication.ModalResponse) -> Void = { [weak self] r in if r == .OK, let u = p.url { self?.preview(u.path) } }
+        if let w = window { p.beginSheetModal(for: w, completionHandler: end) } else { end(p.runModal()) }
     }
 
-    func demoAnnotate() { (tabs.first { $0.id == selected }?.view as? FilePreview)?.demoAnnotate() }
+    /// The document in front, and all with changes nobody saved, in any session.
+    var document: DocView? { tabs.first { $0.id == selected }?.doc }
+    var unsaved: [DocView] { (tabs + parked.values.flatMap { $0.tabs }).compactMap { $0.doc }.filter { $0.dirty } }
+    var hasDocuments: Bool { (tabs + parked.values.flatMap { $0.tabs }).contains { $0.doc != nil } }
+    func flush() { for t in tabs + parked.values.flatMap({ $0.tabs }) { t.doc?.closing() } }
+    private func markDirty() {
+        for case let b as PanelTabButton in strip.arrangedSubviews { if let t = tabs.first(where: { $0.id == b.tabId }), t.doc != nil { b.setTitle(t.title + (t.doc?.dirty == true ? " •" : "")) } }
+    }
+
+    func demoAnnotate() { (document as? PDFDocView)?.demo() }
 
     func close(_ id: String) {
+        guard let d = tabs.first(where: { $0.id == id })?.doc, d.dirty else { return drop(id) }
+        select(id)
+        Documents.settle([d], in: window) { [weak self] ok in if ok { self?.drop(id) } }
+    }
+    private func drop(_ id: String) {
         guard let i = tabs.firstIndex(where: { $0.id == id }) else { return }
         let t = tabs.remove(at: i)
-        t.view.removeFromSuperview()
+        t.doc?.closing()
+        t.made?.removeFromSuperview()
         if selected == id { select(tabs.indices.contains(i) ? tabs[i].id : tabs.last?.id) }
         rebuildStrip()
         save()
@@ -217,7 +271,7 @@ final class RightPanel: NSView {
 
     func select(_ id: String?) {
         selected = id
-        for t in tabs where t.id != id { t.view.removeFromSuperview() }
+        for t in tabs where t.id != id { t.made?.removeFromSuperview() }
         if let t = tabs.first(where: { $0.id == id }) {
             if t.view.superview !== host {
                 t.view.translatesAutoresizingMaskIntoConstraints = false
@@ -237,26 +291,119 @@ final class RightPanel: NSView {
         }
         empty.isHidden = id != nil
         for case let b as PanelTabButton in strip.arrangedSubviews { b.isSelected = b.tabId == id }
+        sizeTabs()
         if let id = id, !id.hasPrefix("preview:") { UserDefaults.standard.set(id, forKey: "rightTabSelected") }
+        save()
     }
 
     private func rebuildStrip() {
         strip.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for t in tabs {
-            let b = PanelTabButton(id: t.id, title: t.title, icon: t.kind.icon,
+            let b = PanelTabButton(id: t.id, title: t.title, icon: t.icon,
                                    select: { [weak self] in self?.select(t.id) },
                                    close: { [weak self] in self?.close(t.id) })
             b.isSelected = t.id == selected
-            if t.kind == .preview { b.fullTip = (t.view as? FilePreview)?.path }
+            b.fullTip = t.file?.path
             strip.addArrangedSubview(b)
-            // Every tab the same width, whatever its title (fillEqually alone yields to a long one).
-            if let first = strip.arrangedSubviews.first, first !== b { b.widthAnchor.constraint(equalTo: first.widthAnchor).isActive = true }
         }
+        sizeTabs()
         track.isHidden = tabs.isEmpty
+        markDirty()
     }
 
-    private func save() {
-        UserDefaults.standard.set(tabs.filter { $0.kind != .preview }.map { $0.id }, forKey: "rightTabs")
+    // -- one state for each session ------------------------------------------------------------
+
+    // Its tabs, the one in front, its web pages and whether the panel is open: all come back
+    // with the session, also after a restart.
+    private var parked: [String: (tabs: [Tab], front: String?)] = [:]
+    /// Sessions shown lately, newest last: their documents and pages stay as they were left.
+    private var lately: [String] = []
+    private var browsers: [String: BrowserPanel] = [:]
+    private static let stateKey = "sessionPanels"
+    private static func saved(_ s: String?) -> J? { (UserDefaults.standard.dictionary(forKey: stateKey) ?? [:]).obj(s ?? "") }
+
+    /// A session's own browser: an agent works in it, whatever session is on screen.
+    func browser(of s: String?) -> BrowserPanel {
+        if let b = browsers[s ?? ""] { return b }
+        let d = UserDefaults.standard, r = RightPanel.saved(s)
+        // Before sessions had their own, there was one list of pages: the first session opened gets it.
+        let old = r == nil ? d.array(forKey: "browserTabs") as? [[String: String]] : nil
+        if old != nil { d.removeObject(forKey: "browserTabs") }
+        let b = BrowserPanel(pages: r?["web"] as? [[String: String]] ?? old ?? [], page: r?.int("page") ?? 0)
+        b.workspaceRoot = { [weak self] in s.flatMap { self?.folder?($0) } ?? self?.workspaceRoot?() }
+        b.onShowSource = { [weak self] f in self?.preview(f.path, source: true) }
+        b.onDocument = { [weak self] f in if self?.session == s { self?.openDocument(f) } }
+        b.onChange = { [weak self, weak b] in if let self = self, let b = b { self.save(self.browsers.first { $0.value === b }?.key) } }
+        browsers[s ?? ""] = b
+        return b
+    }
+    /// The agent of session `s` opens a page: its Browser tab comes forward there.
+    func showBrowser(of s: String) {
+        if s == session { return show(.browser) }
+        if parked[s] == nil { let now = session; session = s; parked[s] = kept(s) ?? ([], nil); session = now }
+        if !parked[s]!.tabs.contains(where: { $0.kind == .browser }) {
+            parked[s]!.tabs.append(Tab(id: Kind.browser.rawValue, kind: .browser, title: Kind.browser.title, view: { [unowned self] in self.browser(of: s) }))
+        }
+        parked[s]!.front = Kind.browser.rawValue
+        save(s)
+    }
+
+    /// What `s` (the session being switched to) had open.
+    private func kept(_ s: String) -> (tabs: [Tab], front: String?)? {
+        parked.removeValue(forKey: s) ?? RightPanel.saved(s).map { r in ((r["tabs"] as? [String] ?? []).compactMap(tab), r.str("front")) }
+    }
+
+    private func switchState(to next: String?) {
+        let old = session ?? "", new = next ?? "", kinds = tabs.compactMap { $0.kind == .preview ? nil : $0.kind }, front = selected
+        for t in tabs { t.made?.removeFromSuperview() }
+        browsers[old]?.hush()
+        parked[old] = (tabs, front)
+        lately = lately.filter { $0 != old && $0 != new } + [old]
+        session = next
+        let own = kept(new)
+        // A new session goes on with what was opened before its first message.
+        if own == nil, old.isEmpty, let b = browsers.removeValue(forKey: old) { browsers[new] = b; parked[old] = nil }
+        tabs = own?.tabs ?? kinds.map { tab($0) }
+        for (k, l) in parked where !lately.suffix(2).contains(k) {
+            l.tabs.forEach { $0.rest() }
+            if browsers[k]?.agentWorks == false { browsers[k] = nil }
+        }
+        rebuildStrip()
+        if let o = RightPanel.saved(next)?["open"] as? Bool { opened = o }
+        let want = own == nil ? front : own?.front
+        select(tabs.first { $0.id == want }?.id ?? tabs.first?.id)
+    }
+
+    private var tabWidths: [NSLayoutConstraint] = []
+    /// Every tab the same width, whatever its title; when they get narrow the one in front keeps room for its name.
+    private func sizeTabs() {
+        NSLayoutConstraint.deactivate(tabWidths)
+        tabWidths = []
+        let all = strip.arrangedSubviews, front = all.first { ($0 as? PanelTabButton)?.isSelected == true } ?? all.first
+        guard let f = front, let other = all.first(where: { $0 !== f }) else { return }
+        for b in all where b !== f && b !== other { tabWidths.append(b.widthAnchor.constraint(equalTo: other.widthAnchor)) }
+        let same = f.widthAnchor.constraint(equalTo: other.widthAnchor), room = f.widthAnchor.constraint(greaterThanOrEqualToConstant: 132)
+        same.priority = NSLayoutConstraint.Priority(500)
+        room.priority = NSLayoutConstraint.Priority(600)
+        tabWidths += [f.widthAnchor.constraint(greaterThanOrEqualTo: other.widthAnchor), same, room]
+        NSLayoutConstraint.activate(tabWidths)
+    }
+
+    private func save() { save(session) }
+    private func save(_ s: String?) {
+        let d = UserDefaults.standard, here = s == session, state = here ? (tabs: tabs, front: selected) : parked[s ?? ""]
+        if here { d.set(tabs.filter { $0.kind != .preview }.map { $0.id }, forKey: "rightTabs") }
+        guard let s = s, !s.isEmpty, let now = state else { return }
+        var all = d.dictionary(forKey: RightPanel.stateKey) ?? [:], r = all.obj(s) ?? [:]
+        r["tabs"] = now.tabs.map { $0.id }
+        r["front"] = now.front
+        if here { r["open"] = opened }
+        if let b = browsers[s] { r["web"] = b.pages; r["page"] = b.page }
+        r["at"] = Date().timeIntervalSince1970
+        all[s] = r
+        // The 100 sessions used last are remembered.
+        if all.count > 100, let k = all.keys.min(by: { (all.obj($0)?.num("at") ?? 0) < (all.obj($1)?.num("at") ?? 0) }) { all[k] = nil }
+        d.set(all, forKey: RightPanel.stateKey)
     }
 
     /// A job started from the chat brings the Jobs tab forward.
@@ -274,10 +421,8 @@ final class RightPanel: NSView {
     func bind(api: DSHAPI?, session: String?, projections: ProjectionStore?) {
         let changed = session != self.session
         self.api = api
-        self.session = session
         if changed {
-            // Previews belong to the session's workspace.
-            for t in tabs where t.kind == .preview { close(t.id) }
+            switchState(to: session)
             jobsRunning = 0
         }
         binding = true
@@ -640,6 +785,7 @@ final class TerminalPanel: NSView {
     func bind(api: DSHAPI?, session: String?) {
         guard session != self.session else { return }
         self.api = api
+        if let s = self.session { last[s] = terminalId }
         self.session = session
         detach()
         terminals = []
@@ -650,8 +796,10 @@ final class TerminalPanel: NSView {
     func activate() {
         guard let s = session else { return }
         api?.call("terminal/shells", ["agentId": s]) { [weak self] r in if case .success(let v) = r { self?.shells = v as? [J] ?? [] } }
-        reloadList(select: terminalId)
+        reloadList(select: terminalId ?? last[s])
     }
+    /// The terminal each session had in front.
+    private var last: [String: String] = [:]
 
     private func reloadList(select: String?) {
         guard let s = session else { return }
@@ -1105,7 +1253,7 @@ final class InfoPanel: NSView {
 }
 
 // ---------------------------------------------------------------------------
-// One file, shown in its own tab: images, PDF, Office documents (as PDF), text.
+// One file, shown in its own tab: text. (Documents: docs.swift, pictures: picture.swift.)
 // ---------------------------------------------------------------------------
 
 final class FilePreview: NSView {
@@ -1125,25 +1273,17 @@ final class FilePreview: NSView {
     private func load() {
         let s = scope
         let ext = (path as NSString).pathExtension.lowercased()
-        let images = ["png", "jpg", "jpeg", "gif", "webp", "heic", "tiff", "bmp", "ico"]
-        let office = ["doc", "docx", "xls", "xlsx", "ppt", "pptx"]
         let path = self.path
         show(makeLabel("Loading \((path as NSString).lastPathComponent)…", size: 12, color: Theme.inkSoft))
-        if images.contains(ext) || ext == "pdf" || ext == "svg" {
-            api?.readBytes(scope: s, path: path) { [weak self] data in
-                guard let self = self else { return }
-                if ext == "pdf", let d = data, let doc = PDFDocument(data: d) { self.showPDF(doc) }
-                else if let d = data, let img = NSImage(data: d) {
-                    let v = NSImageView(image: img)
-                    v.imageScaling = .scaleProportionallyDown
-                    self.show(v)
-                } else { self.show(makeLabel("This file cannot be previewed.", size: 12, color: Theme.inkSoft)) }
-            }
-        } else if office.contains(ext) {
+        if ["ppt", "key", "pages", "numbers"].contains(ext) {
             api?.call("officeToPdf/render", ["workspaceFileScopeId": s, "path": path, "priority": "foreground"]) { [weak self] r in
                 guard let self = self else { return }
                 if case .success(let v) = r, let j = v as? J, let d = (j["data"] as? Data) ?? (j["bytes"] as? Data) ?? (j["pdf"] as? Data), let doc = PDFDocument(data: d) {
-                    self.showPDF(doc)
+                    let p = PDFView()
+                    p.document = doc
+                    p.autoScales = true
+                    p.backgroundColor = .clear
+                    self.show(p)
                 } else if case .failure(let e) = r {
                     self.show(selectable(plain("Preview failed: \(e.description)", size: 12, color: Theme.inkSoft)))
                 } else { self.show(makeLabel("This document cannot be previewed.", size: 12, color: Theme.inkSoft)) }
@@ -1173,237 +1313,6 @@ final class FilePreview: NSView {
         }
     }
 
-    // -- annotation mode -------------------------------------------------------------------
-
-    /// The file on disk, for placing comments back in it (slide, paragraph, cell).
-    var absolutePath: String?
-    var onDraft: ((URL) -> Void)?
-    private struct Note { let page: Int; let quote: String; let comment: String; let location: String; let marks: [PDFAnnotation] }
-    private var notes: [Note] = []
-    private var annotating = false
-    private weak var pdf: AnnotatingPDFView?
-    private let annotateButton = NSButton()
-    private let notesButton = NSPopUpButton(frame: .zero, pullsDown: true)
-    private let draftButton = NSButton()
-    private var commentPopover: NSPopover?
-
-    private func showPDF(_ doc: PDFDocument) {
-        let v = AnnotatingPDFView()
-        v.document = doc
-        v.autoScales = true
-        v.backgroundColor = .clear
-        v.onSelectionDone = { [weak self] in self?.selectionDone() }
-        v.onRegion = { [weak self] page, rect in self?.regionDone(page, rect) }
-        pdf = v
-        show(v)
-        addToolbar(above: v)
-    }
-
-    /// Annotate, the comments made so far, and Draft as Attachment, over the document.
-    private func addToolbar(above v: NSView) {
-        guard let card = v.superview else { return }
-        annotateButton.title = " Annotate"
-        annotateButton.image = symbol("highlighter", "Annotate", size: 12)
-        annotateButton.imagePosition = .imageLeading
-        annotateButton.setButtonType(.pushOnPushOff)
-        annotateButton.bezelStyle = .recessed
-        annotateButton.font = .systemFont(ofSize: 12, weight: .medium)
-        annotateButton.target = self
-        annotateButton.action = #selector(toggleAnnotate)
-        annotateButton.toolTip = "Select text, or drag a box around anything else, then comment on it"
-        notesButton.isBordered = false
-        notesButton.font = .systemFont(ofSize: 12)
-        (notesButton.cell as? NSPopUpButtonCell)?.arrowPosition = .arrowAtBottom
-        draftButton.title = "Draft as Attachment"
-        draftButton.bezelStyle = .recessed
-        draftButton.font = .systemFont(ofSize: 12, weight: .medium)
-        draftButton.target = self
-        draftButton.action = #selector(draftNotes)
-        draftButton.toolTip = "Write the comments into a review file and attach it to your next message"
-        let hint = makeLabel("Select text, or drag a box around a picture (⌥ over text)", size: 11.5, color: Theme.inkSoft)
-        hint.identifier = NSUserInterfaceItemIdentifier("hint")
-        let bar = hstack([annotateButton, hint, NSView(), notesButton, draftButton], spacing: 8)
-        bar.alignment = .centerY
-        bar.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(bar)
-        // The card moves down to make room for the bar.
-        for c in constraints where (c.firstItem as? NSView) === card && c.firstAttribute == .top { c.isActive = false }
-        NSLayoutConstraint.activate([
-            bar.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            bar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            card.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 6),
-        ])
-        refreshToolbar()
-    }
-
-    private func refreshToolbar() {
-        annotateButton.state = annotating ? .on : .off
-        annotateButton.contentTintColor = annotating ? .controlAccentColor : Theme.ink
-        (annotateButton.superview?.subviews.first { $0.identifier?.rawValue == "hint" })?.isHidden = !annotating || !notes.isEmpty
-        notesButton.isHidden = notes.isEmpty
-        draftButton.isHidden = notes.isEmpty
-        notesButton.removeAllItems()
-        notesButton.addItem(withTitle: "\(notes.count) comment\(notes.count == 1 ? "" : "s")")
-        for (i, n) in notes.enumerated() {
-            let title = "p. \(n.page): " + (n.comment.isEmpty ? "“" + n.quote.prefix(40) + "”" : String(n.comment.prefix(60)))
-            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            let sub = NSMenu()
-            sub.addItem(ClosureMenuItem("Go to Comment") { [weak self] in
-                guard let self = self, let mark = self.notes[safe: i]?.marks.first, let page = mark.page else { return }
-                self.pdf?.go(to: mark.bounds, on: page)
-            })
-            sub.addItem(ClosureMenuItem("Remove Comment") { [weak self] in self?.removeNote(i) })
-            item.submenu = sub
-            notesButton.menu?.addItem(item)
-        }
-        if notes.count > 1 {
-            notesButton.menu?.addItem(.separator())
-            notesButton.menu?.addItem(ClosureMenuItem("Remove All Comments") { [weak self] in
-                guard let self = self else { return }
-                while !self.notes.isEmpty { self.removeNote(0) }
-            })
-        }
-    }
-
-    /// Turns annotation on, comments on one phrase and opens the box for another (visual checks).
-    func demoAnnotate() {
-        guard let doc = pdf?.document else { return }
-        toggleAnnotate()
-        if let a = doc.findString("cara hidup", withOptions: .caseInsensitive).first { addNote(a, quote: a.string ?? "", comment: "Make this the title.") }
-        if let b = doc.findString("120 shops in the city", withOptions: .caseInsensitive).first { pdf?.setCurrentSelection(b, animate: false); selectionDone() }
-        else if let p = doc.page(at: 0) { let b = p.bounds(for: .cropBox); regionDone(p, NSRect(x: b.minX + b.width * 0.2, y: b.midY, width: b.width * 0.5, height: b.height * 0.2)) }
-    }
-
-    @objc private func toggleAnnotate() {
-        annotating.toggle()
-        pdf?.annotating = annotating
-        refreshToolbar()
-    }
-
-    private func removeNote(_ i: Int) {
-        guard notes.indices.contains(i) else { return }
-        for m in notes[i].marks { m.page?.removeAnnotation(m) }
-        notes.remove(at: i)
-        refreshToolbar()
-    }
-
-    /// Text selected while annotating: ask for the comment beside it.
-    private func selectionDone() {
-        guard annotating, let v = pdf, let sel = v.currentSelection, let page = sel.pages.first,
-              let quote = sel.string?.trimmingCharacters(in: .whitespacesAndNewlines), !quote.isEmpty else { return }
-        askComment(quote, at: sel.bounds(for: page), on: page) { [weak self] in self?.addNote(sel, quote: quote, comment: $0) }
-    }
-
-    /// A box drawn while annotating: it is marked at once and goes away if no comment is made.
-    private func regionDone(_ page: PDFPage, _ rect: NSRect) {
-        guard annotating, let doc = pdf?.document else { return }
-        let all = page.bounds(for: .cropBox), n = doc.index(for: page) + 1
-        let quote = page.selection(for: rect)?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let place = String(format: "Page %d, region x=%.2f y=%.2f w=%.2f h=%.2f (fractions of the page, from its top left)", n,
-                           (rect.minX - all.minX) / all.width, (all.maxY - rect.maxY) / all.height, rect.width / all.width, rect.height / all.height)
-        let mark = PDFAnnotation(bounds: rect, forType: .square, withProperties: nil)
-        mark.color = .systemOrange
-        mark.interiorColor = NSColor.systemYellow.withAlphaComponent(0.18)
-        page.addAnnotation(mark)
-        askComment(quote.isEmpty ? "Region of page \(n)" : quote, at: rect, on: page, cancelled: { page.removeAnnotation(mark) }) { [weak self] c in
-            mark.contents = c
-            self?.add(Note(page: n, quote: quote, comment: c, location: place, marks: [mark]))
-        }
-    }
-
-    private func askComment(_ quote: String, at area: NSRect, on page: PDFPage, cancelled: (() -> Void)? = nil, _ done: @escaping (String) -> Void) {
-        guard let v = pdf else { return }
-        commentPopover?.close()
-        let field = NSTextField(string: "")
-        field.placeholderString = "What should change here?"
-        field.font = .systemFont(ofSize: 13)
-        field.widthAnchor.constraint(equalToConstant: 280).isActive = true
-        let quoteLabel = makeLabel("“" + String(quote.prefix(140)) + (quote.count > 140 ? "…”" : "”"), size: 11.5, color: Theme.inkSoft)
-        quoteLabel.maximumNumberOfLines = 3
-        quoteLabel.preferredMaxLayoutWidth = 280
-        let pop = NSPopover()
-        pop.behavior = .transient
-        var kept = false
-        let add = pushButton("Comment", primary: true) { [weak pop] in
-            kept = true
-            done(field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines))
-            pop?.close()
-        }
-        if let c = cancelled {
-            var token: NSObjectProtocol?
-            token = NotificationCenter.default.addObserver(forName: NSPopover.didCloseNotification, object: pop, queue: .main) { _ in
-                if !kept { c() }
-                token.map(NotificationCenter.default.removeObserver)
-            }
-        }
-        add.keyEquivalent = "\r"
-        let cancel = pushButton("Cancel") { [weak pop] in pop?.close() }
-        let box = vstack([quoteLabel, field, hstack([NSView(), cancel, add], spacing: 8)], spacing: 8)
-        box.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
-        let vc = NSViewController()
-        vc.view = box
-        pop.contentViewController = vc
-        let rect = v.convert(area, from: page)
-        pop.show(relativeTo: rect.insetBy(dx: -2, dy: -2), of: v, preferredEdge: .maxY)
-        commentPopover = pop
-        DispatchQueue.main.async { field.window?.makeFirstResponder(field) }
-    }
-
-    private func addNote(_ sel: PDFSelection, quote: String, comment: String) {
-        guard let doc = pdf?.document else { return }
-        var marks: [PDFAnnotation] = []
-        for line in sel.selectionsByLine() {
-            guard let page = line.pages.first else { continue }
-            let mark = PDFAnnotation(bounds: line.bounds(for: page), forType: .highlight, withProperties: nil)
-            mark.color = NSColor.systemYellow.withAlphaComponent(0.45)
-            if !comment.isEmpty { mark.contents = comment }
-            page.addAnnotation(mark)
-            marks.append(mark)
-        }
-        let first = sel.pages.first.map { doc.index(for: $0) + 1 } ?? 1
-        add(Note(page: first, quote: quote, comment: comment, location: "", marks: marks))
-        pdf?.clearSelection()
-    }
-
-    private func add(_ n: Note) { notes.append(n); refreshToolbar() }
-
-    /// The comments as a review file (Rust places each in the source file), then attached.
-    @objc private func draftNotes() {
-        guard !notes.isEmpty else { return }
-        let file = absolutePath ?? path
-        let name = (file as NSString).lastPathComponent
-        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-        let out = mieruDataDir() + "/annotations/\((name as NSString).deletingPathExtension) review \(stamp.prefix(19)).md"
-        let input: J = ["out": out, "notes": notes.map { ["page": $0.page, "quote": $0.quote, "comment": $0.comment, "location": $0.location] as J }]
-        draftButton.isEnabled = false
-        let notes = self.notes
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            var made: String?
-            if case .success(let d) = Kit.run(["annotate", file], input: Data(jsonText(input, pretty: false).utf8), timeout: 30),
-               let j = try? JSONSerialization.jsonObject(with: d) as? J { made = j.str("path") }
-            // Without the kit, the same draft with pages only.
-            if made == nil { made = FilePreview.writeDraft(file: file, notes: notes.map { ($0.page, $0.quote, ($0.location.isEmpty ? "" : $0.location + ": ") + $0.comment) }, to: out) }
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.draftButton.isEnabled = true
-                guard let p = made else { NSSound.beep(); return }
-                self.onDraft?(URL(fileURLWithPath: p))
-            }
-        }
-    }
-
-    static func writeDraft(file: String, notes: [(Int, String, String)], to out: String) -> String? {
-        var md = "# Review notes: \((file as NSString).lastPathComponent)\n\nFile: `\(file)`\n\nComments made on this file in the preview. Use them to revise it.\n"
-        for (i, n) in notes.enumerated() {
-            let quote: String = n.1.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n")
-            let comment: String = n.2.isEmpty ? "(No comment: revisit this part.)" : n.2
-            md += "\n## \(i + 1). Page \(n.0)\n\n\(quote)\n\n\(comment)\n"
-        }
-        try? FileManager.default.createDirectory(atPath: (out as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-        return (try? md.write(toFile: out, atomically: true, encoding: .utf8)) == nil ? nil : out
-    }
-
     private func show(_ v: NSView) {
         subviews.forEach { $0.removeFromSuperview() }
         guard v is NSTextField else {
@@ -1423,47 +1332,6 @@ final class FilePreview: NSView {
             v.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
             v.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -8),
         ])
-    }
-}
-
-/// A PDF view that says when a selection made with the mouse is finished.
-final class AnnotatingPDFView: PDFView {
-    var annotating = false
-    var onSelectionDone: (() -> Void)?
-    var onRegion: ((PDFPage, NSRect) -> Void)?
-    private var opened = false
-
-    /// PDFKit laid the pages out before the view had a size, which leaves it at the end of the file.
-    override func layout() {
-        super.layout()
-        guard !opened, bounds.height > 50, let p = document?.page(at: 0) else { return }
-        opened = true
-        DispatchQueue.main.async { self.go(to: PDFDestination(page: p, at: NSPoint(x: 0, y: p.bounds(for: .cropBox).maxY))) }
-    }
-
-    /// While annotating, a drag that starts off the text (or with ⌥) draws a box.
-    override func mouseDown(with event: NSEvent) {
-        let from = convert(event.locationInWindow, from: nil)
-        guard annotating, event.modifierFlags.contains(.option) || !areaOfInterest(for: from).contains(.textArea),
-              let page = page(for: from, nearest: false), let win = window else { return super.mouseDown(with: event) }
-        let box = NSBox(frame: .zero)
-        box.boxType = .custom
-        box.borderColor = .systemOrange
-        box.fillColor = NSColor.systemYellow.withAlphaComponent(0.18)
-        addSubview(box)
-        let limit = convert(page.bounds(for: .cropBox), from: page)
-        while let e = win.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
-            let to = convert(e.locationInWindow, from: nil)
-            box.frame = NSRect(x: min(from.x, to.x), y: min(from.y, to.y), width: abs(to.x - from.x), height: abs(to.y - from.y)).intersection(limit)
-            if e.type == .leftMouseUp { break }
-        }
-        box.removeFromSuperview()
-        if box.frame.width > 6, box.frame.height > 6 { onRegion?(page, convert(box.frame, to: page)) }
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        super.mouseUp(with: event)
-        if annotating { onSelectionDone?() }
     }
 }
 

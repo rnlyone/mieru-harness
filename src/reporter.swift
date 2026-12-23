@@ -205,7 +205,12 @@ enum Reporter {
             guard let d = (try? fm.attributesOfItem(atPath: dir + "/" + n))?[.modificationDate] as? Date, d > since else { return nil }
             return (n, d)
         }.sorted { $0.1 > $1.1 }
-        guard let newest = crashes.first, let raw = try? String(contentsOfFile: dir + "/" + newest.0, encoding: .utf8) else { return nil }
+        // This copy's own crashes only: a test build of Mieru leaves its files in the same folder.
+        let mine = NSRegularExpression.escapedPattern(for: Bundle.main.bundleIdentifier ?? "app.dsh.native")
+        func text(_ n: String) -> String? {
+            (try? String(contentsOfFile: dir + "/" + n, encoding: .utf8)).flatMap { $0.range(of: "(\"bundleID\"\\s*:\\s*\"\(mine)\"|Identifier:\\s+\(mine)\\s)", options: .regularExpression) == nil ? nil : $0 }
+        }
+        guard let (newest, raw) = crashes.lazy.compactMap({ c in text(c.0).map { (c, $0) } }).first else { return nil }
         // The .ips header names the crash: exception type and the crashed thread's top frame.
         var title = "Mieru quit unexpectedly"
         if let r = raw.range(of: "\"exception\"\\s*:\\s*\\{[^}]*\"type\"\\s*:\\s*\"([^\"]+)\"", options: .regularExpression) {
@@ -216,8 +221,7 @@ enum Reporter {
         } else if let r = raw.range(of: "Exception Type:[^\n]+", options: .regularExpression) {
             title += ": " + raw[r].dropFirst("Exception Type:".count).trimmingCharacters(in: .whitespaces)
         }
-        let more = crashes.count > 1 ? " (\(crashes.count) crashes since the last report)" : ""
-        return (title + more, String(raw.prefix(300_000)), newest.0)
+                return (title, String(raw.prefix(300_000)), newest.0)
     }
 
     static func markCrashesSeen() {

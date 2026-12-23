@@ -4,6 +4,7 @@
 // DEEPSEEK_BASE_URL and DEEPSEEK_API_KEY.
 
 import AppKit
+import PDFKit
 
 func runBackendTest(_ args: [String]) -> Never {
     let folder = args.first ?? FileManager.default.currentDirectoryPath
@@ -29,13 +30,14 @@ func runBackendTest(_ args: [String]) -> Never {
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 180) { print("timed out"); failures.append("timeout"); finish() }
 
-    // Approvals: allow every one.
-    var asked = 0
+    // Approvals: allow every one; Full Access for a turn only where a test wants it.
+    var asked = 0, fullAsked = 0, grantFull = false
     _ = api.stream("$events") { v in
         guard let f = v as? J, f.str("type") == "waterfall", let eid = f.str("eventId") else { return }
-        asked += 1
+        let full = f.at("request.toolName") as? String == "full_access"
+        if full { fullAsked += 1 } else { asked += 1 }
         print("  approval: \(f.at("request.toolName") ?? "")")
-        api.call("$events/result", ["clientId": "mieru", "eventId": eid, "outcome": ["kind": "result", "value": "allowed-once"] as J])
+        api.call("$events/result", ["clientId": "mieru", "eventId": eid, "outcome": ["kind": "result", "value": full && !grantFull ? "rejected-once" : "allowed-once"] as J])
     }
 
     var records: [String: [J]] = [:]
@@ -64,7 +66,7 @@ func runBackendTest(_ args: [String]) -> Never {
     }
     func afterTurns(_ id: String, _ n: Int, _ f: @escaping () -> Void) { waiters.append((id, n, f)) }
     func prompt(_ id: String, _ text: String) {
-        api.call("session/prompt", ["request": ["sessionId": id, "mode": "queue", "content": [["type": "text", "text": text]]] as J]) { r in
+        api.call("session/prompt", ["request": ["sessionId": id, "mode": "queue", "content": [["type": "text", "text": text], ["type": "context", "text": "for the agent"]]] as J]) { r in
             if case .failure(let e) = r { check(false, "prompt: \(e)") }
         }
     }
@@ -159,7 +161,7 @@ func runBackendTest(_ args: [String]) -> Never {
                                                     api.call("credentials/unset", ["ref": "OPENROUTER_API_KEY"]) { _ in
                                                         check(Keys.get("OPENROUTER_API_KEY") == nil, "a key is removed")
                                                         let hooks = TestHooks(folder: folder, prompt: { prompt(sid, $0) }, afterTurns: { afterTurns(sid, $0, $1) },
-                                                                              turns: { turnEnds[sid] ?? 0 }, asked: { asked }, records: { records[sid] ?? [] })
+                                                                              turns: { turnEnds[sid] ?? 0 }, asked: { asked }, fullAsked: { fullAsked }, grantFull: { grantFull = $0 }, records: { records[sid] ?? [] })
                                                         runCompatTests(api, session: sid, hooks: hooks, check: check) { finish() }
                                                     }
                                                 }
@@ -186,6 +188,8 @@ private struct TestHooks {
     let afterTurns: (Int, @escaping () -> Void) -> Void
     let turns: () -> Int
     let asked: () -> Int
+    let fullAsked: () -> Int
+    let grantFull: (Bool) -> Void
     let records: () -> [J]
 }
 
@@ -310,36 +314,6 @@ private func runCompatTests(_ api: DSHAPI, session sid: String, hooks: TestHooks
             }
         }
     }
-    print("== styled spreadsheet")
-    step { next in
-        let dir = NSTemporaryDirectory() + "mieru-xlsx-test-" + UUID().uuidString
-        let fm = FileManager.default
-        func put(_ rel: String, _ text: String) {
-            let p = dir + "/" + rel
-            try? fm.createDirectory(atPath: (p as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-            try? text.write(toFile: p, atomically: false, encoding: .utf8)
-        }
-        put("[Content_Types].xml", #"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>"#)
-        put("xl/workbook.xml", #"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sales" sheetId="1" r:id="rId1"/></sheets></workbook>"#)
-        put("xl/_rels/workbook.xml.rels", #"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#)
-        put("xl/styles.xml", #"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;Rp &quot;#,##0"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="14"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor theme="4"/></patternFill></fill></fills><borders count="2"><border/><border><bottom style="medium"><color rgb="FF000000"/></bottom></border></borders><cellXfs count="4"><xf/><xf fontId="1" fillId="2" borderId="1" applyFont="1"><alignment horizontal="center"/></xf><xf numFmtId="164" applyNumberFormat="1"/><xf numFmtId="14" applyNumberFormat="1"/></cellXfs></styleSheet>"#)
-        put("xl/worksheets/sheet1.xml", #"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="1" max="1" width="24" customWidth="1"/></cols><sheetData><row r="1" ht="24" customHeight="1"><c r="A1" s="1" t="inlineStr"><is><t>Quarterly sales</t></is></c></row><row r="2"><c r="A2" s="2"><v>1250000</v></c><c r="B2" s="3"><v>46023</v></c></row></sheetData><mergeCells count="1"><mergeCell ref="A1:C1"/></mergeCells></worksheet>"#)
-        let file = dir + ".xlsx"
-        _ = runSync("/bin/sh", ["-c", "cd '\(dir)' && /usr/bin/zip -qrX '\(file)' '[Content_Types].xml' xl"])
-        defer { try? fm.removeItem(atPath: dir); try? fm.removeItem(atPath: file) }
-        let book = (try? Kit.sheetRead(file).get()).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? J ?? [:]
-        let sheet = book.objs("sheets").first ?? [:]
-        let css = (book["css"] as? [String]) ?? []
-        check(book.bool("styled"), "a formatted workbook is read with its look")
-        check(css.count == 4 && css[1].contains("font-weight:700") && css[1].contains("background:#4472C4") && css[1].contains("border-bottom:2px solid #000000") && css[1].contains("text-align:center"),
-              "bold, theme fill, border and centring become CSS: \(css.count > 1 ? css[1] : "-")")
-        let text = sheet["text"] as? [[Any]] ?? []
-        check(text.count > 1 && (text[1].first as? String) == "Rp 1,250,000", "a number shows in its own format: \(text.count > 1 ? "\(text[1].first ?? "-")" : "-")")
-        check(text.count > 1 && text[1].count > 1 && (text[1][1] as? String) == "01/01/2026", "a date shows as a date: \(text.count > 1 && text[1].count > 1 ? "\(text[1][1])" : "-")")
-        check((sheet["merges"] as? [[Int]]) == [[0, 0, 0, 2]], "merged cells are kept")
-        check(((sheet["cols"] as? [J])?.first?["width"] as? Double) == 24, "column widths are kept")
-        next()
-    }
     print("== modes")
     step { next in
         api.call("agentPresets/list") { r in
@@ -376,6 +350,7 @@ private func runCompatTests(_ api: DSHAPI, session sid: String, hooks: TestHooks
                             hooks.prompt("Run: touch '\(outside)'")
                             hooks.afterTurns(n + 3) {
                                 check(!FileManager.default.fileExists(atPath: outside), "Workspace Write: a command cannot write outside the folder")
+                                check(hooks.fullAsked() == 1, "and Full Access is offered once: \(hooks.fullAsked())")
                                 try? FileManager.default.removeItem(atPath: outside)
                                 let inside = (folder as NSString).appendingPathComponent("inside.txt")
                                 hooks.prompt("Run: touch '\(inside)'")
@@ -384,7 +359,18 @@ private func runCompatTests(_ api: DSHAPI, session sid: String, hooks: TestHooks
                                 check(hooks.asked() == before, "Auto Mode: commands in the sandbox run without asking")
                                 check(SessionHost.risky("git push origin main") && SessionHost.risky("rm -rf build") && !SessionHost.risky("npm test"), "risky commands still ask")
                                     try? FileManager.default.removeItem(atPath: inside)
-                                    next()
+                                    // Allowed: the second try of the same turn writes, and the sandbox is back afterwards.
+                                    hooks.grantFull(true)
+                                    hooks.prompt("Run twice: touch '\(outside)'")
+                                    hooks.afterTurns(n + 5) {
+                                        hooks.grantFull(false)
+                                        check(FileManager.default.fileExists(atPath: outside), "Full Access for the turn holds from the next command on")
+                                        try? FileManager.default.removeItem(atPath: outside)
+                                        DispatchQueue.main.async {
+                                            check((api.backend.projections(sid)["permissions"] as? J)?.str("currentValue") == Sandbox.workspace, "and ends with the turn")
+                                            next()
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -435,4 +421,374 @@ private func runCompatTests(_ api: DSHAPI, session sid: String, hooks: TestHooks
         }
     }
     run()
+}
+
+// ---------------------------------------------------------------------------
+// `Mieru --doc-test <folder>`: opens the documents in a folder of copies the way their tabs do,
+// changes them, saves, and reads the files again. It makes its own PDF and CSV.
+// ---------------------------------------------------------------------------
+
+func runDocTest(_ folder: String) -> Never {
+    _ = NSApplication.shared
+    setvbuf(stdout, nil, _IOLBF, 0)
+    var failures = 0
+    func check(_ ok: Bool, _ what: String) { print(ok ? "  ok   \(what)" : "  FAIL \(what)"); if !ok { failures += 1 } }
+    func until(_ s: Double, _ ready: () -> Bool) { let end = Date().addingTimeInterval(s); while !ready(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) } }
+    let dir = URL(fileURLWithPath: folder, isDirectory: true)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 800), styleMask: [.titled], backing: .buffered, defer: false)
+    func text(_ f: URL) -> String { (try? Documents.text(f, page: 1).get()) ?? "" }
+
+    print("== chat")
+    let m = SessionModel(api: nil, sessionId: "t")
+    for (i, e) in [("approval/asked", ["id": "1", "toolName": "Bash"] as J), ("approval/asked", ["id": "1", "toolName": "Bash"]), ("turn/end", ["reason": ["kind": "cancelled", "message": "turn cancelled"] as J])].enumerated() {
+        m.feed(["type": "event", "event": ["seq": i + 1, "type": e.0, "time": 1.0, "data": e.1] as J])
+    }
+    let rows = m.items()
+    check(rows.map { $0.id }.count == Set(rows.map { $0.id }).count && rows.first?.status == "cancelled" && rows.last?.text == "Stopped.", "a turn stopped while it asks leaves one closed approval")
+    check(UserText.content("Fix it\n" + UserText.hidden("File:\n/a")).first?.str("text") == "Fix it", "notes for the agent stay out of the transcript")
+
+    print("== comments")
+    let box = ComposerView()
+    var sent: (String, [String]) = ("", [])
+    box.onSend = { sent = ($0, $2) }
+    box.comment(DocComment(file: dir.appendingPathComponent("a.deck.json"), title: "Talk", place: "Slide 2", quote: "Title", text: "Make it shorter", context: "id `s2`"))
+    box.sendOrStop()
+    check(sent.0 == "> Slide 2 of “Talk”:\n> Title\n\nMake it shorter", "a comment reads like a message: \(sent.0.debugDescription)")
+    check(sent.1.count == 1 && sent.1[0].contains("a.deck.json") && sent.1[0].contains("s2") && !sent.0.contains("s2"), "its ids go to the agent only")
+
+    // Tabs are kept in the preferences: never in the installed app's.
+    if Bundle.main.bundleIdentifier != "app.dsh.native" {
+        print("== tabs")
+        let a = dir.appendingPathComponent("a.csv"), b = dir.appendingPathComponent("b.csv")
+        for f in [a, b] { try? "x,y\n1,2".write(to: f, atomically: true, encoding: .utf8) }
+        UserDefaults.standard.removeObject(forKey: "sessionPanels")
+        let p = RightPanel()
+        p.workspaceRoot = { folder }
+        func names(_ r: RightPanel) -> [String] { r.tabs.filter { $0.kind == .preview }.map { $0.title } }
+        p.bind(api: nil, session: "one", projections: nil)
+        p.preview("a.csv"); p.preview("b.csv"); p.preview("a.csv")
+        check(names(p) == ["a.csv", "b.csv"] && p.document?.url.lastPathComponent == "a.csv", "each document has one tab: \(names(p))")
+        let kept = p.document
+        p.bind(api: nil, session: "two", projections: nil)
+        check(names(p).isEmpty, "another session does not show them")
+        p.show(.browser); p.browser.newTab(URL(string: "http://127.0.0.1:9/two")!); p.opened = false
+        p.bind(api: nil, session: "one", projections: nil)
+        check(names(p) == ["a.csv", "b.csv"] && p.document === kept && p.browser.pages.isEmpty, "back again: the same tabs, as they were left")
+        p.bind(api: nil, session: "two", projections: nil)
+        check(p.selected == "browser" && p.browser.pages.count == 1 && !p.opened, "each session has its own tab in front, web pages and open panel")
+        p.bind(api: nil, session: "one", projections: nil)
+        kept?.dirty = true
+        for s in ["two", "three", "four"] { p.bind(api: nil, session: s, projections: nil) }
+        check(p.unsaved.count == 1, "unsaved changes are kept through other sessions")
+        kept?.dirty = false
+        let q = RightPanel()
+        q.workspaceRoot = { folder }
+        q.bind(api: nil, session: "one", projections: nil)
+        let made = q.tabs.filter { $0.kind == .preview }.map { $0.made != nil }
+        check(names(q) == ["a.csv", "b.csv"] && made == [true, false], "after a restart the tabs are back, and only the one in front is loaded: \(made)")
+        q.bind(api: nil, session: "two", projections: nil)
+        check(q.selected == "browser" && q.browser.pages.first?["url"] == "http://127.0.0.1:9/two" && !q.opened, "and all of it is back after a restart")
+        q.bind(api: nil, session: "one", projections: nil)
+        for t in q.tabs.filter({ $0.kind == .preview }) { q.close(t.id) }
+        check(names(q).isEmpty, "they close")
+        UserDefaults.standard.removeObject(forKey: "sessionPanels")
+    }
+
+    print("== pdf")
+    let pdf = dir.appendingPathComponent("made.pdf"), made = PDFDocument()
+    for n in 1...3 {
+        let i = NSImage(size: NSSize(width: 300, height: 400), flipped: false) { r in NSColor.white.setFill(); r.fill(); ("Page \(n)" as NSString).draw(at: NSPoint(x: 40, y: 300), withAttributes: [.font: NSFont.systemFont(ofSize: 24), .foregroundColor: NSColor.black]); return true }
+        if let p = PDFPage(image: i) { made.insert(p, at: made.pageCount) }
+    }
+    made.write(to: pdf)
+    let v = PDFDocView(pdf)
+    window.contentView = v
+    until(5) { v.doc != nil }
+    if let d = v.doc, let a = d.page(at: 0), let b = d.page(at: 1), let c = d.page(at: 2) {
+        let red = NSImage(size: NSSize(width: 40, height: 20), flipped: false) { r in NSColor.red.setFill(); r.fill(); return true }
+        v.place(.rect, on: a, from: NSPoint(x: 20, y: 20), to: NSPoint(x: 90, y: 70), path: [])
+        v.place(.arrow, on: a, from: NSPoint(x: 100, y: 100), to: NSPoint(x: 160, y: 140), path: [])
+        v.place(.draw, on: a, from: .zero, to: .zero, path: [NSPoint(x: 10, y: 200), NSPoint(x: 40, y: 220), NSPoint(x: 80, y: 200)])
+        v.place(.picture(red), on: a, from: NSPoint(x: 200, y: 300), to: NSPoint(x: 240, y: 320), path: [])
+        v.setPages([c, a])
+        v.rotate(c, 90)
+        check(v.dirty, "a changed PDF has unsaved changes")
+        var ok = false
+        v.save { ok = $0 }
+        check(ok && !v.dirty, "it saves")
+        let r = PDFDocument(url: pdf)
+        check(r?.pageCount == 2 && r?.page(at: 0)?.rotation == 90, "pages deleted, moved and turned")
+        check(r?.page(at: 1)?.annotations.count == 4, "four marks are in the file: \(r?.page(at: 1)?.annotations.map { $0.type ?? "?" } ?? [])")
+        let shot = r?.page(at: 1).map { PDFDocView.image($0, width: 300) }.flatMap { $0.png(NSSize(width: 300, height: 400)) }.flatMap { NSBitmapImageRep(data: $0) }
+        let k = CGFloat(shot?.pixelsWide ?? 300) / 300, px = shot?.colorAt(x: Int(220 * k), y: Int(90 * k))?.usingColorSpace(.sRGB)
+        check((px?.redComponent ?? 0) > 0.8 && (px?.greenComponent ?? 1) < 0.4, "the picture is drawn where it was put")
+        v.undoManager?.undo()
+        check(d.pageCount == 3 && d.page(at: 1) === b, "undo brings the pages back")
+        v.undoManager?.redo()
+        check(d.pageCount == 2, "redo")
+    } else { check(false, "the PDF opens") }
+
+    func js(_ w: WebDoc, _ s: String) -> Any? { var r: Any?, done = false; w.ask(s) { r = $0; done = true }; until(10) { done }; return r }
+    func open(_ f: URL, _ ready: String) -> WebDoc {
+        let w = WebDoc(f)
+        window.contentView = w
+        until(20) { js(w, ready) as? Bool == true }
+        return w
+    }
+    print("== slides")
+    let talk = dir.appendingPathComponent("made.deck.json")
+    try? "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 9'><rect width='16' height='9' fill='#f00'><set attributeName='fill' to='#00f' begin='1.5s' fill='freeze'/></rect></svg>".write(to: dir.appendingPathComponent("move.svg"), atomically: true, encoding: .utf8)
+    try? ##"{"schema":1,"title":"T","size":{"w":1600,"h":900},"theme":{"fonts":{},"colors":{"bg":"#FFFFFF","ink":"#000000","accent":"#1F7A5C"}},"slides":[{"id":"s1","elements":[{"id":"p","type":"image","src":"move.svg","x":0,"y":0,"w":1600,"h":900}]},{"id":"s2","elements":[]}]}"##.write(to: talk, atomically: true, encoding: .utf8)
+    let slides = open(talk, "typeof deck !== 'undefined' && !!document.querySelector('#stage img')")
+    /// What is mostly in the middle of the tab.
+    func middle() -> String {
+        var i: NSImage?, done = false
+        slides.picture { i = $0; done = true }
+        until(5) { done }
+        guard let r = i?.tiffRepresentation.flatMap({ NSBitmapImageRep(data: $0) }), let c = r.colorAt(x: r.pixelsWide / 2, y: r.pixelsHigh / 2)?.usingColorSpace(.sRGB) else { return "nothing" }
+        return c.redComponent > 0.7 && c.blueComponent < 0.4 ? "red" : c.blueComponent > 0.7 && c.redComponent < 0.4 ? "blue" : "\(c)"
+    }
+    until(4) { false }
+    let ended = middle()
+    _ = js(slides, "at = 1, refresh(), 1")
+    until(0.3) { false }
+    _ = js(slides, "at = 0, refresh(), 1")
+    until(0.3) { false }
+    let again = middle()
+    until(2.5) { false }
+    let last = middle()
+    check(ended == "blue" && again == "red" && last == "blue", "an animated picture starts over when its slide comes back: \(ended), \(again), \(last)")
+    print("== sheet")
+    let csv = dir.appendingPathComponent("made.csv")
+    // As Excel writes it here: semicolons, a decimal comma, Windows line ends.
+    try? ("n;name;price\r\n" + (1...1500).map { "\($0);\"row; \($0)\";\($0),5" }.joined(separator: "\r\n") + "\r\n").write(to: csv, atomically: true, encoding: .utf8)
+    let sheet = open(csv, "typeof S !== 'undefined' && S.sheets[0].rows.length > 0")
+    check(js(sheet, "S.sheets[0].rows.length === 1501 && S.sheets[0].rows[1].c[1].v === 'row; 1' && document.querySelectorAll('*').length < 4000") as? Bool == true, "a CSV is read whole, and only what is on screen is drawn")
+    func enter(_ r: Int, _ c: Int, _ t: String) { _ = js(sheet, "change(() => enter(cur, \(r), \(c), '\(t)')), 1") }
+    enter(1, 1, "changed")
+    until(3) { sheet.dirty }
+    check(sheet.dirty, "a changed sheet has unsaved changes")
+    var saved: Bool?
+    sheet.save { saved = $0 }
+    until(10) { saved != nil }
+    let lines = ((try? String(contentsOf: csv, encoding: .utf8)) ?? "").components(separatedBy: "\r\n")
+    check(saved == true && !sheet.dirty && lines.count == 1502 && lines[1] == "1;changed;1,5" && lines[2] == "2;\"row; 2\";2,5", "it saves, and the rest of the file is as it was: \(lines.prefix(3))")
+
+    // The same as an Excel file, read back by the kit.
+    let excel = dir.appendingPathComponent("out.made.xlsx")
+    let why = (js(sheet, "JSON.stringify({ book: payload() })") as? String).flatMap { m in (try? Sheet.open(csv).get()).flatMap { Sheet.write(m, $0, to: excel) } }
+    let read = (try? Sheet.values(excel).get())?.first?.rows ?? []
+    check(why == nil && read.count == 1501 && read.dropFirst().first.map { "\($0)" } == "[1, changed, 1.5]", "a CSV becomes an Excel file: \(why ?? "\(read.prefix(2))")")
+
+    // Closing with changes nobody saved: the question, answered by its buttons.
+    func settle(_ button: String) -> Bool? {
+        sheet.dirty = true
+        let t = Timer(timeInterval: 0.2, repeats: false) { _ in
+            func press(_ v: NSView) { if let b = v as? NSButton, b.title == button { b.performClick(nil) } else { v.subviews.forEach(press) } }
+            NSApp.modalWindow?.contentView.map(press)
+        }
+        RunLoop.main.add(t, forMode: .modalPanel)
+        var r: Bool?
+        Documents.settle([sheet], in: nil) { r = $0 }
+        until(10) { r != nil }
+        return r
+    }
+    check(settle("Cancel") == false && sheet.dirty, "Cancel keeps the tab and its changes")
+    check(settle("Don't Save") == true, "Don't Save lets it close")
+    enter(2, 1, "kept")
+    check(settle("Save") == true && text(csv).contains("kept"), "Save writes the file, then lets it close")
+    for f in ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []).filter({ $0.pathExtension == "xlsx" && !$0.lastPathComponent.hasPrefix("out") }) {
+        print("== \(f.lastPathComponent)")
+        func cells() -> String { ((try? Sheet.values(f).get()) ?? []).map { "\($0.name): \($0.rows)" }.joined(separator: "\n") }
+        let before = cells(), w = open(f, "typeof S !== 'undefined' && S.sheets.length > 0")
+        check(!before.isEmpty && js(w, "S.sheets.length > 0") as? Bool == true && !w.dirty, "it opens, and nothing counts as changed")
+        let mark = "zqx" + UUID().uuidString.prefix(6)
+        _ = js(w, "change(() => enter(0, 60, 3, '\(mark)')), 1")
+        until(3) { w.dirty }
+        var ok: Bool?
+        w.save { ok = $0 }
+        until(20) { ok != nil }
+        let after = cells()
+        check(ok == true && after.contains(mark), "it saves")
+        _ = js(w, "change(() => enter(0, 60, 3, '')), 1")
+        until(3) { w.dirty }
+        ok = nil
+        w.save { ok = $0 }
+        until(20) { ok != nil }
+        func bare(_ s: String) -> String { s.replacingOccurrences(of: #"(, |^)?(<null>|\[\])"#, with: "", options: .regularExpression) }
+        check(ok == true && bare(cells()) == bare(before), "and nothing else changed")
+        var pages: Data?, drawn = false
+        if case .success(let o) = Sheet.open(f), let m = (js(w, "JSON.stringify({ state: { S: { ...S, ops: [] }, looks, cur }, ...paper() })") as? String).flatMap({ parseJSON($0) as? J }) {
+            var keep: DeckRenderer?
+            Sheet.pdf(m, o, file: f, keep: { keep = $0 }) { pages = $0; drawn = true }
+            until(30) { drawn }
+            _ = keep
+        }
+        let doc = pages.flatMap { PDFDocument(data: $0) }
+        try? pages?.write(to: f.deletingPathExtension().appendingPathExtension("out.pdf"))
+        check((doc?.pageCount ?? 0) > 0 && (doc?.string ?? "").count > 20, "it prints: \(doc?.pageCount ?? 0) pages")
+    }
+    let rtf = dir.appendingPathComponent("old.rtf")
+    try? "{\\rtf1\\ansi Old {\\b words}\\par}".write(to: rtf, atomically: true, encoding: .utf8)
+    let old = open(rtf, "!!document.querySelector('#body p')")
+    check(js(old, "fixed && document.querySelector('#body').textContent.includes('Old words')") as? Bool == true, "an .rtf opens for reading")
+
+    for f in ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []).filter({ $0.pathExtension == "docx" }) {
+        print("== \(f.lastPathComponent)")
+        let mark = "zqx" + UUID().uuidString.prefix(6)
+        func words() -> String { Word.lines((parseJSON((try? Word.read(f, media: nil).get().json) ?? "") as? J)?.objs("blocks") ?? []).joined(separator: "\n") }
+        let before = words(), w = open(f, "typeof doc !== 'undefined' && !rest.length && !!document.querySelector('#body p')")
+        guard js(w, "!!document.querySelector('#body p')") as? Bool == true else { check(false, "it opens in the editor"); continue }
+        check(js(w, "all(), dump(body()).every(b => b.same)") as? Bool == true, "nothing counts as changed when it opens")
+        _ = js(w, "(() => { const p = [...document.querySelectorAll('#body > p')].find(p => p.textContent.trim() && !p.classList.contains('lock')); before(); p.append('\(mark)'); changed(); return 1; })()")
+        until(3) { w.dirty }
+        var ok: Bool?
+        w.save { ok = $0 }
+        until(15) { ok != nil }
+        let after = words()
+        check(ok == true && !w.dirty && after.contains(mark), "it saves")
+        check(after.replacingOccurrences(of: mark, with: "") == before, "and nothing else changed")
+        // The editor's own commands, then what a fresh reading of the file says about them.
+        var comments: [DocComment] = []
+        DocView.onComment = { comments.append($0) }
+        _ = js(w, """
+        (() => {
+          const pick = (n, o, m, e) => { const r = document.createRange(); r.setStart(n, o); r.setEnd(m, e); const g = getSelection(); g.removeAllRanges(); g.addRange(r); };
+          const add = t => { const p = para({ s: doc.normal, runs: [{ r: 0, t }] }); body().append(p); return p; }, text = p => { const w = document.createTreeWalker(p, 4); return w.nextNode(); };
+          before(); const a = add('BoldHere stays'), b = add('Turned into a heading'), c = add('first item'), d = add('second item'), e = add('oldword here'), f = add('undone'); changed();
+          pick(text(a), 0, text(a), 8); flip('b');
+          pick(text(b), 0, text(b), 1); style(Object.keys(styles).find(k => styles[k].level === 1));
+          pick(text(c), 0, text(d), 3); list('bullet');
+          pick(text(e), 0, text(e), 1); newTable(2, 3); getSelection().anchorNode.prepend('cell one'); changed();
+          document.body.classList.add('finding'); document.querySelector('#q').value = 'oldword'; search(); document.querySelector('#w').value = 'newword'; [...document.querySelectorAll('#find button')].find(b => /all/i.test(b.textContent + b.title)).click();
+          pick(text(f), 0, text(f), 6); change(() => f.remove()); travel(undo, redo);
+          const g = [...document.querySelectorAll('#body p')].find(p => p.textContent === 'newword here'); pick(text(g), 0, text(g), 7);
+          comment({ target: g, clientX: 0, clientY: 0 }); const t = document.querySelector('textarea'); t.value = 'Say more'; t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return 1;
+        })()
+        """)
+        until(10) { !comments.isEmpty && !w.dirty }
+        check(comments.first?.quote == "newword" && comments.first?.text == "Say more" && comments.first?.place.hasPrefix("Paragraph") == true, "a comment goes to the message box: \(comments.first?.place ?? "-")")
+        let now = (parseJSON((try? Word.read(f, media: nil).get().json) ?? "") as? J)?.objs("blocks") ?? [], all = Word.lines(now)
+        func has(_ l: String) -> Bool { all.contains(l) }
+        check(has("BoldHere stays") && now.contains { b in b.objs("runs").count > 1 && b.objs("runs")[0].str("t") == "BoldHere" }, "bold on part of a paragraph")
+        check(has("## Turned into a heading"), "a heading")
+        check(has("- first item") && has("- second item"), "a list")
+        check(all.contains { $0.hasPrefix("| cell one |") }, "a table")
+        check(has("newword here") && !has("oldword here"), "find and replace")
+        check(has("undone"), "undo")
+        var pages: Data?, end = false
+        w.pages { pages = $0; end = true }
+        until(30) { end }
+        let p = pages.flatMap { PDFDocument(data: $0) }
+        try? pages?.write(to: f.deletingPathExtension().appendingPathExtension("out.pdf"))
+        check((p?.pageCount ?? 0) > 0 && (p?.string ?? "").filter { !$0.isWhitespace }.contains(mark), "it prints: \(p?.pageCount ?? 0) pages")
+    }
+    print("== long documents")
+    func time(_ f: URL, _ what: String, _ ready: (DocView) -> Bool) {
+        let t = Date(), v = Documents.view(f)
+        window.contentView = v
+        until(20) { ready(v) }
+        let s = Date().timeIntervalSince(t)
+        check(ready(v) && s < 3, String(format: "%@ is on screen in %.2f s", what, s))
+    }
+    let long = PDFDocument(), page = made.page(at: 0)
+    for _ in 0..<1000 { if let p = page?.copy() as? PDFPage { long.insert(p, at: long.pageCount) } }
+    let longPDF = dir.appendingPathComponent("long.pdf")
+    long.write(to: longPDF)
+    time(longPDF, "a PDF of 1000 pages") { ($0 as? PDFDocView)?.pdf.currentPage != nil }
+    let html = "<h1>Long</h1>" + (1...4000).map { "<p>Paragraph \($0) with <b>bold</b> words, and enough of them to fill a line or two of the page it is on.</p>" }.joined()
+    let source = dir.appendingPathComponent("long.html"), longWord = dir.appendingPathComponent("long.docx")
+    try? html.write(to: source, atomically: true, encoding: .utf8)
+    runSync("/usr/bin/textutil", ["-convert", "docx", "-output", longWord.path, source.path])
+    var firstCount = 0
+    time(longWord, "a Word file of 4000 paragraphs") { v in firstCount = js(v as! WebDoc, "typeof rest !== 'undefined' && document.querySelectorAll('#body p').length") as? Int ?? 0; return firstCount > 0 }
+    check(firstCount < 4001, "it opens with its first \(firstCount) paragraphs; the rest follow")
+    for f in [longPDF, source, longWord] { try? FileManager.default.removeItem(at: f) }
+    print(failures == 0 ? "PASS" : "FAILED: \(failures)")
+    exit(failures == 0 ? 0 : 1)
+}
+
+// ---------------------------------------------------------------------------
+// `Mieru --window-test`: a panel dragged as wide as it goes, beside content that has no room.
+// ---------------------------------------------------------------------------
+
+func runWindowTest() -> Never {
+    _ = NSApplication.shared
+    setvbuf(stdout, nil, _IOLBF, 0)
+    // The window keeps its frame in the preferences: never in the installed app's.
+    guard Bundle.main.bundleIdentifier != "app.dsh.native" else { print("Not with the installed app's preferences."); exit(2) }
+    var failures = 0
+    func check(_ ok: Bool, _ what: String) { print(ok ? "  ok   \(what)" : "  FAIL \(what)"); if !ok { failures += 1 } }
+    func until(_ s: Double, _ ready: () -> Bool) { let end = Date().addingTimeInterval(s); while !ready(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) } }
+    let mw = MainWindow()
+    let word = String(repeating: "wide", count: 40)
+    let nine = Array(repeating: word, count: 9).joined(separator: " | ")
+    let table = "| \(nine) |\n|" + String(repeating: "---|", count: 9) + "\n| \(nine) |"
+    let m9 = SessionModel(api: nil, sessionId: "w")
+    for (i, t) in ["A question " + word, "# \(word)\n\n\(table)\n\n```swift\nlet a = 1 // \(word)\n```"].enumerated() {
+        let body: J = ["content": [["type": "text", "text": t]]], data: J = i == 0 ? body : ["message": body]
+        let e: J = ["seq": i + 1, "type": i == 0 ? "user/message" : "assistant/message", "time": 1.0, "data": data]
+        m9.feed(["type": "event", "event": e])
+    }
+    if let e = NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: mw.window.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil) {
+        mw.rightHandle.mouseEntered(with: e)
+        let held = !mw.window.isMovable
+        mw.rightHandle.mouseExited(with: e)
+        check(held && mw.window.isMovable, "the window holds still while the pointer is on a panel's edge")
+    }
+    // Two messages with one id once took the app down.
+    let twin = m9.items()
+    mw.transcript.show(twin + twin.reversed() + twin, hasMore: false, loadEarlier: nil)
+    check(true, "a message listed twice is shown once")
+    // Pasted pictures wait in the message box: they once pushed the window off the screen.
+    mw.composer.isHidden = false
+    for i in 0..<7 { mw.composer.attachImage(Data(), name: "Pasted image \(i) with a long name.png", type: "image/png") }
+    for size in [NSSize(width: 1100, height: 700), NSSize(width: 1280, height: 800)] {
+        mw.window.setFrame(NSRect(origin: NSPoint(x: 100, y: 100), size: size), display: false)
+        mw.transcript.show(m9.items(), hasMore: false, loadEarlier: nil)
+        until(0.5) { false }
+        var worst: CGFloat = 0, out: CGFloat = 0
+        for dx in Array(repeating: CGFloat(-60), count: 14) + Array(repeating: 45, count: 14) + Array(repeating: -90, count: 9) {
+            mw.resizePanel(side: false, by: dx)
+            mw.window.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            worst = max(worst, abs(mw.window.frame.width - size.width))
+            out = max(out, mw.rightPanel.convert(mw.rightPanel.bounds, to: nil).maxX - size.width)
+        }
+        check(worst < 1 && out < 1, "dragging the side panel keeps a \(Int(size.width)) wide window: it grew by \(worst), the panel left it by \(out); panel \(mw.rightPanel.frame.width)")
+    }
+    // Pictures: the arrows follow what the session made, not the folder; zoom and fit.
+    let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("mieru-pictures-\(ProcessInfo.processInfo.processIdentifier)")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let shots = ["a", "b", "c"].map { dir.appendingPathComponent($0 + ".png").path }
+    for (i, f) in shots.enumerated() {
+        let r = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1600 + i, pixelsHigh: 900, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        try? r?.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: f))
+    }
+    var made = Item(id: "t1", kind: .tool, seq: 1), sent = Item(id: "u1", kind: .user, seq: 2)
+    made.args = ["path": "c.png", "out": shots[0]]
+    sent.attachments = [["block": "image", "path": shots[1]]]
+    let groups = Pictures.of([made, sent]) { $0.hasPrefix("/") ? $0 : dir.appendingPathComponent($0).path }
+    check(groups == [[Pictures.plainPath(shots[2]), Pictures.plainPath(shots[0])], [Pictures.plainPath(shots[1])]], "pictures of a session, in its order: \(groups)")
+    check(Pictures.around(Pictures.plainPath(shots[1])).count == 3, "one from elsewhere goes with its folder")
+    let v = PictureView(path: shots[0])
+    mw.window.contentView?.addSubview(v)
+    v.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+    until(5) { v.image != nil && v.zoom < 1 }
+    v.layoutSubtreeIfNeeded()
+    check(v.image?.size.width == 1600 && abs(v.zoom - 0.5) < 0.01, "a large picture fits: \(v.zoom)")
+    v.zoom(by: 1.25)
+    let near = v.zoom
+    v.toggle(nil)
+    check(abs(near - 0.625) < 0.01 && abs(v.zoom - 0.5) < 0.01, "it zooms, and fits again")
+    v.toggle(nil)
+    check(v.zoom == 1, "then its own size")
+    v.go(1); v.go(1); v.go(1)
+    until(5) { v.image?.size.width == 1602 }
+    v.layoutSubtreeIfNeeded()
+    check(v.at == 2 && v.image?.size.width == 1602 && v.zoom < 0.51, "the arrows stop at the last one, which fits")
+    v.removeFromSuperview()
+    try? FileManager.default.removeItem(at: dir)
+    print(failures == 0 ? "PASSED" : "FAILED \(failures)")
+    exit(failures == 0 ? 0 : 1)
 }

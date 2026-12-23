@@ -13,8 +13,7 @@ button{border:1px solid transparent;background:none;border-radius:6px;padding:4p
 button:hover{background:var(--line)}button:disabled{opacity:.4;cursor:default}button.on{background:var(--sel);color:#fff}
 :focus-visible{outline:2px solid var(--sel);outline-offset:1px}
 #app{height:100%;display:grid;grid-template:auto minmax(0,1fr) auto/132px minmax(0,1fr) 208px;grid-template-areas:"bar bar bar" "thumbs desk props" "thumbs notes props"}
-#bar{grid-area:bar;display:flex;align-items:center;gap:2px;padding:5px 8px;background:var(--head);border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
-#bar::-webkit-scrollbar{display:none}
+#bar{grid-area:bar;display:flex;align-items:center;gap:2px;padding:5px 8px;background:var(--head);border-bottom:1px solid var(--line);flex-wrap:wrap}
 #bar .gap{flex:1}#bar .sep{width:1px;height:18px;background:var(--line);margin:0 4px;flex:none}
 #say{color:var(--soft);padding:0 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .go{background:var(--sel);color:#fff}.go:hover{background:var(--sel);filter:brightness(1.1)}
@@ -93,7 +92,13 @@ function tidy(d) {
 }
 const color = (c, d = deck) => d.theme.colors[c] || c || '';
 const font = (f, role) => { f = f || (/title|head|section/.test(role || '') ? deck.theme.fonts.head : deck.theme.fonts.body); f = deck.theme.fonts[f] || f; return f === 'System' ? '-apple-system,system-ui,sans-serif' : '"' + String(f).replace(/["\\]/g, '') + '",-apple-system,sans-serif'; };
-const source = s => /^(data:|https?:)/.test(s) ? s : 'file://' + ((s[0] === '/' ? '' : BOOT.dir + '/') + s).split('/').map(encodeURIComponent).join('/');
+const place = s => /^(data:|https?:)/.test(s) ? s : 'file://' + ((s[0] === '/' ? '' : BOOT.dir + '/') + s).split('/').map(encodeURIComponent).join('/');
+/// WebKit keeps one clock for each picture address, so an animated SVG shown again stays at its
+/// end. A slide that comes on stage asks for its SVGs under a new address: they start over.
+let turn = 0, turns = 0, onStage;
+const source = s => { const u = place(s); return !turn || /^https?:/.test(u) || !/\.svg$|^data:image\/svg/i.test(u) ? u : u.startsWith('data:') ? u.replace('svg+xml', 'svg+xml;turn=' + turn) : u + '?turn=' + turn; };
+/// Draws with the SVGs starting over, or with those already running.
+const staged = (again, f) => { turn = again ? ++turns : turns; const v = f(); turn = 0; return v; };
 
 // -- drawing -------------------------------------------------------------------------------
 const NS = 'http://www.w3.org/2000/svg';
@@ -171,7 +176,7 @@ let live = false;
 function show(i, tell = true) {
   const list = shown(); if (!list.length) return;
   at = list.includes(i) ? i : list.find(k => k > i) ?? list[list.length - 1];
-  stage.replaceChildren(fitted(at, stage), make('div', { className: 'n', textContent: list.indexOf(at) + 1 + ' / ' + list.length }));
+  onStage = null; stage.replaceChildren(staged(true, () => fitted(at, stage)), make('div', { className: 'n', textContent: list.indexOf(at) + 1 + ' / ' + list.length }));
   stage.setAttribute('aria-label', `Slide ${list.indexOf(at) + 1} of ${list.length}`);
   if (tell) post({ op: 'at', i: at });
 }
@@ -254,7 +259,7 @@ function layout() {
 }
 function refresh(light) {
   if (BOOT.mode !== 'edit' || live) return; at = Math.max(0, Math.min(at, deck.slides.length - 1)); sel = sel.filter(id => now().elements.some(e => e.id === id));
-  layout(); slideView(now(), scale, $('#stage')); marks(); thumbs(); if (!light) props();
+  layout(); staged(onStage !== now().id, () => slideView(now(), scale, $('#stage'))); onStage = now().id; marks(); thumbs(); if (!light) props();
   for (const e of now().elements) { const v = $(`#stage [data-id="${e.id}"]`); v.tabIndex = 0; v.setAttribute('role', e.type === 'image' ? 'img' : 'group'); v.setAttribute('aria-label', (e.role || e.shape || e.type) + (e.text ? ': ' + e.text.slice(0, 80) : '')); v.onfocus = () => { if (!held && !editing && !sel.includes(e.id)) { sel = [e.id]; marks(); props(); } }; }
   const n = $('#notes textarea'); if (document.activeElement !== n) n.value = now().notes || '';
   $('#undo').disabled = !undo.length; $('#redo').disabled = !redo.length;
@@ -332,8 +337,8 @@ const items = (...l) => l.map(i => i ? make('button', { textContent: i[0], oncli
 const slideMenu = (i, v) => pop(v, ...items(...(BOOT.fixed ? [] : [...Object.entries(LAYOUTS).map(([k, l]) => ['Add: ' + l[0], () => addSlide(k, i)]), null, ['Duplicate', () => { at = i; sel = []; dup(); }], ['Move earlier', () => shift(i, i - 1)], ['Move later', () => shift(i, i + 1)], [deck.slides[i].skip ? 'Show when presenting' : 'Skip when presenting', () => change(() => deck.slides[i].skip = !deck.slides[i].skip)], null, ['Delete slide', () => dropSlide(i)]])));
 function comment(e, v) {
   document.body.classList.remove('comment'); const t = make('textarea', { placeholder: e ? 'What should change here?' : 'What should change on this slide?' }), go = () => { const text = t.value.trim(); if (!text) return; m.remove();
-    const c = { id: uid('c'), slide: now().id, element: e ? e.id : null, text, done: false }; change(() => (deck.comments = deck.comments || []).push(c)); clearTimeout(timer); saved = JSON.stringify(deck, null, 2); post({ op: 'comment', json: saved, comment: c, n: at + 1, quote: e ? e.text || e.alt || e.shape || e.type : '' }); say('Sent to the session.'); };
-  t.onkeydown = x => { if (x.key === 'Enter' && !x.shiftKey) { x.preventDefault(); go(); } }; const m = pop(v, t, make('button', { className: 'go', textContent: 'Send to Mieru', style: 'align-self:flex-end;margin:2px 4px', onclick: go }));
+    const c = { id: uid('c'), slide: now().id, element: e ? e.id : null, text, done: false }; change(() => (deck.comments = deck.comments || []).push(c)); clearTimeout(timer); saved = JSON.stringify(deck, null, 2); post({ op: 'comment', json: saved, comment: c, n: at + 1, title: deck.title, quote: e ? e.text || e.alt || e.shape || e.type : '' }); say('Added to your message.'); };
+  t.onkeydown = x => { if (x.key === 'Enter' && !x.shiftKey) { x.preventDefault(); go(); } }; const m = pop(v, t, make('button', { className: 'go', textContent: 'Add to message', style: 'align-self:flex-end;margin:2px 4px', onclick: go }));
 }
 const thread = (c, v) => pop(v, make('p', {}, make('b', { textContent: c.text })), c.reply ? make('p', { textContent: c.reply }) : null, ...items([c.done ? 'Reopen' : 'Mark done', () => change(() => c.done = !c.done)], ['Remove comment', () => change(() => deck.comments = deck.comments.filter(x => x !== c))]));
 const waiting = {};
@@ -415,7 +420,9 @@ addEventListener('keydown', e => {
 
 // -- from Mieru ----------------------------------------------------------------------------
 /// The file changed on disk (the agent wrote it): shown at once, and undoable.
-window.mieruDeckLoad = d => { const s = JSON.stringify(d, null, 2); if (s === saved || editing || held) return; const t = JSON.stringify(deck); clearTimeout(timer); deck = tidy(d); saved = s; if (JSON.stringify(deck) !== t) { undo.push(t); redo.length = 0; } if (live) show(at, false); else refresh(); say('Updated from the file.'); };
+window.mieruDeckLoad = d => { const s = JSON.stringify(d, null, 2); if (s === saved || editing || held) return; const open = new Set((deck.comments || []).filter(c => !c.done).map(c => c.id)), t = JSON.stringify(deck); clearTimeout(timer); deck = tidy(d); saved = s; if (JSON.stringify(deck) !== t) { undo.push(t); redo.length = 0; } if (live) show(at, false); else refresh(); const r = (deck.comments || []).find(c => c.done && c.reply && open.has(c.id)); say(r ? 'Done: ' + r.reply : 'Updated from the file.'); };
+/// Its tab is closing: what the timer would have saved in a moment.
+window.mieruFlush = () => { commitText(); const s = JSON.stringify(deck, null, 2); if (s === saved) return; clearTimeout(timer); saved = s; post({ op: 'change', json: s }); };
 window.mieruSay = say;
 window.mieruAsset = (id, src) => { waiting[id]?.(src); delete waiting[id]; };
 window.mieruData = (ref, rows) => { data[ref] = rows; if (BOOT.mode === 'edit' && !live) { document.querySelectorAll('.thumb').forEach(t => t.key = ''); if (!editing) refresh(); } else if (live) show(at, false); };
