@@ -79,9 +79,6 @@
   {
     "version": "1.5.0-preview.0.5",
     "date": "2026-12-22T20:42:28Z",
-    "size": 19261690,
-    "sha256": "7cc34f7abd9595377b1e27ea63679a754933950cea1b88a9182745ddaaad88de",
-    "dmg": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.5-macos-arm64.dmg",
     "notes": {
       "en": [
         "Mieru Slides: ask for a presentation, then edit it beside the chat. Shapes, pictures, tables, charts, speaker notes, comments the agent acts on, full-screen presenting with a notes window, and export to PowerPoint, PDF, PNG or HTML.",
@@ -113,15 +110,11 @@
         "修正：ウインドウが勝手に大きくなる問題、全画面時のヘッダー、ドラッグしにくい仕切り、停止した処理がエラーと表示される問題、アップデート通知が実行中の作業を止める問題、送信直後にプラグインや設定が変わるとメッセージが失われる問題。",
         "寄付ページで金額を選べるようになりました。"
       ]
-    },
-    "x64": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.5-macos-x64.dmg"
+    }
   },
   {
     "version": "1.5.0-preview.0.4",
     "date": "2026-12-21T12:38:09Z",
-    "size": 19050507,
-    "sha256": "881b5203030d05f94253458cdd498ec448f746b43cecf33b9de1aed8971a900e",
-    "dmg": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.4-macos-arm64.dmg",
     "notes": {
       "en": [
         "The agent can use Mieru's Browser with a cursor of its own: it opens pages, reads them, clicks, types and scrolls while you watch, and Stop takes the page back.",
@@ -153,15 +146,11 @@
         "修正：繰り返し表示されるプラグインのインストールダイアログ、Stop 後の Rewind、Thinking タイマーのずれ。",
         "macOS 10.15 Catalina（Intel）で動作します。アップデートは update.harness.mieru.or.id から届きます。"
       ]
-    },
-    "x64": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.4-macos-x64.dmg"
+    }
   },
   {
     "version": "1.5.0-preview.0.3.1",
     "date": "2026-12-21T06:31:44Z",
-    "size": 17742284,
-    "sha256": "afd2871dd2c6c0df4f49c5dca46f58f7b78ad28b2331b5b04e2467499e1f6c51",
-    "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.3.1-macos-arm64.dmg",
     "notes": {
       "en": [
         "The first message of a new session is no longer lost; ↑ recalls the last message.",
@@ -178,15 +167,11 @@
         "設定にエージェントプリセットと内蔵プラグインを追加し、承認とサンドボックスを分けました。",
         "スプレッドシートが元のスタイルで表示され、画像プレビューはライトボックスで開き、再起動してもチャットが残ります。"
       ]
-    },
-    "x64": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.3.1-macos-x64.dmg"
+    }
   },
   {
     "version": "1.5.0-preview.0.3",
     "date": "2026-12-21T03:44:23Z",
-    "size": 17615552,
-    "sha256": "cf9fcb94f5498dce8bdda121655ab81a0b76c74c7f087028ca3e016c325dcd56",
-    "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.3-macos-arm64.dmg",
     "notes": {
       "en": [
         "Markdown notes the agent writes, and Markdown files and spreadsheets you open, now show in the Browser tab. In 0.2 their page was blocked and the tab stayed empty.",
@@ -203,15 +188,11 @@
         "同じファイルを二度開いても、パスの書き方が違っても（/tmp と /private/tmp）、タブが二つにならなくなりました。",
         "返信内の表の列幅が最長の単語より狭くならなくなり、「Likelihood」のような見出しが途中で折り返されなくなりました。"
       ]
-    },
-    "x64": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.3-macos-x64.dmg"
+    }
   },
   {
     "version": "1.5.0-preview.0.2",
     "date": "2026-12-20T18:25:20Z",
-    "size": 17611507,
-    "sha256": "d2e6691340e07c3c7632078a6444678315bd9362b6de2e00472ecc647befacc2",
-    "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.2-macos-arm64.dmg",
     "notes": {
       "en": [
         "Side Chat (⌘J): ask a quick question beside a session. It knows the conversation but adds nothing to it; Open as Session keeps it.",
@@ -249,15 +230,11 @@
         "Apple シリコン版と Intel 版を個別に配布（サイズは約半分）。サイトがお使いの Mac に合う方を選びます。アップデーターは curl でダウンロードし、その場で Mieru を置き換えます。",
         "修正：サイドパネルがウィンドウからはみ出さなくなり、リンクに手のカーソルと下線が付き、Session ▸ Stop が動作し、新規セッションでは Rename が無効になり、サイドバーがウィンドウの角に揃いました。"
       ]
-    },
-    "x64": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.2-macos-x64.dmg"
+    }
   },
   {
     "version": "1.5.0-preview.0.1",
     "date": "2026-12-19T19:22:41Z",
-    "size": 37363664,
-    "sha256": "5b5b5ca2ee5c0dc7a8b6d5a965a5a26de4e002e89c77033abc4852c03b78f5c1",
-    "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.1-macos.dmg",
     "notes": {
       "en": [
         "Mieru now runs on Ante, an open-source agent engine written in Rust, in place of the Node.js engine that 1.4 used. Nothing is downloaded at first launch any more.",
@@ -339,9 +316,6 @@
   {
     "version": "1.4.0",
     "date": "2026-12-18T18:26:29Z",
-    "size": 106887354,
-    "sha256": "fbb1f72294c4ab59ceb43ff75e4907d23b37ce5f0324679de18bcd6e40ddf6b4",
-    "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.4.0-macos.dmg",
     "notes": {
       "en": [
         "Right-panel tabs are now even, like Finder tabs: the same width with the whole title showing.",
@@ -378,9 +352,6 @@
   {
     "version": "1.3.2",
     "date": "2026-12-18T15:11:17Z",
-    "size": 107400539,
-    "sha256": "02ce5b1436ada2a802463ae61f6f0edaf14dff98ab396eeb7c8c00f6298350a8",
-    "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.3.2-macos.dmg",
     "notes": {
       "en": [
         "The right panel is now tabs: open Files, Terminal, Jobs, Info or Browser from the + menu, and links, jobs and files from the chat open their own tab. Every previewed file, PDFs included, gets a new tab.",
@@ -411,9 +382,6 @@
   {
     "version": "1.3.1",
     "date": "2026-12-18T14:18:57Z",
-    "size": 109154179,
-    "sha256": "757b36e75925e661801df21b7c53652314e7923a9663c0fdc88f1e3c3c7b80ff",
-    "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.3.1-macos.dmg",
     "notes": {
       "en": [
         "The update window shows the progress of every stage: download, open the disk image, copy, check the signature.",
@@ -435,9 +403,6 @@
   {
     "version": "1.3.0",
     "date": "2026-12-18T13:56:13Z",
-    "size": 109073183,
-    "sha256": "eec5fbadf9dd17c016b54edf67a304dd5c616728763fab83789670ba52097d7c",
-    "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.3.0-macos.dmg",
     "notes": {
       "en": [
         "Thinking and tool steps fold into one summary line (“Ran 3 commands”) that opens step by step.",
