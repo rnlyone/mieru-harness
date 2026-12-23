@@ -200,7 +200,9 @@ final class SessionModel {
     private weak var api: DSHAPI?
     private var stream: RemoteStream?
     private(set) var header: J = [:]
-    private(set) var events: [J] = []
+    private(set) var events: [J] = [] { didSet { settled = nil } }
+    /// The items of `events`, kept while only the live reply changes.
+    private var settled: (items: [Item], turnStart: Double)?
     private(set) var hasMore = false
     private(set) var cursor = 0
     private(set) var loaded = false
@@ -313,6 +315,7 @@ final class SessionModel {
     }
 
     var isStreaming: Bool { !live.isEmpty }
+    var liveLength: Int { live.reduce(0) { $0 + $1.blocks.values.reduce(0) { $0 + $1.text.utf8.count } } }
 
     func loadEarlier(_ done: @escaping () -> Void) {
         guard hasMore, let first = events.first?.int("seq") else { done(); return }
@@ -351,6 +354,32 @@ final class SessionModel {
     }
 
     func items() -> [Item] {
+        let base = settled ?? settledItems()
+        settled = base
+        var out = base.items
+        // The reply being written right now.
+        for a in live {
+            for idx in a.blocks.keys.sorted() {
+                let b = a.blocks[idx]!
+                switch b.type {
+                case "reasoning": var it = Item(id: "L\(a.id).\(idx)", kind: .thought, text: b.text); it.live = true; out.append(it)
+                case "tool-call":
+                    var it = Item(id: "L\(a.id).\(idx)", kind: .tool)
+                    it.name = b.name; it.argsText = b.args; it.args = parseJSON(b.args) as? J ?? [:]; it.status = "writing"; it.live = true
+                    out.append(it)
+                default:
+                    let parts = splitThinking(b.text)
+                    if !parts.thought.isEmpty { var it = Item(id: "L\(a.id).\(idx)t", kind: .thought, text: parts.thought); it.live = true; out.append(it) }
+                    let t = parts.rest.trimmingCharacters(in: .newlines)
+                    if !t.isEmpty { var it = Item(id: "L\(a.id).\(idx)", kind: .text, text: t); it.live = true; out.append(it) }
+                }
+            }
+        }
+        for k in out.indices where out[k].live && out[k].time == 0 { out[k].time = base.turnStart }
+        return out
+    }
+
+    private func settledItems() -> (items: [Item], turnStart: Double) {
         var out: [Item] = []
         var toolIndex: [String: Int] = [:]
         var approvalIndex: [String: Int] = [:]
@@ -435,7 +464,7 @@ final class SessionModel {
             case "turn/end":
                 flushPresented()
                 let kind = d.at("reason.kind") as? String ?? "completed"
-                if ["cancelled", "interrupted", "aborted", "stopped"].contains(kind) { out.append(Item(id: "e\(seq)", kind: .notice, text: "Stopped.", seq: seq)) }
+                if ["cancelled", "interrupted", "aborted", "stopped"].contains(kind) { out.append(Item(id: "e\(seq)", kind: .notice, text: d.at("reason.message") as? String ?? "Stopped.", seq: seq)) }
                 else if kind != "completed" {
                     let msg = (d.at("reason.error.message") as? String) ?? (d.at("reason.message") as? String) ?? kind
                     var it = Item(id: "e\(seq)", kind: .error, text: msg, seq: seq)
@@ -465,26 +494,7 @@ final class SessionModel {
             }
         }
         flushPresented()
-        // The reply being written right now.
-        for a in live {
-            for idx in a.blocks.keys.sorted() {
-                let b = a.blocks[idx]!
-                switch b.type {
-                case "reasoning": var it = Item(id: "L\(a.id).\(idx)", kind: .thought, text: b.text); it.live = true; out.append(it)
-                case "tool-call":
-                    var it = Item(id: "L\(a.id).\(idx)", kind: .tool)
-                    it.name = b.name; it.argsText = b.args; it.args = parseJSON(b.args) as? J ?? [:]; it.status = "writing"; it.live = true
-                    out.append(it)
-                default:
-                    let parts = splitThinking(b.text)
-                    if !parts.thought.isEmpty { var it = Item(id: "L\(a.id).\(idx)t", kind: .thought, text: parts.thought); it.live = true; out.append(it) }
-                    let t = parts.rest.trimmingCharacters(in: .newlines)
-                    if !t.isEmpty { var it = Item(id: "L\(a.id).\(idx)", kind: .text, text: t); it.live = true; out.append(it) }
-                }
-            }
-        }
-        for k in out.indices where out[k].live && out[k].time == 0 { out[k].time = turnStart }
-        return out
+        return (out, turnStart)
     }
 
     /// One failure is reported by several events (step, turn); show it once.
@@ -497,8 +507,6 @@ final class SessionModel {
         out.append(it)
     }
 
-    /// The live items alone, for cheap updates while tokens arrive.
-    func liveItems() -> [Item] { items().filter { $0.live } }
 }
 
 // ---------------------------------------------------------------------------

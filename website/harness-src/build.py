@@ -11,7 +11,7 @@ from datetime import datetime
 
 SRC = pathlib.Path(__file__).resolve().parent
 OUT = SRC.parent / "harness"
-ASSET_V = "11"
+ASSET_V = "12"
 LANGS = {
     "en": {"prefix": "", "html": "en", "label": "EN"},
     "id": {"prefix": "/id", "html": "id", "label": "ID"},
@@ -309,12 +309,15 @@ DONATE = """
         </dl>
       </div>
       <div class="ent-offer">
-        <h2 class="mono">{{dn_other}}</h2>
-        <div class="actions dn-actions">
-          <a class="btn primary mono" href="https://paypal.me/ruzmn" rel="noopener"><span>{{dn_open_paypal}}</span></a>
-          <a class="btn mono" href="https://saweria.co/ruzman" rel="noopener"><span>{{dn_open_saweria}}</span></a>
-          <a class="btn mono" href="https://github.com/sponsors/rnlyone" rel="noopener">""" + GH + """<span>{{dn_open_github}}</span></a>
+        <h2 class="mono">{{dn_amount}}</h2>
+        <div class="actions">
+          <a class="btn primary mono" href="https://paypal.me/ruzmn/5USD" rel="noopener"><span>{{dn_coffee}}</span><b>$5</b></a>
+          <a class="btn primary mono" href="https://paypal.me/ruzmn/10USD" rel="noopener"><span>{{dn_meal}}</span><b>$10</b></a>
+          <a class="btn primary mono" href="https://paypal.me/ruzmn/25USD" rel="noopener"><span>{{dn_dinner}}</span><b>$25</b></a>
+          <a class="btn mono" href="https://paypal.me/ruzmn" rel="noopener"><span>{{dn_any}}</span></a>
         </div>
+        <p class="dn-note">{{dn_amount_note}}</p>
+        <h2 class="mono">{{dn_other}}</h2>
         <ul class="dn-list">
           <li><a href="{{repo}}">{{dn_other_1}}</a></li>
           <li>{{dn_other_2}}</li>
@@ -427,8 +430,6 @@ def build(lang):
         "min_text": s["min"].replace("{m}", "10.15"),
         "meta": " · ".join([s["min"].replace("{m}", "10.15"), s["universal"], mb(size)]),
         "donate_url": f"{p}/donate/", "og_locale": {"en": "en_US", "id": "id_ID", "jp": "ja_JP"}[lang],
-        "dn_open_paypal": s["dn_open"].replace("{name}", "PayPal"), "dn_open_saweria": s["dn_open"].replace("{name}", "Saweria"),
-        "dn_open_github": s["dn_open"].replace("{name}", "GitHub Sponsors"),
         "rel_h3": s["rel_h3"].replace("{v}", pretty(latest["version"])),
         "rel_notes": "".join(f"<li>{html.escape(n)}</li>" for n in latest["notes"][lang]),
     })

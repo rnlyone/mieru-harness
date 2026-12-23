@@ -11,7 +11,6 @@ final class TranscriptView: NSView {
     private var rows: [String: RowView] = [:]
     private var order: [String] = []
     private var seqs: [(String, Int)] = []
-    private let earlier = NSButton()
     private var earlierHandler: (() -> Void)?
     let empty = NSStackView()
     /// Message actions.
@@ -19,7 +18,8 @@ final class TranscriptView: NSView {
     var onFork: ((Item) -> Void)?
     /// Rewind actions: Retry a reply, Edit or Rewind to a message of the user's.
     var onRetry: ((Item) -> Void)?
-    var onEdit: ((Item) -> Void)?
+    /// Sends the edited text in place of the message; false when it cannot now (a turn runs).
+    var onEdit: ((Item, String) -> Bool)?
     var onRewind: ((Item) -> Void)?
     /// Pins the message as a chapter (or unpins it): chapters list in the Info panel.
     var onPinChapter: ((Item) -> Void)?
@@ -34,13 +34,7 @@ final class TranscriptView: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        earlier.title = "Load earlier messages"
-        earlier.bezelStyle = .inline
-        earlier.target = self
-        earlier.action = #selector(loadEarlier)
-        earlier.isHidden = true
         stack.alignment = .centerX
-        stack.addArrangedSubview(earlier)
         doc.addSubview(stack)
         doc.addSubview(cards)
         scroll.documentView = doc
@@ -63,6 +57,11 @@ final class TranscriptView: NSView {
         NotificationCenter.default.addObserver(forName: NSScrollView.didEndLiveScrollNotification, object: scroll, queue: .main) { [weak self] _ in
             self?.liveScrolling = false
         }
+        // Earlier messages join above before the reader reaches them.
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak self] _ in
+            self?.fillAbove()
+        }
         doc.translatesAutoresizingMaskIntoConstraints = false
         pin(scroll, in: self)
         NSLayoutConstraint.activate([
@@ -72,7 +71,9 @@ final class TranscriptView: NSView {
             stack.topAnchor.constraint(equalTo: doc.topAnchor, constant: 8),
             stack.centerXAnchor.constraint(equalTo: doc.centerXAnchor),
             stack.widthAnchor.constraint(lessThanOrEqualToConstant: 780),
-            stack.widthAnchor.constraint(lessThanOrEqualTo: doc.widthAnchor, constant: -56),
+            // Under the priority that holds the window's size (500): wide content is cut off
+            // at the column's edge, it never makes the window wider.
+            { let c = stack.widthAnchor.constraint(lessThanOrEqualTo: doc.widthAnchor, constant: -56); c.priority = NSLayoutConstraint.Priority(499); return c }(),
             cards.topAnchor.constraint(equalTo: stack.bottomAnchor, constant: 14),
             cards.centerXAnchor.constraint(equalTo: doc.centerXAnchor),
             cards.widthAnchor.constraint(equalTo: stack.widthAnchor),
@@ -99,7 +100,20 @@ final class TranscriptView: NSView {
         return scroll.contentView.bounds.maxY >= d.frame.height + scroll.contentInsets.bottom - 40
     }
 
-    private var liveScrolling = false
+    private(set) var liveScrolling = false
+
+    private var filling = false
+    /// Asks for earlier messages while less than two screens of them are left above.
+    private func fillAbove() {
+        guard !filling, let more = earlierHandler, !order.isEmpty,
+              scroll.contentView.bounds.minY < scroll.contentView.bounds.height * 2 else { return }
+        filling = true
+        DispatchQueue.main.async { [weak self] in
+            self?.earlierHandler = nil      // the next show() says whether there is more
+            more()
+            self?.filling = false
+        }
+    }
 
     func scrollToEnd() {
         guard !liveScrolling else { return }
@@ -176,8 +190,11 @@ final class TranscriptView: NSView {
         super.viewDidMoveToWindow()
         if let w = selectionWatch { NSEvent.removeMonitor(w); selectionWatch = nil }
         guard window != nil else { return }
-        selectionWatch = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .keyDown, .scrollWheel]) { [weak self] e in
+        selectionWatch = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .rightMouseDown, .keyDown, .scrollWheel]) { [weak self] e in
             guard let self = self, e.window === self.window else { return e }
+            if e.type == .rightMouseDown || (e.type == .leftMouseDown && e.modifierFlags.contains(.control)) {
+                return self.showSelectionMenu(e) ? nil : e
+            }
             switch e.type {
             case .leftMouseUp:
                 DispatchQueue.main.async { self.showSelectionBar() }
@@ -204,6 +221,19 @@ final class TranscriptView: NSView {
         box.origin.x += tv.textContainerOrigin.x
         box.origin.y += tv.textContainerOrigin.y
         return (text, convert(box, from: tv))
+    }
+
+    /// A right-click on selected text: the selection bar's actions, and Copy.
+    private func showSelectionMenu(_ e: NSEvent) -> Bool {
+        guard let sel = selected(), let tv = window?.firstResponder as? NSTextView,
+              tv.bounds.contains(tv.convert(e.locationInWindow, from: nil)) else { return false }
+        hideSelectionBar()
+        let copy = ClosureMenuItem("Copy", symbol: "doc.on.doc") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(sel.text, forType: .string) }
+        NSMenu.popUpContextMenu(makeMenu([
+            onQuote == nil ? copy : ClosureMenuItem("Quote in Reply", symbol: "text.quote") { [weak self] in self?.onQuote?(sel.text) },
+            onAskSide == nil ? nil : ClosureMenuItem("Ask in Side Chat", symbol: "bubble.left.and.bubble.right") { [weak self] in self?.onAskSide?(sel.text) },
+        ] + (onQuote == nil ? [] : [nil, copy])), with: e, for: tv)
+        return true
     }
 
     private func showSelectionBar() {
@@ -271,6 +301,7 @@ final class TranscriptView: NSView {
         for (_, r) in rows { r.removeFromSuperview() }
         rows = [:]
         order = []
+        earlierHandler = nil
         setCards([])
     }
 
@@ -279,13 +310,12 @@ final class TranscriptView: NSView {
         let follow = isAtEnd
         let firstBefore = order.first(where: { rows[$0] != nil })
         let oldTop = firstBefore.flatMap { rows[$0]?.frame.minY }
-        earlier.isHidden = !hasMore
-        earlierHandler = loadEarlier
+        earlierHandler = hasMore ? loadEarlier : nil
         var next: [String: RowView] = [:]
         // The last text of each reply gets the reply's actions.
         var lastText: [String: String] = [:]
         for it in items where it.kind == .text && !it.live { lastText[it.messageId] = it.id }
-        var views: [NSView] = [earlier]
+        var views: [NSView] = []
         for it in items {
             var it = it
             if it.kind == .text, !it.live, lastText[it.messageId] == it.id { it.messageId = "!" + it.messageId }
@@ -304,7 +334,7 @@ final class TranscriptView: NSView {
             if i < stack.arrangedSubviews.count, stack.arrangedSubviews[i] === v { continue }
             if v.superview === stack { stack.removeArrangedSubview(v) }
             stack.insertArrangedSubview(v, at: i)
-            if v !== earlier { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+            v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
         empty.isHidden = !items.isEmpty
         if follow { scrollToEnd() }
@@ -314,6 +344,7 @@ final class TranscriptView: NSView {
             let dy = r.frame.minY - old
             if dy > 1 { scroll.contentView.scroll(to: NSPoint(x: 0, y: scroll.contentView.bounds.minY + dy)); scroll.reflectScrolledClipView(scroll.contentView) }
         }
+        fillAbove()
     }
 
     /// Folds each run of thinking, tool calls and retries into one `.group` item, so a
@@ -357,11 +388,6 @@ final class TranscriptView: NSView {
         if follow || !views.isEmpty { scrollToEnd() }
     }
 
-    @objc private func loadEarlier() {
-        earlier.isEnabled = false
-        earlierHandler?()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.earlier.isEnabled = true }
-    }
 }
 
 /// One transcript item.
@@ -381,14 +407,28 @@ final class RowView: NSView {
     }
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// What a live row changes in place: a thought's text field, a reply's block views.
+    private weak var thoughtField: NSTextField?
+    private var textStack: NSStackView?
+    private var textBlocks: [Markdown.Block] = []
+
     func update(_ it: Item) {
-        var sig = "\(it.kind)|\(it.attachments.count)|\(it.text.count)|\(it.status)|\(it.output.count)|\(it.argsText.count)|\(it.messageId)|\(it.live)|\(owner?.feedback[it.messageId.replacingOccurrences(of: "!", with: "")] ?? "")|\(owner?.reported.contains(it.id) == true)|\(owner?.chapterSeqs.contains(it.seq) == true)"
+        let grows = it.live && (it.kind == .thought || it.kind == .text)
+        var sig = "\(it.kind)|\(it.attachments.count)|\(grows ? 0 : it.text.count)|\(it.status)|\(it.output.count)|\(it.argsText.count)|\(it.messageId)|\(it.live)|\(owner?.feedback[it.messageId.replacingOccurrences(of: "!", with: "")] ?? "")|\(owner?.reported.contains(it.id) == true)|\(owner?.chapterSeqs.contains(it.seq) == true)"
         if it.kind == .group {
             // Collapsed, only the summary matters; open, every step does.
             sig += "|" + RowView.groupTitle(it.children).title + "|\(RowView.groupState(it.children))"
-            if expanded { sig += "|" + it.children.map { "\($0.id):\($0.text.count):\($0.status):\($0.output.count):\($0.argsText.count)" }.joined(separator: ",") }
+            if expanded { sig += "|" + it.children.map { "\($0.id):\($0.status)" }.joined(separator: ",") }
         }
-        if sig == signature { return }
+        if sig == signature {
+            let old = item.text.utf8.count
+            item = it
+            if it.kind == .group, expanded { for s in it.children { childRows[s.id]?.update(s) } }
+            else if grows, old != it.text.utf8.count {
+                if it.kind == .text { fillText() } else { thoughtField?.attributedStringValue = plain(it.text, size: 13, color: Theme.inkSoft) }
+            }
+            return
+        }
         item = it
         signature = sig
         rebuild()
@@ -464,7 +504,7 @@ final class RowView: NSView {
     }
 
     /// error, stopped, live or done, for the summary's icon.
-    private static var fileThumbs: [String: (Date, NSImage)] = [:]
+    private static let fileThumbs: NSCache<NSString, NSImage> = { let c = NSCache<NSString, NSImage>(); c.countLimit = 60; return c }()
     static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "bmp", "tiff"]
 
     /// The last three pictures the steps made: images in tool results, and image files
@@ -480,9 +520,10 @@ final class RowView: NSView {
                 guard !seen.contains(abs), let attrs = try? FileManager.default.attributesOfItem(atPath: abs),
                       let date = attrs[.modificationDate] as? Date else { continue }
                 seen.insert(abs)
-                if let hit = fileThumbs[abs], hit.0 == date { out.append((hit.1, abs)); continue }
+                let key = "\(abs)|\(date.timeIntervalSince1970)" as NSString
+                if let hit = fileThumbs.object(forKey: key) { out.append((hit, abs)); continue }
                 guard (attrs[.size] as? Int ?? 0) < 40_000_000, let img = NSImage(contentsOfFile: abs) else { continue }
-                fileThumbs[abs] = (date, img)
+                fileThumbs.setObject(img, forKey: key)
                 out.append((img, abs))
             }
         }
@@ -544,6 +585,59 @@ final class RowView: NSView {
         pin(stack, in: self)
     }
 
+    /// The message being rewritten in its bubble, as typed so far.
+    private var editing: String?
+    func edit(_ text: String?) {
+        editing = text
+        rebuild()
+        if text != nil, let tv = editorText { window?.makeFirstResponder(tv); tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0)) }
+    }
+    private weak var editorText: ComposerText?
+
+    /// The bubble as an editor: Return or Send sends it again from here, Esc or Cancel leaves it as it was.
+    private func buildEditor() -> NSView {
+        let it = item
+        let tv = ComposerText()
+        tv.setUp()
+        tv.placeholder = ""
+        tv.string = editing ?? ""
+        tv.setAccessibilityLabel("Edit message")
+        editorText = tv
+        let scroll = NSScrollView()
+        scroll.documentView = tv
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        let height = scroll.heightAnchor.constraint(equalToConstant: 24)
+        height.isActive = true
+        let send = { [weak self, weak tv] in
+            let t = tv?.string.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard let self = self, !t.isEmpty || !it.attachments.isEmpty, self.owner?.onEdit?(it, t) == true else { return }
+            self.edit(nil)
+        }
+        let sendButton = pushButton("Send", send)
+        sendButton.bezelColor = .controlAccentColor
+        tv.onSend = send
+        tv.onCancel = { [weak self] in self?.edit(nil) }
+        let fit = { [weak self, weak tv, weak height] in
+            guard let tv = tv else { return }
+            self?.editing = tv.string
+            height?.constant = tv.fittingHeight(max: 320)
+        }
+        tv.onChange = fit
+        DispatchQueue.main.async(execute: fit)   // once it has its width
+        let note = makeLabel("Replaces everything after it.", size: 11.5, color: Theme.inkSoft)
+        note.lineBreakMode = .byTruncatingTail
+        note.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let buttons = hstack([note, NSView(), pushButton("Cancel") { [weak self] in self?.edit(nil) }, sendButton], spacing: 8)
+        let box = vstack([], spacing: 8)
+        addFull(scroll, to: box)
+        addFull(buttons, to: box)
+        let card = FillView(Theme.bubble, radius: 16, border: Theme.hairline)
+        pin(box, in: card, NSEdgeInsets(top: 9, left: 10, bottom: 10, right: 10))
+        return card
+    }
+
     /// The message as Claude shows it: pictures and files above, the text in a soft bubble,
     /// and its time underneath.
     private func buildUser() {
@@ -582,8 +676,13 @@ final class RowView: NSView {
             row.setHuggingPriority(.required, for: .horizontal)
             column.addArrangedSubview(row)
         }
-        var bubble: NSView?
-        if !it.text.isEmpty {
+        var bubble: NSView?, wide: NSLayoutConstraint?
+        if editing != nil {
+            let editor = buildEditor()
+            column.addArrangedSubview(editor)
+            wide = editor.widthAnchor.constraint(equalTo: widthAnchor)
+            wide?.priority = NSLayoutConstraint.Priority(490)
+        } else if !it.text.isEmpty {
             let b = FillView(Theme.bubble, radius: 16)
             pin(selectable(plain(it.text, size: 14, color: Theme.ink)), in: b, NSEdgeInsets(top: 9, left: 14, bottom: 9, right: 14))
             column.addArrangedSubview(b)
@@ -597,25 +696,28 @@ final class RowView: NSView {
         let pinned = owner?.chapterSeqs.contains(it.seq) ?? false
         let pinButton = ActionButton("", symbol: pinned ? "bookmark.fill" : "bookmark", size: 11) { [weak self] in self?.owner?.onPinChapter?(it) }
         pinButton.toolTip = pinned ? "Unpin chapter" : "Pin as a chapter"
-        let edit = ActionButton("", symbol: "pencil", size: 11) { [weak self] in self?.owner?.onEdit?(it) }
+        let edit = ActionButton("", symbol: "pencil", size: 11) { [weak self] in self?.edit(it.text) }
         edit.toolTip = "Edit and send again"
         let rewind = ActionButton("", symbol: "arrow.uturn.backward", size: 11) { [weak self] in self?.owner?.onRewind?(it) }
         rewind.toolTip = "Rewind: remove this message and what came after"
         var meta: [NSView] = []
         if it.time > 0 { meta.append(makeLabel(TranscriptView.ago(it.time), size: 11.5, color: Theme.inkSoft)) }
         meta += [copy, edit, rewind, fork, pinButton]
-        column.addArrangedSubview(hstack(meta, spacing: 2))
+        // Not yet in the session (still on its way) or being edited: nothing to act on.
+        if editing == nil, !it.live { column.addArrangedSubview(hstack(meta, spacing: 2)) }
         column.translatesAutoresizingMaskIntoConstraints = false
         addSubview(column)
+        wide?.isActive = true   // only now do both views share a parent
         NSLayoutConstraint.activate([
             column.topAnchor.constraint(equalTo: topAnchor),
             column.bottomAnchor.constraint(equalTo: bottomAnchor),
             column.trailingAnchor.constraint(equalTo: trailingAnchor),
-            column.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 80),
+            column.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: editing == nil ? 80 : 0),
         ])
+        guard !it.live else { return }
         bubble?.menu = makeMenu([
             ClosureMenuItem("Copy", symbol: "doc.on.doc") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(it.text, forType: .string) },
-            ClosureMenuItem("Edit…", symbol: "pencil") { [weak self] in self?.owner?.onEdit?(it) },
+            ClosureMenuItem("Edit", symbol: "pencil") { [weak self] in self?.edit(it.text) },
             ClosureMenuItem("Rewind to Here", symbol: "arrow.uturn.backward") { [weak self] in self?.owner?.onRewind?(it) },
             ClosureMenuItem("Fork from Here", symbol: "arrow.triangle.branch") { [weak self] in self?.owner?.onFork?(it) },
             ClosureMenuItem(pinned ? "Unpin Chapter" : "Pin as a Chapter", symbol: "bookmark") { [weak self] in self?.owner?.onPinChapter?(it) },
@@ -644,13 +746,9 @@ final class RowView: NSView {
 
     private func buildText() {
         let stack = vstack([], spacing: 10)
-        for block in Markdown.blocks(item.text) {
-            switch block {
-            case .text(let s): addFull(linked(s), to: stack)
-            case .code(let s, let lang): addFull(CodeBlockView(s, language: lang), to: stack)
-            case .table(let rows): addFull(TableBlockView(rows) { [weak self] cell in self?.linked(cell) ?? selectable(cell) }, to: stack)
-            }
-        }
+        textStack = stack
+        textBlocks = []
+        fillText()
         if item.messageId.hasPrefix("!") {
             let id = String(item.messageId.dropFirst())
             let it = item
@@ -682,6 +780,23 @@ final class RowView: NSView {
             stack.addArrangedSubview(row)
         }
         pin(stack, in: self)
+    }
+
+    /// The reply's blocks, keeping the views of those that did not change: while a reply is
+    /// written, only its last block is made again.
+    private func fillText() {
+        guard let stack = textStack else { return }
+        let blocks = Markdown.blocks(item.text)
+        let same = zip(blocks, textBlocks).prefix { $0 == $1 }.count
+        for v in stack.arrangedSubviews.dropFirst(same) { v.removeFromSuperview() }
+        for block in blocks.dropFirst(same) {
+            switch block {
+            case .text(let s): addFull(linked(s), to: stack)
+            case .code(let s, let lang): addFull(CodeBlockView(s, language: lang), to: stack)
+            case .table(let rows): addFull(TableBlockView(rows) { [weak self] cell in self?.linked(cell) ?? selectable(cell) }, to: stack)
+            }
+        }
+        textBlocks = blocks
     }
 
     /// Prose with file paths in `[label](<path>)` links made clickable.
@@ -731,7 +846,7 @@ final class RowView: NSView {
         let stack = vstack([button], spacing: 6)
         button.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
         if expanded {
-            if let b = body, b.length > 0 { addFull(selectable(b), to: stack) }
+            if let b = body, b.length > 0 { let f = selectable(b); thoughtField = f; addFull(f, to: stack) }
             for v in extra { addFull(v, to: stack) }
         }
         pin(stack, in: self)
@@ -1204,10 +1319,10 @@ final class TableBlockView: NSView {
                     f.leadingAnchor.constraint(equalTo: prev?.trailingAnchor ?? row.leadingAnchor, constant: prev == nil ? 12 : 16),
                 ])
                 let w = f.widthAnchor.constraint(equalTo: row.widthAnchor, multiplier: weight[i] / total, constant: -(12 + 16 * CGFloat(cols - 1) + 12) * weight[i] / total)
-                w.priority = .defaultHigh
+                w.priority = NSLayoutConstraint.Priority(470)
                 w.isActive = true
                 let least = f.widthAnchor.constraint(greaterThanOrEqualToConstant: min(floorWidth[i], 220))
-                least.priority = NSLayoutConstraint.Priority(NSLayoutConstraint.Priority.defaultHigh.rawValue + 1)
+                least.priority = NSLayoutConstraint.Priority(480)   // below the window's own size
                 least.isActive = true
                 prev = f
             }

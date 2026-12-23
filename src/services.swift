@@ -2,6 +2,7 @@
 // Each answers the same calls and streams DSH did, so the panels are unchanged.
 
 import AppKit
+import WebKit
 import CoreServices
 import QuickLookThumbnailing
 
@@ -334,10 +335,76 @@ enum Jobs {
 // Office documents as PDF, for the preview
 // ---------------------------------------------------------------------------
 
+/// A local page as a PDF, cut between paragraphs into sheets of letter height.
+@available(macOS 11.0, *)
+final class WebPDF: NSObject, WKNavigationDelegate {
+    private let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 816, height: 1056))
+    private let done: (Data?) -> Void
+    private var me: WebPDF?
+
+    static func make(_ page: URL, _ done: @escaping (Data?) -> Void) {
+        let w = WebPDF(done)
+        w.me = w
+        w.web.appearance = NSAppearance(named: .aqua)
+        w.web.navigationDelegate = w
+        w.web.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+    }
+    private init(_ d: @escaping (Data?) -> Void) { done = d }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        // Its width, then where each sheet ends.
+        web.evaluateJavaScript("""
+        (() => { const d = document.documentElement, H = d.scrollHeight, out = [d.scrollWidth];
+          const ends = [...document.querySelectorAll('p,tr,li,h1,h2,h3,h4,img')].map(e => Math.ceil(e.getBoundingClientRect().bottom + scrollY) + 4);
+          for (let at = 0; at < H && out.length < 500;) { at = at + 1056 >= H ? H : Math.max(0, ...ends.filter(e => e > at + 300 && e <= at + 1056)) || at + 1056; out.push(at); }
+          return out; })()
+        """) { r, _ in
+            let s = (r as? [NSNumber])?.map { CGFloat(truncating: $0) } ?? [816, 1056], c = WKPDFConfiguration()
+            c.rect = NSRect(x: 0, y: 0, width: s[0], height: s.last!)
+            self.web.setFrameSize(c.rect!.size)
+            self.web.createPDF(configuration: c) { r in
+                let out = NSMutableData()
+                guard let d = try? r.get(), let whole = CGDataProvider(data: d as CFData).flatMap({ CGPDFDocument($0) })?.page(at: 1),
+                      let to = CGDataConsumer(data: out as CFMutableData), let ctx = CGContext(consumer: to, mediaBox: nil, nil) else { self.done(nil); self.me = nil; return }
+                for i in 1..<s.count {
+                    let top = i == 1 ? 0 : s[i - 1]
+                    var sheet = CGRect(x: 0, y: 0, width: s[0], height: s[i] - top)
+                    ctx.beginPage(mediaBox: &sheet)
+                    ctx.translateBy(x: 0, y: s[i] - s.last!)
+                    ctx.drawPDFPage(whole)
+                    ctx.endPage()
+                }
+                ctx.closePDF()
+                self.done(out as Data)
+                self.me = nil
+            }
+        }
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { done(nil); me = nil }
+}
+
 enum OfficePDF {
     static func render(_ path: String, _ done: @escaping (Data?) -> Void) {
         let ext = (path as NSString).pathExtension.lowercased()
-        // Word and rich text: laid out as pages by AppKit's text system.
+        if ext == "pptx" {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let deck = try? Deck.read(URL(fileURLWithPath: path)).get()
+                DispatchQueue.main.async {
+                    guard let d = deck, let r = DeckRenderer(d, [:], URL(fileURLWithPath: path)) else { return done(nil) }
+                    r.pdf { withExtendedLifetime(r) {}; done($0) }
+                }
+            }
+            return
+        }
+        // Word: Quick Look's page has the pictures, header and tables AppKit's reader drops.
+        if #available(macOS 11.0, *), LocalViewer.word.contains(ext) {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let page = LocalViewer.wordPage(URL(fileURLWithPath: path))
+                DispatchQueue.main.async { page.map { WebPDF.make($0, done) } ?? done(nil) }
+            }
+            return
+        }
+        // Rich text, and Word on 10.15: laid out as pages by AppKit's text system.
         if ["doc", "docx", "rtf", "odt", "txt", "html", "htm", "webarchive"].contains(ext) {
             DispatchQueue.main.async {
                 guard let s = try? NSAttributedString(url: URL(fileURLWithPath: path), options: [:], documentAttributes: nil) else { thumbnail(path, done); return }

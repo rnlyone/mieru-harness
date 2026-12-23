@@ -442,7 +442,7 @@ final class Backend {
         case "session/rewind":
             guard let h = needHost(req.str("sessionId")) else { return }
             switch h.rewind(toSeq: req.int("atSeq") ?? Int.max) {
-            case .success(let t): ok(["text": t] as J)
+            case .success(let m): ok(["content": m.obj("data")?.objs("content") ?? [], "seq": m.int("seq") ?? 0] as J)
             case .failure(let e): done(.failure(e))
             }
         case "session/contextReport":
@@ -1094,7 +1094,7 @@ final class SessionHost {
             t.handle(e.event, parent: e.parent, time: e.time, live: false)
         }
         // A turn cut off by a quit has no end in the log.
-        t.abandon("This turn was interrupted when Mieru or Ante quit.")
+        t.abandon("Stopped: Mieru closed before this turn finished. Send a message to carry on.", kind: "interrupted")
         hidingTurn = false
         projections["turnOutline"] = outline
         projections["sessionStats"] = ["turns": turns, "toolCalls": t.toolCalls] as J
@@ -1277,7 +1277,9 @@ final class SessionHost {
         return opId
     }
 
-    private var planTools: [String] { ["Read", "Glob", "Grep", "WebFetch", "WebSearch", "AskUser", "Agent", "TodoWrite"] }
+    private var planTools: [String] { ["Read", "Glob", "Grep", "WebFetch", "WebSearch", "AskUser", "Agent", "TodoWrite"]
+        // Planning may look at pages, not act on them.
+        + ["open", "read", "scroll", "wait", "screenshot", "tabs", "back"].map { "mcp__mieru__browser_" + $0 } }
 
     /// Ante's permission mode for this approval and sandbox. Ante's yolo skips every ask
     /// rule, so it is used only when nothing is to be checked: Always Allow with Full Access.
@@ -1325,6 +1327,16 @@ final class SessionHost {
     them in its side panel. Never open files in other apps yourself (no `open`, `xdg-open`, `osascript`, \
     `qlmanage` or launching Excel, Word, Numbers, Preview or a browser): that takes the user out of Mieru \
     while you work. If you need to check a document you made, read it with a script instead. \
+    For a presentation, unless the user asks for PowerPoint, write a Mieru deck: a file named `<title>.deck.json` \
+    with your file tools, then present_files it. Mieru opens it in its slide editor, where the user edits, comments, \
+    presents and exports to PDF, PowerPoint and HTML; edit the same file for changes and it reloads. Format: \
+    {"schema":1,"title":"…","size":{"w":1600,"h":900},"theme":{"fonts":{"head":"Avenir Next","body":"System"},\
+    "colors":{"bg":"#FFFFFF","ink":"#14181F","accent":"#4F6BFF"}},"slides":[{"id":"s1","bg":"bg","skip":false,"notes":"what to say","elements":[…]}]}. \
+    Elements have id, x, y, w, h in px and type: text {role title|subtitle|body, text with "- " lines as bullets, \
+    style {size, weight bold|normal, color, align, valign, font, italic}}; shape {shape rect|roundedRect|oval|diamond|triangle|line|arrow, \
+    fill, stroke, strokeWidth, radius, text, style}; image {src relative to the deck, alt, fit contain|cover}; \
+    chart {chart bar|line|pie, rows [["Month","Sales"],["Jan",12]] or dataRef "sales.csv"}; table {rows}. Colors are theme names or hex. \
+    Keep text at 24 px or more, leave 80 px margins, check that nothing overlaps or overflows its box, and give every slide notes. \
     To run something later or on a schedule, use mcp__mieru__schedule_create. \
     To use the web as a person would (open a page, read it, click, fill in a form, follow a procedure the \
     user asked for), use the mcp__mieru__browser_* tools: they drive Mieru's Browser panel while the user \
@@ -1426,6 +1438,8 @@ final class SessionHost {
             }
         }
         translator.handle(ev, parent: parent, time: time)
+        if name == "TurnStart" || name == "Error" { sentAt = .distantPast }
+        if name == "TurnStart", stopOnStart { stopOnStart = false; cancel() }
     }
 
     func terminate() { engine?.terminate(); engine = nil; ready = false }
@@ -1435,7 +1449,7 @@ final class SessionHost {
 
     /// Lets an idle process go (keys changed, archived, or unused for a while).
     func idleStop() {
-        guard !running, approvals == nil, question == nil, let e = engine else { return }
+        guard !running, !starting, approvals == nil, question == nil, let e = engine else { return }
         e.stop()
         engine = nil
         ready = false
@@ -1443,7 +1457,7 @@ final class SessionHost {
 
     private func scheduleIdleStop() {
         idleTimer?.invalidate()
-        idleTimer = Timer.scheduledTimer(withTimeInterval: 15 * 60, repeats: false) { [weak self] _ in self?.idleStop() }
+        idleTimer = Timer.scheduledTimer(withTimeInterval: 5 * 60, repeats: false) { [weak self] _ in self?.idleStop() }
     }
 
     // -- prompts and the queue ------------------------------------------------------------------
@@ -1452,6 +1466,11 @@ final class SessionHost {
         var text: [String] = []
         var files: [(kind: String, path: String, name: String)] = []
         for b in content {
+            // An attachment of an earlier message, sent again: its file is still on disk.
+            if let a = b.obj("attachment"), let p = a.str("path") {
+                files.append((b.str("type") == "image" ? "image" : "file", p, a.str("name") ?? (p as NSString).lastPathComponent))
+                continue
+            }
             switch b.str("type") {
             case "text": text.append(b.str("text") ?? "")
             case "image":
@@ -1480,7 +1499,7 @@ final class SessionHost {
         blank = false
         updatedAt = nowMs()
         // While Ante is starting, the first message waits for it; only a second one is queued.
-        if running || approvals != nil || question != nil || inputWaiting {
+        if running || approvals != nil || question != nil || starting {
             queue.append(["itemId": "q_" + ULID.make(), "text": text, "content": [["type": "text", "text": text]]])
             publishQueue()
             done(.success(["queued": true] as J))
@@ -1491,9 +1510,15 @@ final class SessionHost {
     }
 
     private var inputWaiting = false
+    /// When the last message went to Ante; cleared once its turn starts.
+    private var sentAt = Date.distantPast
+    /// A message is on its way but its turn has not started: the process must not be replaced now.
+    private var starting: Bool { inputWaiting || Date().timeIntervalSince(sentAt) < 3 }
+    private var stopOnStart = false
     private func run(_ text: String) {
         inputWaiting = true
-        ensureEngine { [weak self] in self?.inputWaiting = false; self?.send(["UserInput": text]) }
+        stopOnStart = false
+        ensureEngine { [weak self] in self?.inputWaiting = false; self?.sentAt = Date(); self?.send(["UserInput": text]) }
     }
 
     private func publishQueue() {
@@ -1519,7 +1544,7 @@ final class SessionHost {
 
     func cancel() {
         guard let e = engine else { return }
-        guard running || approvals != nil || question != nil else { return }
+        guard running || approvals != nil || question != nil else { stopOnStart = starting; return }
         send("Interrupt")
         // A step that ignores the interrupt (a command that never returns) is ended with its
         // process: the turn closes as stopped, and the session resumes on the next message.
@@ -1558,7 +1583,7 @@ final class SessionHost {
     private var reloadPending = false
     func reloadExtensions(added: [String]) {
         guard engine != nil, !id.isEmpty else { return }
-        if running || approvals != nil || question != nil || !waiting.isEmpty {
+        if running || starting || approvals != nil || question != nil || !waiting.isEmpty {
             reloadPending = true
             if !added.isEmpty { pendingAdded += added }
             return
@@ -1728,7 +1753,7 @@ final class SessionHost {
     private func setPlanMode(_ on: Bool, then: (() -> Void)? = nil) {
         planMode = on
         set("plan", ["active": on] as J)
-        if engine != nil && !running { engine?.stop(); engine = nil; ready = false }
+        if engine != nil && !running && !starting { engine?.stop(); engine = nil; ready = false }
         then?()
     }
 
@@ -1842,16 +1867,15 @@ final class SessionHost {
     /// Rewinds to just before the user message at `seq` (or the last one before it, for a
     /// reply's seq): that message and everything after it go. Answers with its text, for
     /// Edit (back into the box), Retry (sent again) and Rewind.
-    func rewind(toSeq s: Int) -> Result<String, APIError> {
+    func rewind(toSeq s: Int) -> Result<J, APIError> {
         guard !running else { return .failure(APIError(code: "busy", message: "Wait for the turn to finish, or stop it.")) }
         loadHistory()
         guard let rec = records.last(where: { ($0.int("seq") ?? 0) <= s && $0.str("type") == "user/message" }),
               let turn = rec.obj("data")?.str("turnId") else {
             return .failure(APIError(code: "not-found", message: "There is no message to go back to."))
         }
-        let text = rec.obj("data")?.objs("content").compactMap { $0.str("text") }.joined(separator: "\n") ?? ""
         rewind(to: turn)
-        return .success(text)
+        return .success(rec)
     }
 
     private func rewindLast() -> String? {

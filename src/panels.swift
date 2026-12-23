@@ -58,7 +58,6 @@ final class RightPanel: NSView {
     /// A review draft made in a preview's annotation mode, to attach to the next message.
     var onDraftAttachment: ((URL) -> Void)? { didSet { browser.onDraftAttachment = onDraftAttachment } }
     /// Files that open in a Browser tab: media in a player, spreadsheets in the grid.
-    static let mediaExtensions: Set<String> = LocalViewer.media.union(LocalViewer.sheets)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -135,6 +134,7 @@ final class RightPanel: NSView {
         ])
 
         files.onPreview = { [weak self] p in self?.preview(p) }
+        browser.onShowSource = { [weak self] f in self?.preview(f.path, source: true) }
         terminal.reveal = { [weak self] in self?.show(.terminal) }
         jobs.onCount = { [weak self] n in self?.jobsChanged(n) }
 
@@ -183,12 +183,9 @@ final class RightPanel: NSView {
     }
 
     /// A file of this session's workspace, in a tab of its own.
-    func preview(_ path: String) {
+    func preview(_ path: String, source: Bool = false) {
         guard let s = session else { return }
-        // Video and audio play in a browser tab, which has a player, and spreadsheets in its
-        // grid with their own styles; the preview tab reads text and lays out documents.
-        let ext = (path as NSString).pathExtension.lowercased()
-        if RightPanel.mediaExtensions.contains(ext) || LocalViewer.sheets.contains(ext), let root = workspaceRoot?() {
+        if !source, LocalViewer.inBrowser(path), let root = workspaceRoot?() ?? (path.hasPrefix("/") ? "/" : nil) {
             let abs = path.hasPrefix("/") ? path : (root as NSString).appendingPathComponent(path)
             onReveal?()
             show(.browser)
@@ -1181,7 +1178,7 @@ final class FilePreview: NSView {
     /// The file on disk, for placing comments back in it (slide, paragraph, cell).
     var absolutePath: String?
     var onDraft: ((URL) -> Void)?
-    private struct Note { let page: Int; let quote: String; let comment: String; let marks: [PDFAnnotation] }
+    private struct Note { let page: Int; let quote: String; let comment: String; let location: String; let marks: [PDFAnnotation] }
     private var notes: [Note] = []
     private var annotating = false
     private weak var pdf: AnnotatingPDFView?
@@ -1196,6 +1193,7 @@ final class FilePreview: NSView {
         v.autoScales = true
         v.backgroundColor = .clear
         v.onSelectionDone = { [weak self] in self?.selectionDone() }
+        v.onRegion = { [weak self] page, rect in self?.regionDone(page, rect) }
         pdf = v
         show(v)
         addToolbar(above: v)
@@ -1212,7 +1210,7 @@ final class FilePreview: NSView {
         annotateButton.font = .systemFont(ofSize: 12, weight: .medium)
         annotateButton.target = self
         annotateButton.action = #selector(toggleAnnotate)
-        annotateButton.toolTip = "Select text in the document, then comment on it"
+        annotateButton.toolTip = "Select text, or drag a box around anything else, then comment on it"
         notesButton.isBordered = false
         notesButton.font = .systemFont(ofSize: 12)
         (notesButton.cell as? NSPopUpButtonCell)?.arrowPosition = .arrowAtBottom
@@ -1222,7 +1220,7 @@ final class FilePreview: NSView {
         draftButton.target = self
         draftButton.action = #selector(draftNotes)
         draftButton.toolTip = "Write the comments into a review file and attach it to your next message"
-        let hint = makeLabel("Select text to comment on it", size: 11.5, color: Theme.inkSoft)
+        let hint = makeLabel("Select text, or drag a box around a picture (⌥ over text)", size: 11.5, color: Theme.inkSoft)
         hint.identifier = NSUserInterfaceItemIdentifier("hint")
         let bar = hstack([annotateButton, hint, NSView(), notesButton, draftButton], spacing: 8)
         bar.alignment = .centerY
@@ -1274,6 +1272,7 @@ final class FilePreview: NSView {
         toggleAnnotate()
         if let a = doc.findString("cara hidup", withOptions: .caseInsensitive).first { addNote(a, quote: a.string ?? "", comment: "Make this the title.") }
         if let b = doc.findString("120 shops in the city", withOptions: .caseInsensitive).first { pdf?.setCurrentSelection(b, animate: false); selectionDone() }
+        else if let p = doc.page(at: 0) { let b = p.bounds(for: .cropBox); regionDone(p, NSRect(x: b.minX + b.width * 0.2, y: b.midY, width: b.width * 0.5, height: b.height * 0.2)) }
     }
 
     @objc private func toggleAnnotate() {
@@ -1293,6 +1292,28 @@ final class FilePreview: NSView {
     private func selectionDone() {
         guard annotating, let v = pdf, let sel = v.currentSelection, let page = sel.pages.first,
               let quote = sel.string?.trimmingCharacters(in: .whitespacesAndNewlines), !quote.isEmpty else { return }
+        askComment(quote, at: sel.bounds(for: page), on: page) { [weak self] in self?.addNote(sel, quote: quote, comment: $0) }
+    }
+
+    /// A box drawn while annotating: it is marked at once and goes away if no comment is made.
+    private func regionDone(_ page: PDFPage, _ rect: NSRect) {
+        guard annotating, let doc = pdf?.document else { return }
+        let all = page.bounds(for: .cropBox), n = doc.index(for: page) + 1
+        let quote = page.selection(for: rect)?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let place = String(format: "Page %d, region x=%.2f y=%.2f w=%.2f h=%.2f (fractions of the page, from its top left)", n,
+                           (rect.minX - all.minX) / all.width, (all.maxY - rect.maxY) / all.height, rect.width / all.width, rect.height / all.height)
+        let mark = PDFAnnotation(bounds: rect, forType: .square, withProperties: nil)
+        mark.color = .systemOrange
+        mark.interiorColor = NSColor.systemYellow.withAlphaComponent(0.18)
+        page.addAnnotation(mark)
+        askComment(quote.isEmpty ? "Region of page \(n)" : quote, at: rect, on: page, cancelled: { page.removeAnnotation(mark) }) { [weak self] c in
+            mark.contents = c
+            self?.add(Note(page: n, quote: quote, comment: c, location: place, marks: [mark]))
+        }
+    }
+
+    private func askComment(_ quote: String, at area: NSRect, on page: PDFPage, cancelled: (() -> Void)? = nil, _ done: @escaping (String) -> Void) {
+        guard let v = pdf else { return }
         commentPopover?.close()
         let field = NSTextField(string: "")
         field.placeholderString = "What should change here?"
@@ -1303,9 +1324,18 @@ final class FilePreview: NSView {
         quoteLabel.preferredMaxLayoutWidth = 280
         let pop = NSPopover()
         pop.behavior = .transient
-        let add = pushButton("Comment", primary: true) { [weak self, weak pop] in
-            self?.addNote(sel, quote: quote, comment: field.stringValue)
+        var kept = false
+        let add = pushButton("Comment", primary: true) { [weak pop] in
+            kept = true
+            done(field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines))
             pop?.close()
+        }
+        if let c = cancelled {
+            var token: NSObjectProtocol?
+            token = NotificationCenter.default.addObserver(forName: NSPopover.didCloseNotification, object: pop, queue: .main) { _ in
+                if !kept { c() }
+                token.map(NotificationCenter.default.removeObserver)
+            }
         }
         add.keyEquivalent = "\r"
         let cancel = pushButton("Cancel") { [weak pop] in pop?.close() }
@@ -1314,7 +1344,7 @@ final class FilePreview: NSView {
         let vc = NSViewController()
         vc.view = box
         pop.contentViewController = vc
-        let rect = v.convert(sel.bounds(for: page), from: page)
+        let rect = v.convert(area, from: page)
         pop.show(relativeTo: rect.insetBy(dx: -2, dy: -2), of: v, preferredEdge: .maxY)
         commentPopover = pop
         DispatchQueue.main.async { field.window?.makeFirstResponder(field) }
@@ -1332,10 +1362,11 @@ final class FilePreview: NSView {
             marks.append(mark)
         }
         let first = sel.pages.first.map { doc.index(for: $0) + 1 } ?? 1
-        notes.append(Note(page: first, quote: quote, comment: comment.trimmingCharacters(in: .whitespacesAndNewlines), marks: marks))
+        add(Note(page: first, quote: quote, comment: comment, location: "", marks: marks))
         pdf?.clearSelection()
-        refreshToolbar()
     }
+
+    private func add(_ n: Note) { notes.append(n); refreshToolbar() }
 
     /// The comments as a review file (Rust places each in the source file), then attached.
     @objc private func draftNotes() {
@@ -1344,7 +1375,7 @@ final class FilePreview: NSView {
         let name = (file as NSString).lastPathComponent
         let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
         let out = mieruDataDir() + "/annotations/\((name as NSString).deletingPathExtension) review \(stamp.prefix(19)).md"
-        let input: J = ["out": out, "notes": notes.map { ["page": $0.page, "quote": $0.quote, "comment": $0.comment] as J }]
+        let input: J = ["out": out, "notes": notes.map { ["page": $0.page, "quote": $0.quote, "comment": $0.comment, "location": $0.location] as J }]
         draftButton.isEnabled = false
         let notes = self.notes
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -1352,7 +1383,7 @@ final class FilePreview: NSView {
             if case .success(let d) = Kit.run(["annotate", file], input: Data(jsonText(input, pretty: false).utf8), timeout: 30),
                let j = try? JSONSerialization.jsonObject(with: d) as? J { made = j.str("path") }
             // Without the kit, the same draft with pages only.
-            if made == nil { made = FilePreview.writeDraft(file: file, notes: notes.map { ($0.page, $0.quote, $0.comment) }, to: out) }
+            if made == nil { made = FilePreview.writeDraft(file: file, notes: notes.map { ($0.page, $0.quote, ($0.location.isEmpty ? "" : $0.location + ": ") + $0.comment) }, to: out) }
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.draftButton.isEnabled = true
@@ -1399,6 +1430,37 @@ final class FilePreview: NSView {
 final class AnnotatingPDFView: PDFView {
     var annotating = false
     var onSelectionDone: (() -> Void)?
+    var onRegion: ((PDFPage, NSRect) -> Void)?
+    private var opened = false
+
+    /// PDFKit laid the pages out before the view had a size, which leaves it at the end of the file.
+    override func layout() {
+        super.layout()
+        guard !opened, bounds.height > 50, let p = document?.page(at: 0) else { return }
+        opened = true
+        DispatchQueue.main.async { self.go(to: PDFDestination(page: p, at: NSPoint(x: 0, y: p.bounds(for: .cropBox).maxY))) }
+    }
+
+    /// While annotating, a drag that starts off the text (or with ⌥) draws a box.
+    override func mouseDown(with event: NSEvent) {
+        let from = convert(event.locationInWindow, from: nil)
+        guard annotating, event.modifierFlags.contains(.option) || !areaOfInterest(for: from).contains(.textArea),
+              let page = page(for: from, nearest: false), let win = window else { return super.mouseDown(with: event) }
+        let box = NSBox(frame: .zero)
+        box.boxType = .custom
+        box.borderColor = .systemOrange
+        box.fillColor = NSColor.systemYellow.withAlphaComponent(0.18)
+        addSubview(box)
+        let limit = convert(page.bounds(for: .cropBox), from: page)
+        while let e = win.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            let to = convert(e.locationInWindow, from: nil)
+            box.frame = NSRect(x: min(from.x, to.x), y: min(from.y, to.y), width: abs(to.x - from.x), height: abs(to.y - from.y)).intersection(limit)
+            if e.type == .leftMouseUp { break }
+        }
+        box.removeFromSuperview()
+        if box.frame.width > 6, box.frame.height > 6 { onRegion?(page, convert(box.frame, to: page)) }
+    }
+
     override func mouseUp(with event: NSEvent) {
         super.mouseUp(with: event)
         if annotating { onSelectionDone?() }

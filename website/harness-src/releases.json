@@ -1,5 +1,44 @@
 [
   {
+    "version": "1.5.0-preview.0.5",
+    "date": "2026-12-22T20:42:28Z",
+    "size": 41435584,
+    "sha256": "9922537b78b0c82bc93c91fd95e90e4e6ae922354d1654b81818c950c921031b",
+    "dmg": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.5-macos.dmg",
+    "notes": {
+      "en": [
+        "Mieru Slides: ask for a presentation, then edit it beside the chat. Shapes, pictures, tables, charts, speaker notes, comments the agent acts on, full-screen presenting with a notes window, and export to PowerPoint, PDF, PNG or HTML.",
+        "Edit a message right in its bubble, with Cancel and Send.",
+        "Long chats open faster and scroll more smoothly: older turns load as you scroll up, and the title no longer says New Session while a chat loads.",
+        "The agent's browser can hover, drag, click by position, choose files and answer dialogs. HTML and Markdown files open rendered, with their source a click away, and localhost addresses work.",
+        "Draw a box on a PDF, Word or PowerPoint preview to comment on a picture or an area.",
+        "Paste pictures with ⌘V, and right-click selected text to quote it or ask in a side chat.",
+        "Fixed: the window growing by itself, the header in full screen, dividers that were hard to drag, stopped turns shown as errors, the update notice pausing running work, and a message lost when plugins or settings changed right after sending.",
+        "The donate page has amounts to choose from."
+      ],
+      "id": [
+        "Mieru Slides: minta presentasi, lalu sunting di samping obrolan. Bentuk, gambar, tabel, grafik, catatan pembicara, komentar yang dikerjakan agen, presentasi layar penuh dengan jendela catatan, dan ekspor ke PowerPoint, PDF, PNG atau HTML.",
+        "Edit pesan langsung di gelembungnya, dengan Cancel dan Send.",
+        "Obrolan panjang terbuka lebih cepat dan digulir lebih mulus: giliran lama dimuat saat Anda menggulir ke atas, dan judul tidak lagi tertulis New Session saat obrolan dimuat.",
+        "Browser agen bisa mengarahkan kursor, menyeret, mengklik posisi, memilih file dan menjawab dialog. File HTML dan Markdown terbuka dalam bentuk jadi, sumbernya satu klik saja, dan alamat localhost berfungsi.",
+        "Gambar kotak di pratinjau PDF, Word atau PowerPoint untuk mengomentari gambar atau area.",
+        "Tempel gambar dengan ⌘V, dan klik kanan teks terpilih untuk mengutipnya atau bertanya di side chat.",
+        "Diperbaiki: jendela yang membesar sendiri, header di layar penuh, pembatas panel yang sulit diseret, giliran yang dihentikan tampil sebagai error, pemberitahuan update yang menjeda pekerjaan, dan pesan yang hilang bila plugin atau pengaturan berubah tepat setelah dikirim.",
+        "Halaman donasi kini punya pilihan nominal."
+      ],
+      "jp": [
+        "Mieru Slides：プレゼンテーションを頼み、チャットの横で編集できます。図形、画像、表、グラフ、発表者ノート、エージェントが対応するコメント、ノート用ウインドウ付きの全画面発表、PowerPoint・PDF・PNG・HTML への書き出しに対応。",
+        "メッセージを吹き出しの中で直接編集し、Cancel か Send を選べます。",
+        "長いチャットがより速く開き、スクロールも滑らかに。古いやり取りは上にスクロールすると読み込まれ、読み込み中のタイトルが New Session になりません。",
+        "エージェントのブラウザがホバー、ドラッグ、位置指定クリック、ファイル選択、ダイアログへの応答に対応。HTML と Markdown は表示結果で開き、ソースもすぐ見られます。localhost のアドレスも使えます。",
+        "PDF、Word、PowerPoint のプレビューに枠を描いて、画像や範囲にコメントできます。",
+        "⌘V で画像を貼り付け、選択したテキストを右クリックして引用やサイドチャットでの質問ができます。",
+        "修正：ウインドウが勝手に大きくなる問題、全画面時のヘッダー、ドラッグしにくい仕切り、停止した処理がエラーと表示される問題、アップデート通知が実行中の作業を止める問題、送信直後にプラグインや設定が変わるとメッセージが失われる問題。",
+        "寄付ページで金額を選べるようになりました。"
+      ]
+    }
+  },
+  {
     "version": "1.5.0-preview.0.4",
     "date": "2026-12-21T12:38:09Z",
     "size": 41022241,

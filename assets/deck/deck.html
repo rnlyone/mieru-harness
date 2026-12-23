@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Slides</title>
+<!-- Mieru Slides: one page that edits, presents, prints and shows notes for a *.deck.json.
+     BOOT (filled in by src/deck.swift) says which: edit | show | print | notes. -->
+<style>
+:root{color-scheme:light dark;--ink:#14181f;--soft:#5b6472;--line:rgba(20,24,31,.12);--bg:#fff;--head:#f3f5f8;--desk:#e6e9ee;--sel:#2b6cb0}
+@media (prefers-color-scheme:dark){:root{--ink:#eef1f5;--soft:#9aa3b0;--line:rgba(255,255,255,.13);--bg:#1c2027;--head:#252a33;--desk:#14171c;--sel:#6fa8dc}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:12.5px -apple-system,system-ui,sans-serif}
+button,select,input,textarea{font:inherit;color:inherit}
+button{border:1px solid transparent;background:none;border-radius:6px;padding:4px 8px;cursor:pointer;white-space:nowrap}
+button:hover{background:var(--line)}button:disabled{opacity:.4;cursor:default}button.on{background:var(--sel);color:#fff}
+:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
+#app{height:100%;display:grid;grid-template:auto minmax(0,1fr) auto/132px minmax(0,1fr) 208px;grid-template-areas:"bar bar bar" "thumbs desk props" "thumbs notes props"}
+#bar{grid-area:bar;display:flex;align-items:center;gap:2px;padding:5px 8px;background:var(--head);border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
+#bar::-webkit-scrollbar{display:none}
+#bar .gap{flex:1}#bar .sep{width:1px;height:18px;background:var(--line);margin:0 4px;flex:none}
+#say{color:var(--soft);padding:0 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.go{background:var(--sel);color:#fff}.go:hover{background:var(--sel);filter:brightness(1.1)}
+#thumbs{grid-area:thumbs;overflow:auto;padding:10px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:10px}
+.thumb{position:relative;flex:none;border-radius:6px;overflow:hidden;box-shadow:0 0 0 1px var(--line);cursor:pointer;background:#fff}
+.thumb.now{box-shadow:0 0 0 2.5px var(--sel)}.thumb.skip>.slide{opacity:.3}
+.thumb b{position:absolute;left:4px;bottom:3px;font-size:10px;font-weight:600;padding:0 5px;border-radius:7px;background:rgba(0,0,0,.55);color:#fff}
+.thumb.over{box-shadow:0 0 0 3px #f59e0b}
+#desk{grid-area:desk;position:relative;overflow:auto;background:var(--desk)}
+#pad{position:relative;margin:auto}
+.slide{position:absolute;left:0;top:0;transform-origin:0 0;overflow:hidden;user-select:none;-webkit-user-select:none}
+#stage{box-shadow:0 2px 18px rgba(0,0,0,.18)}
+.el{position:absolute;outline:none}
+.el .t{width:100%;height:100%;display:flex;flex-direction:column;white-space:pre-wrap;overflow-wrap:break-word;outline:none}
+.el .t[contenteditable]{user-select:text;-webkit-user-select:text;cursor:text;display:block;outline:3px solid var(--sel);outline-offset:4px}
+.el .li{display:flex}.el .li:before{content:"•";flex:none;width:1.1em}
+.el img{width:100%;height:100%;display:block}
+.el svg{width:100%;height:100%;display:block;overflow:visible}
+.el table{width:100%;height:100%;border-collapse:collapse;table-layout:fixed}
+.el td{border:1.5px solid;padding:.35em .6em;vertical-align:middle;overflow-wrap:break-word}
+.el td:focus{outline:4px solid var(--sel);outline-offset:-4px}
+#ring{position:absolute;pointer-events:none}
+.ring{position:absolute;border:1.5px solid var(--sel)}
+.ring.locked{border-style:dashed}
+.h{position:absolute;width:10px;height:10px;margin:-5px;border-radius:3px;background:#fff;border:1.5px solid var(--sel);pointer-events:auto}
+#float{position:absolute;display:flex;gap:1px;align-items:center;padding:3px;border-radius:9px;background:var(--bg);box-shadow:0 0 0 1px var(--line),0 5px 18px rgba(0,0,0,.22);z-index:5}
+#float input[type=color]{width:24px;height:22px}
+input[type=color]{padding:0;border:1px solid var(--line);border-radius:5px;background:none;width:34px;height:22px;cursor:pointer}
+.pin{position:absolute;margin:-11px;width:22px;height:22px;border-radius:11px 11px 11px 2px;background:#f59e0b;color:#1a1200;font:600 11px/22px -apple-system;text-align:center;pointer-events:auto;cursor:pointer;padding:0}
+.pin.done{background:#22a06b;color:#fff}
+#notes{grid-area:notes;border-top:1px solid var(--line);display:flex}
+#notes textarea{flex:1;border:0;outline:0;resize:none;height:54px;padding:8px 12px;background:var(--bg)}
+#props{grid-area:props;border-left:1px solid var(--line);overflow:auto;padding:10px 12px}
+#props h2{font-size:12px;font-weight:600;margin:12px 0 6px}#props h2:first-child{margin-top:0}
+#props label{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:5px 0;color:var(--soft)}
+#props input:not([type=color]):not([type=checkbox]),#props select,.pop textarea{width:112px;color:var(--ink);background:var(--head);border:1px solid var(--line);border-radius:5px;padding:3px 6px}
+#props .row{display:flex;gap:4px;flex-wrap:wrap}#props .row button{border-color:var(--line)}
+.pop{position:fixed;z-index:20;min-width:170px;max-height:80vh;overflow:auto;padding:5px;border-radius:10px;background:var(--bg);box-shadow:0 0 0 1px var(--line),0 10px 34px rgba(0,0,0,.3);display:flex;flex-direction:column}
+.pop button{text-align:left}.pop hr{width:100%;border:0;border-top:1px solid var(--line);margin:4px 0}
+.pop textarea{width:260px;height:70px;resize:vertical;margin:4px}.pop p{margin:4px 8px;max-width:260px;color:var(--soft)}.pop p b{color:var(--ink);font-weight:500}
+body.grid #thumbs{grid-area:2/1/4/4;flex-flow:row wrap;align-content:flex-start;background:var(--desk);border:0;z-index:4}body.grid #desk,body.grid #notes,body.grid #props{visibility:hidden}
+body.comment #stage{cursor:crosshair}
+body.fixed .edit{display:none}
+/* In a narrow side panel the slides run along the bottom and the properties under the slide. */
+@media (max-width:720px){#app{grid-template:auto minmax(120px,1fr) auto auto auto/minmax(0,1fr);grid-template-areas:"bar" "desk" "props" "notes" "thumbs"}
+ #thumbs{flex-direction:row;border:0;border-top:1px solid var(--line);padding:8px}body.grid #thumbs{grid-area:2/1/6/2}
+ #props{border:0;border-top:1px solid var(--line);max-height:148px;padding:6px 12px;columns:2;column-gap:22px}#props label,#props .row{break-inside:avoid}#props h2{margin:4px 0}}
+#show{position:fixed;inset:0;z-index:50;background:#000;cursor:none;display:none}#show.live{display:block}
+#show .n{position:absolute;right:16px;bottom:12px;color:#fff;mix-blend-mode:difference;opacity:.55;font-size:13px}
+.speaker{height:100%;display:grid;grid-template:auto minmax(0,1fr) auto/3fr 2fr;gap:16px;padding:18px;background:#111419;color:#eef1f5}
+.speaker .now,.speaker .next{position:relative;background:#000;border-radius:8px;overflow:hidden}
+.speaker .text{grid-column:1/3;overflow:auto;font-size:21px;line-height:1.5;white-space:pre-wrap}
+.speaker .foot{grid-column:1/3;display:flex;align-items:center;gap:14px;font-variant-numeric:tabular-nums;font-size:17px}
+@media (prefers-reduced-motion:no-preference){#show .slide{animation:in .22s ease-out}@keyframes in{from{opacity:0}}}
+</style></head><body>
+<script>
+const BOOT = /*BOOT*/null;
+const $ = (s, r = document) => r.querySelector(s);
+const make = (tag, props = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(props)) k in e ? e[k] = v : e.setAttribute(k, v); e.append(...kids.filter(k => k != null)); return e; };
+const post = m => { try { webkit.messageHandlers.mieruDeck.postMessage(JSON.stringify({ path: BOOT.path, ...m })); } catch (e) {} };
+const clone = o => JSON.parse(JSON.stringify(o)), uid = p => p + Math.random().toString(36).slice(2, 8);
+let deck, at = 0, sel = [], editing = null;
+
+// -- the deck, made safe to draw: whatever is missing gets a sensible value ---------------
+function tidy(d) {
+  d = d && typeof d === 'object' ? d : {};
+  d.schema = d.schema || 1; d.id = d.id || uid('deck_'); d.title = d.title || 'Untitled';
+  d.size = { w: +(d.size || {}).w || 1600, h: +(d.size || {}).h || 900, unit: 'px' };
+  d.theme = d.theme || {}; d.theme.fonts = { head: 'System', body: 'System', ...d.theme.fonts };
+  d.theme.colors = { bg: '#FFFFFF', ink: '#14181F', accent: '#4F6BFF', ...d.theme.colors };
+  d.slides = Array.isArray(d.slides) && d.slides.length ? d.slides : [{ layout: 'blank', elements: [] }];
+  const ids = new Set(), one = (o, p) => { if (!o.id || ids.has(o.id)) o.id = uid(p); ids.add(o.id); };
+  for (const s of d.slides) { one(s, 's'); s.elements = (Array.isArray(s.elements) ? s.elements : []).filter(e => e && e.type);
+    for (const e of s.elements) { one(e, 'e'); e.x = +e.x || 0; e.y = +e.y || 0; e.w = Math.max(1, +e.w || 400); e.h = Math.max(1, +e.h || (e.shape === 'line' || e.shape === 'arrow' ? 1 : 200)); } }
+  return d;
+}
+const color = (c, d = deck) => d.theme.colors[c] || c || '';
+const font = (f, role) => { f = f || (/title|head|section/.test(role || '') ? deck.theme.fonts.head : deck.theme.fonts.body); f = deck.theme.fonts[f] || f; return f === 'System' ? '-apple-system,system-ui,sans-serif' : '"' + String(f).replace(/["\\]/g, '') + '",-apple-system,sans-serif'; };
+const source = s => /^(data:|https?:)/.test(s) ? s : 'file://' + ((s[0] === '/' ? '' : BOOT.dir + '/') + s).split('/').map(encodeURIComponent).join('/');
+
+// -- drawing -------------------------------------------------------------------------------
+const NS = 'http://www.w3.org/2000/svg';
+const svg = (tag, a = {}, ...kids) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); e.append(...kids); return e; };
+function words(el, into = make('div', { className: 't' })) {
+  const s = el.style || {}, shape = el.type === 'shape', c = into.style;
+  Object.assign(c, { fontFamily: font(s.font, el.role), fontSize: (s.size || 32) + 'px', fontWeight: s.weight === 'bold' ? 700 : s.weight || 400, fontStyle: s.italic ? 'italic' : '',
+    textDecoration: s.underline ? 'underline' : '', color: color(s.color || (shape ? 'bg' : 'ink')), textAlign: s.align || (shape ? 'center' : 'left'), lineHeight: s.lineHeight || 1.25,
+    justifyContent: { middle: 'center', bottom: 'flex-end' }[s.valign || (shape ? 'middle' : 'top')] || 'flex-start', padding: shape ? '12px 18px' : 0 });
+  into.replaceChildren(...String(el.text || '').split('\n').map(l => { const m = l.match(/^(\s*)[-•] (.*)/);
+    return m ? make('div', { className: 'li', style: 'margin-left:' + m[1].length / 2 * 1.1 + 'em' }, make('span', { textContent: m[2] })) : make('div', { textContent: l || '\u200b' }); }));
+  return into;
+}
+/// `p` percent of color a over b. (CSS color-mix needs a newer WebKit than macOS 10.15 has.)
+const rgb = c => { const h = hex(color(c)); return [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)); };
+const mix = (a, b, p) => { const x = rgb(a), y = rgb(b); return `rgb(${x.map((v, i) => Math.round(v * p / 100 + y[i] * (1 - p / 100)))})`; };
+const SERIES = i => [color('accent'), mix('accent', 'bg', 45), mix('ink', 'bg', 80), mix('accent', 'ink', 45)][i % 4];
+const data = {};
+function chart(el) {
+  const rows = el.dataRef ? data[el.dataRef] : el.rows;
+  if (el.dataRef && !(el.dataRef in data)) { data[el.dataRef] = null; post({ op: 'data', ref: el.dataRef }); }
+  const g = svg('svg', { viewBox: `0 0 ${el.w} ${el.h}`, role: 'img', 'aria-label': (el.chart || 'bar') + ' chart' }), ink = color('ink'), W = el.w, H = el.h, fs = (el.style || {}).size || Math.max(14, Math.min(24, H / 16));
+  const say = (x, y, t, a = 'middle', c = ink) => g.append(svg('text', { x, y, 'text-anchor': a, fill: c, 'font-size': fs, 'font-family': '-apple-system,system-ui,sans-serif' }, String(t)));
+  if (!Array.isArray(rows) || rows.length < 2) { say(W / 2, H / 2, el.dataRef ? 'No data in ' + el.dataRef : 'No data'); return g; }
+  const head = rows[0], body = rows.slice(1, 61), n = v => typeof v === 'number' ? v : parseFloat(String(v ?? '').replace(/[^0-9.eE-]/g, '')) || 0, cols = Math.max(1, head.length - 1);
+  if (el.chart === 'pie') {
+    const total = body.reduce((s, r) => s + Math.max(0, n(r[1])), 0) || 1, R = Math.min(W * .3, H / 2 - 4), cx = R + 4, cy = H / 2; let a = -Math.PI / 2;
+    body.forEach((r, i) => { const f = Math.max(0, n(r[1])) / total, b = a + f * 2 * Math.PI - 1e-6, p = t => (cx + R * Math.cos(t)) + ' ' + (cy + R * Math.sin(t)), fill = mix('accent', 'bg', 100 - 75 * i / Math.max(1, body.length));
+      g.append(svg('path', { d: `M${cx} ${cy}L${p(a)}A${R} ${R} 0 ${f > .5 ? 1 : 0} 1 ${p(b)}Z`, fill, stroke: color('bg'), 'stroke-width': 2 })); a = b;
+      const y = cy + (i - (body.length - 1) / 2) * fs * 1.7; g.append(svg('rect', { x: cx * 2 + 24, y: y - fs * .7, width: fs * .8, height: fs * .8, rx: 3, fill })); say(cx * 2 + 34 + fs * .8, y, r[0] + '  ' + Math.round(f * 100) + '%', 'start'); });
+    return g;
+  }
+  const all = body.flatMap(r => r.slice(1).map(n)), hi = Math.max(0, ...all), lo = Math.min(0, ...all), span = hi - lo || 1, step = [1, 2, 2.5, 5, 10].map(k => k * 10 ** Math.floor(Math.log10(span / 4))).find(k => span / k <= 5) || span;
+  const top = Math.ceil(hi / step) * step, low = Math.floor(lo / step) * step, L = fs * 3.6, T = cols > 1 ? fs * 2 : fs * .8, B = H - fs * 1.8, y = v => B - (v - low) / (top - low || 1) * (B - T), slot = (W - L) / body.length;
+  for (let v = low; v <= top + step / 9; v += step) { g.append(svg('line', { x1: L, x2: W, y1: y(v), y2: y(v), stroke: ink, 'stroke-opacity': Math.abs(v) < step / 9 ? .5 : .13 })); say(L - 8, y(v) + fs * .35, +v.toPrecision(6), 'end'); }
+  const every = Math.ceil(Math.max(...body.map(r => String(r[0]).length)) * fs * .56 / slot) || 1;
+  body.forEach((r, i) => i % every || say(L + slot * (i + .5), H - fs * .4, r[0]));
+  for (let c = 0; c < cols; c++) {
+    if (cols > 1) { const x = L + c * (W - L) / cols; g.append(svg('rect', { x, y: 0, width: fs * .8, height: fs * .8, rx: 3, fill: SERIES(c) })); say(x + fs * 1.1, fs * .75, head[c + 1], 'start'); }
+    if (el.chart === 'line') { const p = body.map((r, i) => [L + slot * (i + .5), y(n(r[c + 1]))]); g.append(svg('polyline', { points: p.join(' '), fill: 'none', stroke: SERIES(c), 'stroke-width': 4, 'stroke-linejoin': 'round' }), ...p.map(q => svg('circle', { cx: q[0], cy: q[1], r: 5, fill: SERIES(c) }))); }
+    else body.forEach((r, i) => { const w = slot * .72 / cols, v = n(r[c + 1]); g.append(svg('rect', { x: L + slot * (i + .14) + w * c, y: Math.min(y(v), y(0)), width: Math.max(1, w - 2), height: Math.abs(y(v) - y(0)), rx: Math.min(4, w / 4), fill: SERIES(c) })); });
+  }
+  return g;
+}
+function draw(el) {
+  const e = make('div', { className: 'el', style: `left:${el.x}px;top:${el.y}px;width:${el.w}px;height:${el.h}px` }); e.dataset.id = el.id;
+  if (el.type === 'text') e.append(words(el));
+  else if (el.type === 'image') { const i = make('img', { alt: el.alt || '', draggable: false, src: el.src ? source(el.src) : '' }); i.style.objectFit = el.fit || 'contain'; i.style.borderRadius = (el.radius || 0) + 'px'; e.append(i); }
+  else if (el.type === 'chart') e.append(chart(el));
+  else if (el.type === 'table') { const s = el.style || {}, t = make('table');
+    (el.rows || []).forEach((r, y) => t.append(make('tr', {}, ...r.map((c, x) => { const d = make('td', { textContent: c ?? '' }); d.dataset.at = y + ',' + x; Object.assign(d.style, { fontWeight: y ? 400 : 700, borderColor: `rgba(${rgb('ink')},.22)`, background: y ? '' : color(el.fill || 'accent'), color: y ? '' : color('bg'), textAlign: s.align || '' }); return d; }))));
+    Object.assign(t.style, { fontFamily: font(s.font), fontSize: (s.size || 24) + 'px', color: color(s.color || 'ink') }); e.append(t); }
+  else if (el.type === 'shape') {
+    const k = el.shape || 'rect', line = k === 'line' || k === 'arrow', fill = color(el.fill ?? 'accent'), st = color(el.stroke), sw = el.strokeWidth ?? (line ? 4 : st ? 2 : 0);
+    if (line || k === 'diamond' || k === 'triangle') { const { w, h } = el, g = svg('svg', { viewBox: `0 0 ${w} ${h}`, preserveAspectRatio: 'none' }), y1 = el.flip ? h : 0, y2 = el.flip ? 0 : h, flat = h <= 1 ? 0 : 1;
+      if (line) { const c = st || fill, X = w, A = Math.atan2((y2 - y1) * flat, w), q = d => `${X - 5 * sw * Math.cos(A + d)},${y2 * flat - 5 * sw * Math.sin(A + d)}`; g.append(svg('line', { x1: 0, y1: y1 * flat, x2: k === 'arrow' ? X - 3 * sw * Math.cos(A) : X, y2: y2 * flat - (k === 'arrow' ? 3 * sw * Math.sin(A) : 0), stroke: c, 'stroke-width': sw })); if (k === 'arrow') g.append(svg('polygon', { points: `${X},${y2 * flat} ${q(.42)} ${q(-.42)}`, fill: c })); }
+      else g.append(svg('polygon', { points: k === 'diamond' ? `${w / 2},0 ${w},${h / 2} ${w / 2},${h} 0,${h / 2}` : `${w / 2},0 ${w},${h} 0,${h}`, fill: fill || 'none', stroke: st || 'none', 'stroke-width': sw })); e.append(g); }
+    else Object.assign(e.style, { background: fill, border: sw ? `${sw}px solid ${st}` : '', borderRadius: k === 'oval' ? '50%' : (el.radius ?? (k === 'roundedRect' ? 24 : 0)) + 'px' });
+    if (el.text && !line) { const t = words(el); t.style.position = 'absolute'; t.style.inset = 0; e.append(t); }
+  }
+  if (el.opacity != null) e.style.opacity = el.opacity;
+  return e;
+}
+function slideView(s, scale, into = make('div', { className: 'slide' })) {
+  Object.assign(into.style, { width: deck.size.w + 'px', height: deck.size.h + 'px', background: color(s.bg || 'bg'), transform: `scale(${scale})` });
+  into.replaceChildren(...s.elements.map(draw)); return into;
+}
+const shown = () => deck.slides.map((s, i) => i).filter(i => !deck.slides[i].skip);
+/// A slide as large as `box` allows, centred.
+function fitted(i, box) { const k = Math.min(box.clientWidth / deck.size.w, box.clientHeight / deck.size.h), v = slideView(deck.slides[i], k); v.style.left = (box.clientWidth - deck.size.w * k) / 2 + 'px'; v.style.top = (box.clientHeight - deck.size.h * k) / 2 + 'px'; return v; }
+
+// -- presenting ----------------------------------------------------------------------------
+const stage = make('div', { id: 'show', role: 'dialog', 'aria-label': 'Presentation' });
+let live = false;
+function show(i, tell = true) {
+  const list = shown(); if (!list.length) return;
+  at = list.includes(i) ? i : list.find(k => k > i) ?? list[list.length - 1];
+  stage.replaceChildren(fitted(at, stage), make('div', { className: 'n', textContent: list.indexOf(at) + 1 + ' / ' + list.length }));
+  stage.setAttribute('aria-label', `Slide ${list.indexOf(at) + 1} of ${list.length}`);
+  if (tell) post({ op: 'at', i: at });
+}
+function move(d) { const list = shown(), k = list.indexOf(at); show(list[Math.max(0, Math.min(list.length - 1, k + d))]); }
+function present(notes) {
+  commitText(); live = true; stage.classList.add('live'); (document.activeElement || document.body).blur();
+  const full = document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen; try { full?.call(document.documentElement)?.catch?.(() => {}); } catch (e) {}
+  show(at); if (notes) post({ op: 'notes', deck, i: at });
+}
+function stop() { if (!live || BOOT.mode === 'show') return; live = false; stage.classList.remove('live'); if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document); post({ op: 'ended' }); refresh(); }
+function presentKey(e) {
+  const k = e.key;
+  if (['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'].includes(k)) move(1);
+  else if (['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'].includes(k)) move(-1);
+  else if (k === 'Home') show(0); else if (k === 'End') show(deck.slides.length - 1);
+  else if (/^[1-9]$/.test(k)) show(shown()[k - 1] ?? at);
+  else if (k === 'f' || k === 'F') { const d = document, on = d.fullscreenElement || d.webkitFullscreenElement; on ? (d.exitFullscreen || d.webkitExitFullscreen).call(d) : (d.documentElement.requestFullscreen || d.documentElement.webkitRequestFullscreen).call(d.documentElement); }
+  else if (k === 'Escape') stop(); else return;
+  e.preventDefault();
+}
+stage.onclick = e => move(e.clientX < innerWidth * .3 ? -1 : 1);
+let wasFull = false;
+for (const n of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(n, () => { const on = !!(document.fullscreenElement || document.webkitFullscreenElement); if (wasFull && !on) stop(); wasFull = on; });
+
+// -- editing -------------------------------------------------------------------------------
+const undo = [], redo = []; let saved = '', timer, zoom = 0;
+const now = () => deck.slides[at], pick = () => now().elements.filter(e => sel.includes(e.id));
+/// Every change goes through here: it can be undone, and it is saved 0.3 s later.
+function change(f, key) {
+  const before = JSON.stringify(deck); f(); const after = JSON.stringify(deck); if (after === before) return refresh();
+  // Typing in one field is one step.
+  if (!key || change.key !== key) { undo.push(before); if (undo.length > 100) undo.shift(); } change.key = key; redo.length = 0; save(); refresh(!!key);
+}
+function save() { clearTimeout(timer); timer = setTimeout(() => { saved = JSON.stringify(deck, null, 2); post({ op: 'change', json: saved }); }, 300); }
+function travel(from, to) { if (!from.length) return; to.push(JSON.stringify(deck)); deck = JSON.parse(from.pop()); at = Math.min(at, deck.slides.length - 1); change.key = null; save(); refresh(); }
+const say = t => { const s = $('#say'); if (s) s.textContent = t || ''; };
+
+const LAYOUTS = {
+  title: ['Title', w => [['title', 120, 300, w - 240, 170, 'Title', 84, 'bold'], ['subtitle', 120, 490, w - 240, 70, 'Subtitle', 36]]],
+  section: ['Section', w => [['section', 120, 360, w - 240, 170, 'Section', 96, 'bold']]],
+  bullets: ['Title and list', w => [['title', 100, 70, w - 200, 100, 'Title', 56, 'bold'], ['body', 100, 210, w - 200, 580, '- First point\n- Second point\n- Third point', 36]]],
+  imageRight: ['Text and picture', w => [['title', 100, 70, w - 200, 100, 'Title', 56, 'bold'], ['body', 100, 210, w / 2 - 140, 580, '- First point\n- Second point', 32], { type: 'image', src: '', x: w / 2 + 20, y: 210, w: w / 2 - 120, h: 580 }]],
+  table: ['Title and table', w => [['title', 100, 70, w - 200, 100, 'Title', 56, 'bold'], { type: 'table', x: 100, y: 220, w: w - 200, h: 480, rows: [['Item', 'Value', 'Note'], ['', '', ''], ['', '', ''], ['', '', '']] }]],
+  quote: ['Quote', w => [['title', 180, 260, w - 360, 260, '“Quote”', 64, 'bold'], ['subtitle', 180, 560, w - 360, 60, 'Who said it', 30]]],
+  blank: ['Blank', () => []] };
+const fromLayout = k => ({ id: uid('s'), layout: k, skip: false, notes: '', elements: LAYOUTS[k][1](deck.size.w).map(a => Array.isArray(a) ? { id: uid('e'), type: 'text', role: a[0], x: a[1], y: a[2], w: a[3], h: a[4], text: a[5], style: { size: a[6], weight: a[7] || 'normal', color: 'ink' }, locked: true } : { id: uid('e'), locked: true, ...a }) });
+function addSlide(k, i = at) { change(() => { deck.slides.splice(i + 1, 0, fromLayout(k)); at = i + 1; sel = []; }); }
+function add(el) {
+  const w = el.w || 400, h = el.h || 240; el = { id: uid('e'), x: Math.round((deck.size.w - w) / 2), y: Math.round((deck.size.h - h) / 2), w, h, ...el };
+  change(() => { now().elements.push(el); sel = [el.id]; }); if (el.type === 'text') edit(el.id);
+}
+const TOOLS = { t: () => add({ type: 'text', text: '', w: 700, h: 70, style: { size: 40, color: 'ink' } }), r: () => add({ type: 'shape', shape: 'rect', fill: 'accent' }), R: () => add({ type: 'shape', shape: 'roundedRect', fill: 'accent', radius: 24 }),
+  o: () => add({ type: 'shape', shape: 'oval', fill: 'accent', w: 260, h: 260 }), d: () => add({ type: 'shape', shape: 'diamond', fill: 'accent', w: 260, h: 260 }), l: () => add({ type: 'shape', shape: 'line', stroke: 'ink', w: 500, h: 1 }), L: () => add({ type: 'shape', shape: 'arrow', stroke: 'ink', w: 500, h: 1 }) };
+const dup = () => { if (!sel.length) return change(() => { const c = clone(now()); c.id = uid('s'); c.elements.forEach(e => e.id = uid('e')); deck.slides.splice(++at, 0, c); }); change(() => { const c = pick().map(e => ({ ...clone(e), id: uid('e'), x: e.x + 24, y: e.y + 24, locked: false })); now().elements.push(...c); sel = c.map(e => e.id); }); };
+const drop = () => { if (sel.length) change(() => { now().elements = now().elements.filter(e => !sel.includes(e.id)); sel = []; }); };
+const dropSlide = (i = at) => deck.slides.length > 1 ? change(() => { deck.slides.splice(i, 1); at = Math.min(at, deck.slides.length - 1); sel = []; }) : say('A deck keeps at least one slide.');
+const shift = (i, to) => { if (to < 0 || to >= deck.slides.length || i === to) return; change(() => { const [s] = deck.slides.splice(i, 1); deck.slides.splice(to, 0, s); at = to; }); };
+const order = front => change(() => { const p = pick(), rest = now().elements.filter(e => !p.includes(e)); now().elements = front ? [...rest, ...p] : [...p, ...rest]; });
+const style = (k, v) => change(() => pick().forEach(e => { e.style = { ...e.style, [k]: v }; }), k);
+const put = (k, v) => change(() => pick().forEach(e => { v === undefined ? delete e[k] : e[k] = v; }), k);
+
+function edit(id) {
+  const el = now().elements.find(e => e.id === id), box = $(`#stage [data-id="${id}"]`); if (!el || !box || BOOT.fixed) return;
+  sel = [id];
+  if (el.type === 'table') { box.querySelectorAll('td').forEach(d => d.contentEditable = 'plaintext-only'); editing = { el, box, table: true }; const c = $('td', box); c.focus(); marks(); return; }
+  if (el.type !== 'text' && !(el.type === 'shape' && !/line|arrow/.test(el.shape))) return;
+  let t = $('.t', box); if (!t) { t = words(el); t.style.position = 'absolute'; t.style.inset = 0; box.append(t); }
+  t.textContent = el.text || ''; t.contentEditable = 'plaintext-only'; editing = { el, box, t }; t.focus(); getSelection().selectAllChildren(t); marks();
+}
+function commitText() {
+  if (!editing) return; const { el, box, t, table } = editing; editing = null;
+  change(() => { if (table) el.rows = el.rows.map((r, y) => r.map((c, x) => { const v = $(`[data-at="${y},${x}"]`, box).textContent; return typeof c === 'number' && v.trim() !== '' && !isNaN(v) ? +v : v; })); else { el.text = t.innerText.replace(/\u200b/g, '').replace(/\n$/, ''); if (!el.text && el.type === 'text' && !el.role) now().elements = now().elements.filter(e => e !== el); } });
+}
+
+// -- the editor's parts --------------------------------------------------------------------
+let scale = 1, fit = 1, held = null;
+function layout() {
+  const desk = $('#desk'); fit = Math.max(.05, Math.min((desk.clientWidth - 40) / deck.size.w, (desk.clientHeight - 40) / deck.size.h)); scale = zoom || fit;
+  const pad = $('#pad'), w = deck.size.w * scale, h = deck.size.h * scale; Object.assign(pad.style, { width: w + 'px', height: h + 'px', top: Math.max(20, (desk.clientHeight - h) / 2) + 'px' });
+}
+function refresh(light) {
+  if (BOOT.mode !== 'edit' || live) return; at = Math.max(0, Math.min(at, deck.slides.length - 1)); sel = sel.filter(id => now().elements.some(e => e.id === id));
+  layout(); slideView(now(), scale, $('#stage')); marks(); thumbs(); if (!light) props();
+  for (const e of now().elements) { const v = $(`#stage [data-id="${e.id}"]`); v.tabIndex = 0; v.setAttribute('role', e.type === 'image' ? 'img' : 'group'); v.setAttribute('aria-label', (e.role || e.shape || e.type) + (e.text ? ': ' + e.text.slice(0, 80) : '')); v.onfocus = () => { if (!held && !editing && !sel.includes(e.id)) { sel = [e.id]; marks(); props(); } }; }
+  const n = $('#notes textarea'); if (document.activeElement !== n) n.value = now().notes || '';
+  $('#undo').disabled = !undo.length; $('#redo').disabled = !redo.length;
+}
+function marks() {
+  const r = $('#ring'); r.replaceChildren(); $('#float')?.remove();
+  const place = (e, s) => Object.assign(s.style, { left: e.x * scale + 'px', top: e.y * scale + 'px', width: e.w * scale + 'px', height: e.h * scale + 'px' });
+  for (const e of pick()) { const b = make('div', { className: 'ring' + (e.locked ? ' locked' : '') }); place(e, b); r.append(b);
+    if (sel.length === 1 && !e.locked && !editing && !BOOT.fixed) for (const [x, y, c] of [[0, 0, 'nwse'], [.5, 0, 'ns'], [1, 0, 'nesw'], [1, .5, 'ew'], [1, 1, 'nwse'], [.5, 1, 'ns'], [0, 1, 'nesw'], [0, .5, 'ew']]) { const h = make('div', { className: 'h', style: `left:${x * 100}%;top:${y * 100}%;cursor:${c}-resize` }); h.dataset.h = x + ',' + y; b.append(h); } }
+  (deck.comments || []).forEach((c, i) => { if (c.slide !== now().id) return; const e = now().elements.find(x => x.id === c.element) || { x: 8, y: 8, w: 0 }; r.append(make('button', { className: 'pin' + (c.done ? ' done' : ''), textContent: i + 1, title: c.text, style: `left:${(e.x + e.w) * scale}px;top:${e.y * scale}px`, onclick: v => thread(c, v) })); });
+  if (sel.length && !held && !BOOT.fixed) floating();
+}
+function floating() {
+  const p = pick(), e = p[0], s = e.style || {}, text = p.every(x => x.type === 'text' || x.type === 'table' || x.type === 'shape' && x.text), b = (t, title, on, f) => make('button', { textContent: t, title, 'aria-label': title, className: on ? 'on' : '', onmousedown: v => v.preventDefault(), onclick: f });
+  const swatch = (title, v, f) => make('input', { type: 'color', title, 'aria-label': title, value: hex(color(v)), oninput: x => f(x.target.value) });
+  const f = make('div', { id: 'float', role: 'toolbar', 'aria-label': 'Format' });
+  if (text) f.append(b('A−', 'Smaller text', 0, () => style('size', Math.max(8, Math.round((s.size || 32) / 1.12)))), b('A+', 'Larger text', 0, () => style('size', Math.round((s.size || 32) * 1.12))), b('B', 'Bold (⌘B)', s.weight === 'bold', () => bold('weight')), b('I', 'Italic (⌘I)', s.italic, () => bold('italic')), swatch('Text color', s.color || 'ink', v => style('color', v)));
+  if (e.type === 'shape') f.append(swatch('Fill', /line|arrow/.test(e.shape) ? e.stroke || 'ink' : e.fill || 'accent', v => put(/line|arrow/.test(e.shape) ? 'stroke' : 'fill', v)));
+  f.append(b('Comment', 'Ask Mieru to change this', 0, v => comment(e, v)), b('⧉', 'Duplicate (⌘D)', 0, dup), b('✕', 'Delete', 0, drop));
+  $('#pad').append(f); const y = Math.min(...p.map(x => x.y)) * scale - f.offsetHeight - 9, low = Math.max(...p.map(x => x.y + x.h)) * scale + 9;
+  f.style.top = (y > -14 ? y : Math.min(low, deck.size.h * scale - f.offsetHeight - 6)) + 'px'; f.style.left = Math.max(0, Math.min(e.x * scale, deck.size.w * scale - f.offsetWidth)) + 'px';
+}
+const bold = k => { const on = pick().some(e => k === 'weight' ? (e.style || {}).weight === 'bold' : (e.style || {})[k]); change.key = null; style(k, k === 'weight' ? (on ? 'normal' : 'bold') : !on); change.key = null; props(); };
+const hex = c => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = '#000'; x.fillStyle = c || '#000'; return /^#/.test(x.fillStyle) ? x.fillStyle : '#000000'; };
+
+const seen = new IntersectionObserver(l => l.forEach(x => { if (x.isIntersecting) paint(x.target); }), { rootMargin: '300px' });
+function paint(t) { const s = deck.slides[t.dataset.i], key = JSON.stringify([s.bg, s.elements, deck.theme, t.clientWidth]) + (Object.values(data).some(Boolean) ? Object.keys(data).length : ''); if (!s || t.key === key) return; t.key = key; $('.slide', t)?.remove(); t.prepend(slideView(s, t.clientWidth / deck.size.w)); }
+function thumbs() {
+  const box = $('#thumbs'), grid = document.body.classList.contains('grid'), narrow = innerWidth <= 720, w = grid ? 220 : narrow ? 104 : 108;
+  while (box.children.length > deck.slides.length) { seen.unobserve(box.lastChild); box.lastChild.remove(); }
+  deck.slides.forEach((s, i) => {
+    let t = box.children[i];
+    if (!t) { t = make('div', { role: 'option', draggable: true }, make('b')); box.append(t); seen.observe(t);
+      const n = () => +t.dataset.i; t.onclick = () => { commitText(); at = n(); sel = []; document.body.classList.remove('grid'); refresh(); }; t.oncontextmenu = v => { v.preventDefault(); slideMenu(n(), v); };
+      t.ondragstart = v => { if (BOOT.fixed) return v.preventDefault(); v.dataTransfer.setData('text/slide', n()); }; t.ondragover = v => { v.preventDefault(); t.classList.add('over'); }; t.ondragleave = () => t.classList.remove('over');
+      t.ondrop = v => { v.preventDefault(); t.classList.remove('over'); const f = v.dataTransfer.getData('text/slide'); if (f !== '') shift(+f, n()); }; }
+    t.dataset.i = i; t.className = 'thumb' + (i === at ? ' now' : '') + (s.skip ? ' skip' : ''); t.style.width = w + 'px'; t.style.height = w * deck.size.h / deck.size.w + 'px'; t.tabIndex = i === at ? 0 : -1; $('b', t).textContent = i + 1 + (s.skip ? ' skipped' : '');
+    const title = (s.elements.find(e => /title|section/.test(e.role || '')) || {}).text || ''; t.setAttribute('aria-label', `Slide ${i + 1} of ${deck.slides.length}${title ? ': ' + title : ''}`); t.setAttribute('aria-selected', i === at);
+    const r = t.getBoundingClientRect(), b = box.getBoundingClientRect(); if (r.bottom > b.top - 300 && r.top < b.bottom + 300 && r.right > b.left - 300 && r.left < b.right + 300) paint(t);
+  });
+  if (thumbs.at !== at) { thumbs.at = at; box.children[at]?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+}
+const FONTS = ['System', 'Lexend', 'Helvetica Neue', 'Avenir Next', 'Georgia', 'Palatino', 'Times New Roman', 'Arial', 'Verdana', 'Futura', 'Menlo'];
+function props() {
+  const P = $('#props'), p = pick(), e = p[0]; if (P.contains(document.activeElement) && document.activeElement.type === 'text') return;
+  const row = (l, c) => make('label', {}, l, c), num = (v, f, min) => make('input', { type: 'number', value: Math.round(v), min: min ?? '', onchange: x => { f(+x.target.value); change.key = null; } });
+  const col = (v, f) => make('input', { type: 'color', value: hex(color(v)), oninput: x => f(x.target.value), onchange: () => change.key = null }), menu = (v, l, f) => { const s = make('select', { onchange: x => { f(x.target.value); change.key = null; } }, ...(l.some(o => (o[0] ?? o) === v || o === v) ? l : [v, ...l]).map(o => Array.isArray(o) ? make('option', { value: o[0], textContent: o[1] }) : make('option', { value: o, textContent: o }))); s.value = v; return s; };
+  const btn = (t, f, on) => make('button', { textContent: t, onclick: f, className: on ? 'on' : '' }), k = [];
+  if (BOOT.fixed) { P.replaceChildren(make('h2', { textContent: 'PowerPoint file' }), make('div', { style: 'color:var(--soft);margin-bottom:8px', textContent: 'Shown converted for reading. Make a Mieru deck of it to edit it here.' }), make('button', { className: 'go', textContent: 'Edit as deck', onclick: () => post({ op: 'adopt', deck }) })); return; }
+  if (!e) {
+    const T = deck.theme; k.push(make('h2', { textContent: 'Slide' }), row('Background', col(now().bg || 'bg', v => change(() => now().bg = v, 'bg'))), row('Skip when presenting', make('input', { type: 'checkbox', checked: !!now().skip, onchange: x => change(() => now().skip = x.target.checked) })),
+      make('h2', { textContent: 'Theme' }), row('Background', col('bg', v => change(() => T.colors.bg = v, 'tbg'))), row('Text', col('ink', v => change(() => T.colors.ink = v, 'tink'))), row('Accent', col('accent', v => change(() => T.colors.accent = v, 'tacc'))),
+      row('Heading font', menu(T.fonts.head, FONTS, v => change(() => T.fonts.head = v))), row('Body font', menu(T.fonts.body, FONTS, v => change(() => T.fonts.body = v))));
+  } else {
+    const s = e.style || {}, line = /line|arrow/.test(e.shape || '');
+    if (e.type !== 'image' && e.type !== 'chart' && !line) k.push(make('h2', { textContent: 'Text' }), row('Font', menu(s.font || 'Theme', ['Theme', ...FONTS], v => style('font', v === 'Theme' ? undefined : v))), row('Size', num(s.size || (e.type === 'table' ? 24 : 32), v => style('size', Math.max(6, v)), 6)), row('Color', col(s.color || (e.type === 'shape' ? 'bg' : 'ink'), v => style('color', v))),
+      row('Align', menu(s.align || (e.type === 'shape' ? 'center' : 'left'), [['left', 'Left'], ['center', 'Center'], ['right', 'Right'], ['justify', 'Justified']], v => style('align', v))), row('Vertical', menu(s.valign || (e.type === 'shape' ? 'middle' : 'top'), [['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']], v => style('valign', v))));
+    if (e.type === 'shape' || e.type === 'table') { k.push(make('h2', { textContent: line ? 'Line' : 'Shape' })); if (!line) k.push(row('Fill', col(e.fill || 'accent', v => put('fill', v)))); if (e.type === 'shape') k.push(row(line ? 'Color' : 'Border', col(e.stroke || 'ink', v => put('stroke', v))), row(line ? 'Width' : 'Border width', num(e.strokeWidth ?? (line ? 4 : 0), v => { put('strokeWidth', v); if (!e.stroke) put('stroke', 'ink'); }, 0))); }
+    if (e.type === 'image' || /ect/.test(e.shape || '')) k.push(row('Corner radius', num(e.radius ?? (e.shape === 'roundedRect' ? 24 : 0), v => put('radius', v), 0)));
+    if (e.type === 'image') k.push(row('Fit', menu(e.fit || 'contain', [['contain', 'Whole picture'], ['cover', 'Fill the box']], v => put('fit', v))), row('Description', make('input', { type: 'text', value: e.alt || '', onchange: x => put('alt', x.target.value) })), btn('Replace picture…', () => choose(e)));
+    if (e.type === 'chart') k.push(make('h2', { textContent: 'Chart' }), row('Kind', menu(e.chart || 'bar', [['bar', 'Bars'], ['line', 'Lines'], ['pie', 'Pie']], v => put('chart', v))), row('Data file', make('input', { type: 'text', value: e.dataRef || '', placeholder: 'data.csv', onchange: x => put('dataRef', x.target.value || undefined) })), btn(e.dataRef ? 'Reload data' : 'Edit data…', v => e.dataRef ? post({ op: 'data', ref: e.dataRef }) : rowsBox(e, v)));
+    if (e.type === 'table') k.push(make('div', { className: 'row' }, btn('+ Row', () => change(() => e.rows.push(e.rows[0].map(() => '')))), btn('− Row', () => change(() => e.rows.length > 1 && e.rows.pop())), btn('+ Column', () => change(() => e.rows.forEach(r => r.push('')))), btn('− Column', () => change(() => e.rows[0].length > 1 && e.rows.forEach(r => r.pop())))));
+    k.push(make('h2', { textContent: 'Position' }), ...['x', 'y', 'w', 'h'].map((q, i) => row(['Left', 'Top', 'Width', 'Height'][i], num(e[q], v => change(() => e[q] = i > 1 ? Math.max(1, v) : v)))), row('Lock position', make('input', { type: 'checkbox', checked: !!e.locked, onchange: x => { put('locked', x.target.checked); change.key = null; props(); } })), make('div', { className: 'row' }, btn('To front', () => order(true)), btn('To back', () => order(false))));
+  }
+  P.replaceChildren(...k);
+}
+
+// -- menus, comments, pictures ---------------------------------------------------------------
+function pop(v, ...kids) {
+  $('.pop')?.remove(); const m = make('div', { className: 'pop' }, ...kids), r = (v.currentTarget || v.target).getBoundingClientRect(), x = v.type === 'contextmenu' ? v.clientX : r.left, y = v.type === 'contextmenu' ? v.clientY : r.bottom + 4;
+  document.body.append(m); m.style.left = Math.max(6, Math.min(x, innerWidth - m.offsetWidth - 6)) + 'px'; m.style.top = Math.max(6, Math.min(y, innerHeight - m.offsetHeight - 6)) + 'px';
+  setTimeout(() => { (m.querySelector('textarea') || m.querySelector('button'))?.focus(); addEventListener('mousedown', function f(e) { if (!m.contains(e.target)) { m.remove(); removeEventListener('mousedown', f, true); } }, true); }); m.onkeydown = e => { if (e.key === 'Escape') { m.remove(); e.stopPropagation(); } else if (/^Arrow(Up|Down)$/.test(e.key) && e.target.tagName === 'BUTTON') { const b = [...m.querySelectorAll('button')]; b[(b.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : b.length - 1)) % b.length].focus(); e.preventDefault(); } }; return m;
+}
+const items = (...l) => l.map(i => i ? make('button', { textContent: i[0], onclick: () => { $('.pop')?.remove(); i[1](); } }) : make('hr'));
+const slideMenu = (i, v) => pop(v, ...items(...(BOOT.fixed ? [] : [...Object.entries(LAYOUTS).map(([k, l]) => ['Add: ' + l[0], () => addSlide(k, i)]), null, ['Duplicate', () => { at = i; sel = []; dup(); }], ['Move earlier', () => shift(i, i - 1)], ['Move later', () => shift(i, i + 1)], [deck.slides[i].skip ? 'Show when presenting' : 'Skip when presenting', () => change(() => deck.slides[i].skip = !deck.slides[i].skip)], null, ['Delete slide', () => dropSlide(i)]])));
+function comment(e, v) {
+  document.body.classList.remove('comment'); const t = make('textarea', { placeholder: e ? 'What should change here?' : 'What should change on this slide?' }), go = () => { const text = t.value.trim(); if (!text) return; m.remove();
+    const c = { id: uid('c'), slide: now().id, element: e ? e.id : null, text, done: false }; change(() => (deck.comments = deck.comments || []).push(c)); clearTimeout(timer); saved = JSON.stringify(deck, null, 2); post({ op: 'comment', json: saved, comment: c, n: at + 1, quote: e ? e.text || e.alt || e.shape || e.type : '' }); say('Sent to the session.'); };
+  t.onkeydown = x => { if (x.key === 'Enter' && !x.shiftKey) { x.preventDefault(); go(); } }; const m = pop(v, t, make('button', { className: 'go', textContent: 'Send to Mieru', style: 'align-self:flex-end;margin:2px 4px', onclick: go }));
+}
+const thread = (c, v) => pop(v, make('p', {}, make('b', { textContent: c.text })), c.reply ? make('p', { textContent: c.reply }) : null, ...items([c.done ? 'Reopen' : 'Mark done', () => change(() => c.done = !c.done)], ['Remove comment', () => change(() => deck.comments = deck.comments.filter(x => x !== c))]));
+const waiting = {};
+function take(file, then) { if (!file) return; const r = new FileReader(); r.onload = () => { const id = uid('a'); waiting[id] = then; post({ op: 'asset', id, name: file.name || 'picture.png', data: r.result.split(',')[1] }); }; r.readAsDataURL(file); }
+const placed = src => { const i = new Image(); i.onload = i.onerror = () => { const k = Math.min(1, deck.size.w * .5 / (i.width || 800), deck.size.h * .6 / (i.height || 450)); add({ type: 'image', src, w: Math.round((i.width || 800) * k), h: Math.round((i.height || 450) * k) }); }; i.src = source(src); };
+const choose = el => { const f = make('input', { type: 'file', accept: 'image/*', onchange: () => take(f.files[0], src => el ? change(() => el.src = src) : placed(src)) }); f.click(); };
+function rowsBox(e, v) { const t = make('textarea', { value: (e.rows || []).map(r => r.join(', ')).join('\n'), style: 'height:140px' }); pop(v, make('p', { textContent: 'One line per row, commas between columns. The first line names them.' }), t, make('button', { className: 'go', textContent: 'Use data', style: 'align-self:flex-end;margin:4px', onclick: () => { $('.pop').remove(); change(() => e.rows = t.value.trim().split('\n').map(l => l.split(',').map(c => c.trim() !== '' && !isNaN(c) ? +c : c.trim()))); } })); }
+const exportAs = kind => { commitText(); say('Exporting…'); post({ op: 'export', kind, i: at, deck: kind === 'pptx-basic' ? { ...clone(deck), theme: { ...deck.theme, fonts: { head: 'Arial', body: 'Arial' } }, slides: clone(deck.slides).map(s => ({ ...s, elements: s.elements.map(e => ({ ...e, style: { ...e.style, font: undefined } })) })) } : deck }); };
+
+function build() {
+  const b = (t, title, f, c = 'edit') => make('button', { textContent: t, title, 'aria-label': title, className: c, onclick: f });
+  document.body.classList.toggle('fixed', !!BOOT.fixed);
+  document.body.prepend(make('div', { id: 'app' },
+    make('div', { id: 'bar', role: 'toolbar', 'aria-label': 'Slides' }, b('+ Slide', 'Add a slide', v => slideMenu(at, v)), make('span', { className: 'sep edit' }), b('Text', 'Text (T)', TOOLS.t), b('Shape', 'Shapes and lines', v => pop(v, ...items(['Rectangle  R', TOOLS.r], ['Rounded rectangle  ⇧R', TOOLS.R], ['Oval  O', TOOLS.o], ['Diamond  D', TOOLS.d], ['Line  L', TOOLS.l], ['Arrow  ⇧L', TOOLS.L]))), b('Image', 'Picture', () => choose()),
+      b('Insert', 'Charts and tables', v => pop(v, ...items(...[['Bar chart', 'bar'], ['Line chart', 'line'], ['Pie chart', 'pie']].map(c => [c[0], () => add({ type: 'chart', chart: c[1], w: 800, h: 460, rows: [['Month', 'Value'], ['Jan', 12], ['Feb', 19], ['Mar', 15], ['Apr', 24]] })]), ['Table', () => add({ type: 'table', w: 900, h: 320, rows: [['Item', 'Value'], ['', ''], ['', '']] })]))),
+      make('span', { className: 'sep edit' }), Object.assign(b('↺', 'Undo (⌘Z)', () => travel(undo, redo)), { id: 'undo' }), Object.assign(b('↻', 'Redo (⇧⌘Z)', () => travel(redo, undo)), { id: 'redo' }), b('Comment', 'Click something on the slide to comment on it', () => { document.body.classList.toggle('comment'); say(document.body.classList.contains('comment') ? 'Click what should change.' : ''); }, ''),
+      make('span', { id: 'say', role: 'status' }), make('span', { className: 'gap' }), b('−', 'Zoom out (⌘−)', () => zoomBy(.8), ''), b('Fit', 'Fit the slide (⌘0)', () => zoomBy(0), ''), b('+', 'Zoom in (⌘+)', () => zoomBy(1.25), ''), b('All', 'See all slides', () => { document.body.classList.toggle('grid'); thumbs(); }, ''),
+      b('Export', 'Save a copy in another format', v => pop(v, ...items(['PDF', () => exportAs('pdf')], ['PowerPoint', () => exportAs('pptx')], ['PowerPoint, basic fonts', () => exportAs('pptx-basic')], ['Web page (HTML)', () => exportAs('html')], ['This slide as PNG', () => exportAs('png')], null, ['Duplicate deck', () => exportAs('copy')])), ''), b('Present', 'Present full screen; with notes: hold ⌥', v => present(v.altKey), 'go'), b('Notes view', 'Present with a second window for your notes', () => present(true), '')),
+    make('div', { id: 'thumbs', role: 'listbox', 'aria-label': 'All slides' }), make('div', { id: 'desk', tabIndex: -1, role: 'region', 'aria-label': 'Slide' }, make('div', { id: 'pad' }, make('div', { id: 'stage', className: 'slide' }), make('div', { id: 'ring' }))),
+    make('div', { id: 'notes' }, make('textarea', { placeholder: 'Speaker notes', 'aria-label': 'Speaker notes', readOnly: !!BOOT.fixed, oninput: x => change(() => now().notes = x.target.value, 'notes' + at) })), make('div', { id: 'props', role: 'region', 'aria-label': 'Properties' })));
+  pointers(); addEventListener('resize', () => { if (live) show(at, false); else if (!editing) refresh(); });
+}
+function zoomBy(k) { zoom = k ? Math.max(.1, Math.min(4, scale * k)) : 0; refresh(true); }
+function pointers() {
+  const desk = $('#desk'), hit = v => v.target.closest?.('#stage .el')?.dataset.id, one = v => [v.clientX, v.clientY];
+  desk.onmousedown = v => {
+    if (v.button || v.target.closest('#float,.pin')) return; const handle = v.target.dataset?.h, id = hit(v);
+    if (editing) { if (editing.box.contains(v.target)) return; commitText(); }
+    if (document.body.classList.contains('comment')) { v.preventDefault(); const e = now().elements.find(x => x.id === id); sel = e ? [id] : []; marks(); return comment(e, { type: 'contextmenu', target: v.target, clientX: v.clientX, clientY: v.clientY }); }
+    v.preventDefault(); if (document.activeElement !== document.body) document.activeElement.blur();
+    if (!handle) { sel = !id ? [] : v.shiftKey ? (sel.includes(id) ? sel.filter(x => x !== id) : [...sel, id]) : sel.includes(id) ? sel : [id]; if (id) $(`#stage [data-id="${id}"]`).focus({ preventScroll: true }); }
+    marks(); props(); if (!sel.length || BOOT.fixed) return;
+    if (!handle && pick().every(e => e.locked)) { held = null; desk.onmousemove = m => { if (Math.hypot(m.clientX - v.clientX, m.clientY - v.clientY) > 6) { say('Placed by the layout. Untick Lock position to move it.'); desk.onmousemove = null; } }; return; }
+    held = { from: one(v), was: JSON.stringify(deck), start: pick().filter(e => !e.locked).map(e => ({ e, x: e.x, y: e.y, w: e.w, h: e.h })), handle: handle?.split(',').map(Number) };
+  };
+  addEventListener('mousemove', v => {
+    if (!held) return; let dx = (v.clientX - held.from[0]) / scale, dy = (v.clientY - held.from[1]) / scale; if (!held.moved && Math.hypot(dx, dy) * scale < 3) return; held.moved = true;
+    for (const s of held.start) {
+      if (!held.handle) { s.e.x = Math.round(s.x + dx); s.e.y = Math.round(s.y + dy); if (!v.metaKey && held.start.length === 1) { const cx = s.e.x + s.w / 2 - deck.size.w / 2, cy = s.e.y + s.h / 2 - deck.size.h / 2; if (Math.abs(cx) * scale < 5) s.e.x -= Math.round(cx); if (Math.abs(cy) * scale < 5) s.e.y -= Math.round(cy); } }
+      else { const [hx, hy] = held.handle; let w = s.w + (hx === 1 ? dx : hx === 0 ? -dx : 0), h = s.h + (hy === 1 ? dy : hy === 0 ? -dy : 0); if (hx !== .5 && hy !== .5 && (s.e.type === 'image') !== v.shiftKey) h = w * s.h / s.w; w = Math.max(8, w); h = Math.max(1, h);
+        Object.assign(s.e, { w: Math.round(w), h: Math.round(h), x: Math.round(hx === 0 ? s.x + s.w - w : s.x), y: Math.round(hy === 0 ? s.y + s.h - h : s.y) }); }
+      $(`#stage [data-id="${s.e.id}"]`)?.replaceWith(draw(s.e));
+    } marks();
+  });
+  addEventListener('mouseup', () => { desk.onmousemove = null; if (!held) return; const h = held; held = null; if (!h.moved) return marks(); const after = deck; deck = JSON.parse(h.was); change.key = null; change(() => deck = after); });
+  desk.ondblclick = v => { const id = hit(v); if (!id || BOOT.fixed) return; const e = now().elements.find(x => x.id === id); if (e.type === 'image') choose(e); else { edit(id); if (editing?.table && v.target.dataset?.at) $(`[data-at="${v.target.dataset.at}"]`, editing.box).focus(); } };
+  desk.ondragover = v => v.preventDefault(); desk.ondrop = v => { v.preventDefault(); if (!BOOT.fixed) [...v.dataTransfer.files].filter(f => /^image/.test(f.type)).forEach(f => take(f, placed)); };
+  addEventListener('paste', v => { if (editing || live || BOOT.fixed || /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return; const f = [...v.clipboardData.files].find(f => /^image/.test(f.type)), t = v.clipboardData.getData('text'); if (f) take(f, placed); else if (t.startsWith('mieru:')) { const l = JSON.parse(t.slice(6)).map(e => ({ ...e, id: uid('e'), x: e.x + 24, y: e.y + 24, locked: false })); change(() => { now().elements.push(...l); sel = l.map(e => e.id); }); } else if (t) add({ type: 'text', text: t, w: 900, h: 200, style: { size: 32, color: 'ink' } }); v.preventDefault(); });
+  for (const n of ['copy', 'cut']) addEventListener(n, v => { if (editing || !sel.length || /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return; v.clipboardData.setData('text', 'mieru:' + JSON.stringify(pick())); v.preventDefault(); if (n === 'cut' && !BOOT.fixed) drop(); });
+}
+addEventListener('keydown', e => {
+  if (live) return presentKey(e); if (BOOT.mode !== 'edit') return;
+  const cmd = e.metaKey || e.ctrlKey, k = e.key, area = document.activeElement, eat = () => e.preventDefault(), steps = ['#bar button:not(:disabled)', '#stage .el, #desk', '#float button', '.thumb.now', '#props input, #props button'];
+  if (k === 'F6') { eat(); const at = steps.findIndex(s => $(s)?.closest('[id=bar],[id=desk],[id=float],[id=thumbs],[id=props]')?.contains(area)); for (let i = 1; i <= 5; i++) { const t = $(steps[(at + (e.shiftKey ? 10 - i : i)) % 5]); if (t && t.offsetParent !== null) return t.focus(); } return; }
+  if (cmd && (k === '=' || k === '+')) { eat(); return zoomBy(1.25); } if (cmd && k === '-') { eat(); return zoomBy(.8); } if (cmd && k === '0') { eat(); return zoomBy(0); }
+  if (editing) {
+    if (k === 'Escape' || (cmd && k === 'Enter')) { eat(); commitText(); }
+    else if (editing.table && (k === 'Tab' || k === 'Enter' && !e.shiftKey)) { eat(); const c = [...editing.box.querySelectorAll('td')], w = editing.el.rows[0].length, i = c.indexOf(area) + (k === 'Tab' ? (e.shiftKey ? -1 : 1) : w); if (c[i]) { c[i].focus(); getSelection().selectAllChildren(c[i]); } else commitText(); }
+    return;
+  }
+  if (/INPUT|TEXTAREA|SELECT/.test(area.tagName) || $('.pop')) { if (k === 'Escape') area.blur(); return; }
+  if (cmd && k.toLowerCase() === 'z' && !BOOT.fixed) { eat(); return e.shiftKey ? travel(redo, undo) : travel(undo, redo); }
+  if (cmd && k === 'Enter') { eat(); return present(e.altKey); }
+  const thumb = area.classList.contains('thumb'), go = i => { eat(); at = Math.max(0, Math.min(deck.slides.length - 1, i)); sel = []; refresh(); if (thumb) $('.thumb.now').focus(); };
+  if (thumb || !sel.length) {
+    if (k === 'ArrowRight' || k === 'ArrowDown' || k === 'PageDown') return go(at + 1); if (k === 'ArrowLeft' || k === 'ArrowUp' || k === 'PageUp') return go(at - 1); if (k === 'Home') return go(0); if (k === 'End') return go(1e9);
+    if (thumb && k === 'Enter') { eat(); document.body.classList.remove('grid'); return $('#stage .el')?.focus(); }
+    if (thumb && (k === 'F10' && e.shiftKey || k === 'ContextMenu')) { eat(); const r = area.getBoundingClientRect(); return slideMenu(at, { type: 'contextmenu', target: area, clientX: r.right, clientY: r.top }); }
+    if (thumb && !BOOT.fixed && (k === 'Delete' || k === 'Backspace')) { eat(); return dropSlide(); }
+  }
+  if (BOOT.fixed) return;
+  if (cmd) { if (k === 'd') { eat(); dup(); } else if (k === 'b' && sel.length) { eat(); bold('weight'); } else if (k === 'i' && sel.length) { eat(); bold('italic'); } else if (k === 'u' && sel.length) { eat(); bold('underline'); } else if (k === 'a') { eat(); sel = now().elements.map(x => x.id); marks(); props(); } return; }
+  if (area.tagName === 'BUTTON') return;
+  if (k === 'Escape') { if (document.body.classList.contains('comment')) { document.body.classList.remove('comment'); say(''); } sel = []; area.blur(); marks(); props(); }
+  else if (sel.length && (k === 'Delete' || k === 'Backspace')) { eat(); drop(); } else if (sel.length === 1 && k === 'Enter') { eat(); edit(sel[0]); }
+  else if (sel.length && /^Arrow/.test(k)) { eat(); const d = e.shiftKey ? 1 : 10, x = k === 'ArrowLeft' ? -d : k === 'ArrowRight' ? d : 0, y = k === 'ArrowUp' ? -d : k === 'ArrowDown' ? d : 0; change(() => pick().filter(p => !p.locked).forEach(p => { p.x += x; p.y += y; }), 'nudge'); }
+  else if (TOOLS[k] || TOOLS[k.toLowerCase()] && !e.altKey) { eat(); (TOOLS[k] || TOOLS[k.toLowerCase()])(); }
+});
+
+// -- from Mieru ----------------------------------------------------------------------------
+/// The file changed on disk (the agent wrote it): shown at once, and undoable.
+window.mieruDeckLoad = d => { const s = JSON.stringify(d, null, 2); if (s === saved || editing || held) return; const t = JSON.stringify(deck); clearTimeout(timer); deck = tidy(d); saved = s; if (JSON.stringify(deck) !== t) { undo.push(t); redo.length = 0; } if (live) show(at, false); else refresh(); say('Updated from the file.'); };
+window.mieruSay = say;
+window.mieruAsset = (id, src) => { waiting[id]?.(src); delete waiting[id]; };
+window.mieruData = (ref, rows) => { data[ref] = rows; if (BOOT.mode === 'edit' && !live) { document.querySelectorAll('.thumb').forEach(t => t.key = ''); if (!editing) refresh(); } else if (live) show(at, false); };
+window.mieruAt = i => { at = i; if (BOOT.mode === 'notes') speaker(); else if (live) show(i, false); };
+window.mieruPrint = i => { document.body.style.background = 'none'; const v = slideView(deck.slides[i], 1); v.style.borderRadius = 0; $('#print')?.remove(); v.id = 'print'; document.body.append(v); return Promise.all([...v.querySelectorAll('img')].map(m => m.decode().catch(() => 0))).then(() => 1); };
+window.mieruReady = () => [...document.querySelectorAll('#print img')].every(m => m.complete);
+
+function speaker() {
+  const list = shown(), k = list.indexOf(at), next = list[k + 1]; $('.speaker')?.remove();
+  const a = make('div', { className: 'now', style: 'height:46vh' }), b = make('div', { className: 'next', style: 'height:46vh' }), clock = make('span', { id: 'clock' });
+  document.body.append(make('div', { className: 'speaker' }, a, b, make('div', { className: 'text', textContent: deck.slides[at].notes || 'No notes for this slide.' }),
+    make('div', { className: 'foot' }, make('button', { textContent: '‹ Back', onclick: () => post({ op: 'go', i: list[Math.max(0, k - 1)] }) }), make('button', { textContent: 'Next ›', onclick: () => post({ op: 'go', i: next ?? at }) }), make('span', { textContent: `Slide ${k + 1} of ${list.length}` }), clock)));
+  a.append(fitted(at, a)); if (next != null) b.append(fitted(next, b)); tick();
+}
+const began = Date.now(), tick = () => { const c = $('#clock'); if (!c) return; const s = Math.floor((Date.now() - began) / 1000); c.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '   ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+
+if (BOOT) {
+  deck = tidy(BOOT.deck); saved = JSON.stringify(BOOT.deck, null, 2); at = BOOT.i || 0; Object.assign(data, BOOT.data || {}); document.title = deck.title; document.body.append(stage);
+  if (BOOT.mode === 'edit') { build(); refresh(); post({ op: 'hello' }); }
+  else if (BOOT.mode === 'show') { live = true; stage.classList.add('live'); show(0, false); addEventListener('resize', () => show(at, false)); let x = 0; stage.ontouchstart = e => x = e.touches[0].clientX; }
+  else if (BOOT.mode === 'notes') { speaker(); setInterval(tick, 1000); addEventListener('resize', speaker); addEventListener('keydown', e => { const l = shown(), k = l.indexOf(at); if (/Right|Down| |Enter/.test(e.key)) post({ op: 'go', i: l[k + 1] ?? at }); else if (/Left|Up|Backspace/.test(e.key)) post({ op: 'go', i: l[Math.max(0, k - 1)] }); }); }
+}
+</script></body></html>

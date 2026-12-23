@@ -393,6 +393,22 @@ private func runCompatTests(_ api: DSHAPI, session sid: String, hooks: TestHooks
             }
         }
     }
+    print("== settings change and Stop right after sending")
+    step { next in
+        let n = hooks.turns()
+        backend.host(sid)?.prompt([["type": "text", "text": "Slow: do not lose this"]]) { _ in }
+        // The moment the message is out, before Ante says that its turn started.
+        backend.host(sid)?.reloadExtensions(added: [])
+        backend.host(sid)?.cancel()
+        var answered = false
+        hooks.afterTurns(n + 1) {
+            answered = true
+            let end = hooks.records().last { $0.str("type") == "turn/end" }
+            check((end?.at("data.reason.kind") as? String) == "interrupted", "a message survives a reload, and Stop right after Send stops it: \(end?.at("data.reason.kind") ?? "-")")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { next() }   // the reload that waited
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { if !answered { check(false, "a message sent just before a reload was lost"); next() } }
+    }
     print("== stop before the reply, then rewind")
     step { next in
         let n = hooks.turns()

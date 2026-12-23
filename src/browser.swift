@@ -7,6 +7,7 @@
 // title and address and loads only when asked (Restore or Reload).
 
 import AppKit
+import PDFKit
 import WebKit
 
 /// Why an address was refused, in words for the notice line.
@@ -23,13 +24,17 @@ enum BrowserAddress {
         var s = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return .failure("Enter an address.") }
         // A file on this Mac: shown by LocalViewer (players, spreadsheets, Markdown, PDF…).
+        // Schemes are the same in any case (HTTPS://, File://).
+        if let r = s.range(of: "^[A-Za-z][A-Za-z0-9+.-]*:", options: .regularExpression) { s.replaceSubrange(r, with: s[r].lowercased()) }
         if s.hasPrefix("/") || s.hasPrefix("~") || s.hasPrefix("file://") {
             if let f = LocalViewer.parse(s) { return .success(f) }
             return .failure("There is no file at that path.")
         }
         if s.range(of: "^[A-Za-z][A-Za-z0-9+.-]*:", options: .regularExpression) == nil
             || s.range(of: "^[^/]+:[0-9]+(/|$)", options: .regularExpression) != nil {
-            s = "https://" + s
+            // This Mac and its network rarely have certificates: dev servers are plain http.
+            let local = s.range(of: "^(localhost|127\\.[0-9.]+|0\\.0\\.0\\.0|\\[::1\\]|[^/:]+\\.(local|localhost|test))([:/?#]|$)", options: [.regularExpression, .caseInsensitive]) != nil
+            s = (local ? "http://" : "https://") + s
         }
         guard let u = URL(string: s), let scheme = u.scheme?.lowercased() else { return .failure("That isn't a valid address.") }
         guard scheme == "http" || scheme == "https" else {
@@ -59,6 +64,13 @@ final class BrowserTab: NSObject {
     var restored: Bool      // saved from an earlier run and not loaded yet
     /// The local file a viewer page shows; the address bar names it, not the page.
     var viewing: URL?
+    /// A local file is being turned into a page (off the main thread).
+    var preparing = false
+    /// Why the last load did not show, in words; nil when it did.
+    var failure: String?
+    var mime = ""
+    var pdf: PDFDocument?
+    var observers: [NSKeyValueObservation] = []
     init(url: URL?, title: String, restored: Bool = false) { self.url = url; self.title = title; self.restored = restored }
 }
 
@@ -73,13 +85,17 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
     private let forward = ActionButton("", symbol: "chevron.right", size: 12) {}
     private let reload = ActionButton("", symbol: "arrow.clockwise", size: 12) {}
     private let external = ActionButton("", symbol: "safari", size: 12) {}
+    /// An HTML file's own text, in a preview tab.
+    private let source = ActionButton("", symbol: "chevron.left.forwardslash.chevron.right", size: 12) {}
+    var onShowSource: ((URL) -> Void)?
     private let progress = NSProgressIndicator()
     private let notice = makeLabel("", size: 11.5, color: .systemOrange)
     private let host = NSView()
     private let guide = NSStackView()
-    private var observers: [NSKeyValueObservation] = []
     /// The tab the browser agent works in (see agent.swift), and its cursor over the page.
     private weak var agentTab: BrowserTab?
+    /// The page's own dialog now on screen, in its words.
+    private(set) var dialog: String?
     private let overlay = AgentOverlay()
 
     override init(frame: NSRect) {
@@ -97,6 +113,9 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         reload.toolTip = "Reload"
         external.setHandler { [weak self] in self?.openExternally() }
         external.toolTip = "Open in system browser"
+        source.setHandler { [weak self] in if let f = self?.currentTab?.viewing { self?.onShowSource?(f) } }
+        source.toolTip = "Show the HTML source"
+        source.isHidden = true
         address.placeholderString = "Address, or a file path (/…, ~/…)"
         address.font = .systemFont(ofSize: 12)
         address.controlSize = .small
@@ -111,7 +130,7 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         // never widens the panel or the window.
         address.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .horizontal)
         address.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
-        let bar = hstack([back, forward, reload, address, external], spacing: 4)
+        let bar = hstack([back, forward, reload, address, source, external], spacing: 4)
         bar.heightAnchor.constraint(equalToConstant: 26).isActive = true
 
         progress.style = .bar
@@ -272,6 +291,7 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
     func close(at i: Int) {
         guard tabs.indices.contains(i) else { return }
         let tab = tabs[i]
+        tab.observers = []
         tab.web?.stopLoading()
         tab.web?.removeFromSuperview()
         tabs.remove(at: i)
@@ -290,6 +310,9 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         config.userContentController.add(SheetSaver(self), name: "mieruSheet")
         config.userContentController.add(SheetAnnotator(self), name: "mieruAnnotate")
         config.userContentController.add(NoteBridge.shared, name: "mieruNote")
+        config.userContentController.add(DeckBridge.shared, name: "mieruDeck")
+        // Full screen for videos and for presenting a deck (public from macOS 12.3 only).
+        config.preferences.setValue(true, forKey: "fullScreenEnabled")
         config.mediaTypesRequiringUserActionForPlayback = []
         let w = WKWebView(frame: host.bounds, configuration: config)
         w.navigationDelegate = self
@@ -306,25 +329,39 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
             w.bottomAnchor.constraint(equalTo: host.bottomAnchor),
         ])
         tab.web = w
-        observers.append(w.observe(\.estimatedProgress) { [weak self] w, _ in self?.webChanged(w) })
-        observers.append(w.observe(\.isLoading) { [weak self] w, _ in self?.webChanged(w) })
-        observers.append(w.observe(\.title) { [weak self] w, _ in self?.webChanged(w) })
-        observers.append(w.observe(\.url) { [weak self] w, _ in self?.webChanged(w) })
-        observers.append(w.observe(\.canGoBack) { [weak self] w, _ in self?.webChanged(w) })
+        tab.observers.append(w.observe(\.estimatedProgress) { [weak self] w, _ in self?.webChanged(w) })
+        tab.observers.append(w.observe(\.isLoading) { [weak self] w, _ in self?.webChanged(w) })
+        tab.observers.append(w.observe(\.title) { [weak self] w, _ in self?.webChanged(w) })
+        tab.observers.append(w.observe(\.url) { [weak self] w, _ in self?.webChanged(w) })
+        tab.observers.append(w.observe(\.canGoBack) { [weak self] w, _ in self?.webChanged(w) })
         return w
     }
 
     private func load(_ u: URL, in tab: BrowserTab) {
         tab.url = u
         tab.restored = false
+        tab.failure = nil
+        tab.pdf = nil
         if tab.title == "New Tab" || tab.title.isEmpty { tab.title = u.isFileURL ? u.lastPathComponent : (u.host ?? u.absoluteString) }
         let w = webView(for: tab)
         w.isHidden = tabs.firstIndex(of: tab) != current
         if u.isFileURL {
             tab.viewing = u
             tab.title = u.lastPathComponent
-            let (page, access) = LocalViewer.page(for: u)
-            w.loadFileURL(page, allowingReadAccessTo: access)
+            // A big sheet or document takes a moment to read: not on the main thread.
+            tab.preparing = true
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let r = LocalViewer.page(for: u)
+                DispatchQueue.main.async {
+                    guard tab.viewing == u, tab.web === w else { return }
+                    tab.preparing = false
+                    switch r {
+                    case .success(let (page, access)): w.loadFileURL(page, allowingReadAccessTo: access)
+                    case .failure(let f): self?.fail(tab, f.message)
+                    }
+                    self?.refresh()
+                }
+            }
         } else {
             tab.viewing = nil
             w.load(URLRequest(url: u))
@@ -339,8 +376,11 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
             tab.url = v
             tab.title = v.lastPathComponent
         } else {
-            if let u = w.url { tab.url = u; if !u.isFileURL { tab.viewing = nil } }
-            if let t = w.title, !t.isEmpty { tab.title = t } else if let u = w.url, u.isFileURL { tab.title = u.lastPathComponent }
+            // Still the file's page while another address loads, or after that failed.
+            guard let u = w.url, !LocalViewer.isViewerPage(u) else { return tab === currentTab ? refresh() : refreshPicker() }
+            tab.url = u
+            if !u.isFileURL { tab.viewing = nil }
+            if let t = w.title, !t.isEmpty { tab.title = t } else if u.isFileURL { tab.title = u.lastPathComponent }
         }
         if tab === currentTab { refresh() } else { refreshPicker() }
         if !w.isLoading { save() }
@@ -363,7 +403,8 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
     private func reloadOrStop() {
         guard let tab = currentTab else { return }
         if let w = tab.web, w.isLoading { w.stopLoading(); return }
-        if tab.web == nil || tab.restored, let u = tab.url { load(u, in: tab); return }
+        // A file is read again from disk, not only its page.
+        if tab.web == nil || tab.restored || tab.viewing != nil, let u = tab.viewing ?? tab.url { load(u, in: tab); return }
         tab.web?.reload()
     }
 
@@ -377,7 +418,7 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
     }
 
     private func refreshPicker() {
-        strip.update(tabs.map { ($0.title, $0.web?.isLoading ?? false) }, current: current)
+        strip.update(tabs.map { ($0.title, $0.preparing || $0.web?.isLoading ?? false) }, current: current)
     }
 
     private func refresh() {
@@ -393,6 +434,7 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         forward.isEnabled = w?.canGoForward ?? false
         reload.isEnabled = tab?.url != nil
         external.isEnabled = tab?.url != nil
+        source.isHidden = !(tab?.viewing.map { LocalViewer.html.contains($0.pathExtension.lowercased()) } ?? false)
         let loading = w?.isLoading ?? false
         reload.image = symbol(loading ? "xmark" : "arrow.clockwise", loading ? "Stop" : "Reload", size: 12)
         reload.toolTip = loading ? "Stop" : "Reload"
@@ -435,9 +477,9 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         guard let u = action.request.url, let scheme = u.scheme?.lowercased() else { decisionHandler(.cancel); return }
         if ["about", "blob", "data"].contains(scheme), action.targetFrame?.isMainFrame == false { decisionHandler(.allow); return }
         if scheme == "about" { decisionHandler(.allow); return }
-        // Media opened from the workspace: only that file itself.
+        // A file opened here: itself, and what lies beside it (an HTML page's own links).
         if scheme == "file", let tab = tabs.first(where: { $0.web === webView }), tab.url?.isFileURL == true,
-           same(u, tab.url!) || tab.viewing.map({ same(u, $0) }) == true || LocalViewer.isViewerPage(u) {
+           same(u, tab.url!) || tab.viewing.map({ same(u, $0) || u.path.hasPrefix($0.deletingLastPathComponent().path + "/") }) == true || LocalViewer.isViewerPage(u) {
             decisionHandler(.allow); return
         }
         guard scheme == "http" || scheme == "https" else {
@@ -455,15 +497,22 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-        if response.isForMainFrame, !response.canShowMIMEType, response.response.url?.isFileURL != true {
-            show(notice: "This page is a download. Use “Open in system browser” to download it.")
-            decisionHandler(.cancel)
-            return
+        if response.isForMainFrame, let tab = tabs.first(where: { $0.web === webView }) {
+            tab.mime = response.response.mimeType ?? ""
+            let status = (response.response as? HTTPURLResponse)?.statusCode ?? 200
+            tab.failure = status >= 400 ? "The server answered with an error (HTTP \(status))." : nil
+            if !response.canShowMIMEType {
+                fail(tab, response.response.url?.isFileURL == true ? "This kind of file (\(tab.mime)) can't be shown here."
+                    : "This address is a download (\(tab.mime)), not a page. Use “Open in system browser” to download it.")
+                decisionHandler(.cancel)
+                return
+            }
         }
         decisionHandler(.allow)
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if let tab = tabs.first(where: { $0.web === webView }) { tab.failure = nil; tab.pdf = nil }
         if webView === currentWeb { notice.isHidden = true }
     }
 
@@ -475,8 +524,13 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         // 102: frame load interrupted; 204: "Plug-in handled load", which WebKit reports for
         // media it plays itself: neither is a failure the user should see.
         if e.code == NSURLErrorCancelled || (e.domain == "WebKitErrorDomain" && (e.code == 102 || e.code == 204)) { return }
-        if w === currentWeb { show(notice: "Couldn't load the page: \(e.localizedDescription)") }
+        if let tab = tabs.first(where: { $0.web === w }) { fail(tab, "Couldn't load the page: \(e.localizedDescription)") }
         refresh()
+    }
+
+    private func fail(_ tab: BrowserTab, _ why: String) {
+        tab.failure = why
+        if tab === currentTab { show(notice: why) }
     }
 
     /// Pages that open a new window (target=_blank) get a new tab.
@@ -487,19 +541,40 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
-        let a = NSAlert()
-        a.messageText = frame.request.url?.host ?? "Web page"
-        a.informativeText = message
-        if let w = window { a.beginSheetModal(for: w) { _ in completionHandler() } } else { a.runModal(); completionHandler() }
+        ask(message, frame, cancel: false) { _ in completionHandler() }
+    }
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        ask(message, frame) { completionHandler($0) }
+    }
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        let field = NSTextField(string: defaultText ?? "")
+        field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
+        ask(prompt, frame, field: field) { completionHandler($0 ? field.stringValue : nil) }
     }
 
-    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+    /// A page's own dialog, as a sheet. While it is up the page's scripts wait, so the agent is told about it instead.
+    private func ask(_ message: String, _ frame: WKFrameInfo, cancel: Bool = true, field: NSTextField? = nil, _ done: @escaping (Bool) -> Void) {
         let a = NSAlert()
         a.messageText = frame.request.url?.host ?? "Web page"
         a.informativeText = message
+        a.accessoryView = field
         a.addButton(withTitle: "OK")
-        a.addButton(withTitle: "Cancel")
-        if let w = window { a.beginSheetModal(for: w) { completionHandler($0 == .alertFirstButtonReturn) } } else { completionHandler(a.runModal() == .alertFirstButtonReturn) }
+        if cancel { a.addButton(withTitle: "Cancel") }
+        dialog = message
+        let end: (NSApplication.ModalResponse) -> Void = { [weak self] r in self?.dialog = nil; done(r == .alertFirstButtonReturn) }
+        if let w = window { a.beginSheetModal(for: w, completionHandler: end); a.window.initialFirstResponder = field } else { end(a.runModal()) }
+    }
+
+    /// `<input type=file>`: the user picks, in the usual panel.
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        let p = NSOpenPanel()
+        p.allowsMultipleSelection = parameters.allowsMultipleSelection
+        p.canChooseDirectories = parameters.allowsDirectories
+        p.canChooseFiles = true
+        p.message = "Choose what to upload to \(frame.request.url?.host ?? "this page")"
+        dialog = "Choose a file to upload"
+        let end: (NSApplication.ModalResponse) -> Void = { [weak self] r in self?.dialog = nil; completionHandler(r == .OK ? p.urls : nil) }
+        if let w = window { p.beginSheetModal(for: w, completionHandler: end) } else { end(p.runModal()) }
     }
 }
 
@@ -512,27 +587,27 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
 // -- the browser agent's actions (agent.swift) -------------------------------------------
 
 extension BrowserPanel {
-    /// The page the agent works on: its own tab, or the one the user has open.
-    func agentWeb() -> WKWebView? {
-        if let t = agentTab, tabs.contains(t), let w = t.web { return w }
-        if let t = currentTab, let w = t.web, t.url != nil { agentTab = t; return w }
+    /// The page the agent works on: its own tab, or the one the user has open (which it never replaces).
+    private func agentPage() -> BrowserTab? {
+        if let t = agentTab, tabs.contains(t), t.web != nil { return t }
+        if let t = currentTab, t.web != nil, t.url != nil { return t }
         return nil
     }
+    func agentWeb() -> WKWebView? { agentPage()?.web }
 
     func agentActive() { overlay.touch() }
 
-    /// Runs when the page has settled after an action (loading done, or 15 s).
+    /// Runs when the page has settled after an action: nothing loading for a moment (15 s at most).
     private func settled(_ then: @escaping () -> Void) {
         let start = Date()
+        var quiet = 0
         func poll() {
-            guard let w = agentWeb() else { return then() }
-            if w.isLoading && Date().timeIntervalSince(start) < 15 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: poll)
-            } else {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: then)
-            }
+            guard let t = agentPage(), let w = t.web, dialog == nil, Date().timeIntervalSince(start) < 15 else { return then() }
+            quiet = w.isLoading || t.preparing ? 0 : quiet + 1
+            if quiet >= 3 { return then() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: poll)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: poll)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: poll)
     }
 
     func agentOpen(_ u: URL, then: @escaping () -> Void) {
@@ -547,66 +622,165 @@ extension BrowserPanel {
         settled(then)
     }
 
-    func agentSnapshot(_ done: @escaping (String?) -> Void) {
-        guard let w = agentWeb() else { return done(nil) }
-        w.evaluateJavaScript(AgentScripts.snapshot) { r, _ in done((r as? String).flatMap(AgentScripts.describe)) }
-    }
-
-    /// Finds the element, glides the cursor onto it, then runs `action` there.
-    private func agentAt(ref: Int?, text: String?, field: Bool, _ action: @escaping (WKWebView, @escaping (String?) -> Void) -> Void,
-                         done: @escaping (String?) -> Void) {
-        guard let w = agentWeb() else { return done("No page is open. Use browser_open first.") }
-        if let i = tabs.firstIndex(where: { $0.web === w }), i != current { select(i) }
-        guard ref != nil || !(text ?? "").isEmpty else { return done("Give a ref from browser_read, or the element's text.") }
-        w.evaluateJavaScript(AgentScripts.locate(ref: ref, text: text, field: field)) { [weak self] r, _ in
-            guard let self = self else { return }
-            guard let j = (r as? String).flatMap({ parseJSON($0) as? J }), j["ok"] as? Bool == true else {
-                return done("No such element on the page now. Read the page again (browser_read) for current refs.")
+    /// What the page shows, as text for the model, from character `offset` (or PDF page `page`) on; or why it can't be read.
+    func agentRead(page: Int, offset: Int, _ done: @escaping (Result<String, BrowserRefusal>) -> Void) {
+        guard let t = agentPage(), let w = t.web else { return done(.failure("No page is open. Use browser_open first.")) }
+        if let d = dialog { return done(.success("A dialog is open on the page and waits for the user: “\(d)”. Ask them to answer it, then read again.")) }
+        if t.mime == "application/pdf", t.failure == nil { return readPDF(t, from: page, done) }
+        if let f = t.viewing, Deck.isDeck(f.path), t.failure == nil {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let r = Deck.read(f).map { Deck.text($0, name: f.lastPathComponent, from: page) }.mapError { BrowserRefusal(stringLiteral: $0.message) }
+                DispatchQueue.main.async { done(r) }
             }
-            // A page may scroll smoothly: measure once it has, then page points become overlay points.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-              w.evaluateJavaScript(AgentScripts.target) { r, _ in
-                let j = (r as? String).flatMap { parseJSON($0) as? J } ?? [:]
-                let x = CGFloat(j.num("x") ?? 0), y = CGFloat(j.num("y") ?? 0)
-                let m = w.magnification
-                let inWeb = NSPoint(x: x * m, y: w.isFlipped ? y * m : w.bounds.height - y * m)
-                var p = w.convert(inWeb, to: self.overlay)
-                p.x = min(max(p.x, 4), self.overlay.bounds.width - 20)
-                p.y = min(max(p.y, 4), self.overlay.bounds.height - 30)
-                self.overlay.move(to: p) {
-                    action(w) { err in
-                        if let e = err { done(e) } else { self.settled { done(nil) } }
-                    }
-                }
-              }
-            }
+            return
+        }
+        w.evaluateJavaScript(AgentScripts.snapshot(from: offset)) { r, _ in
+            let text = (r as? String).flatMap(AgentScripts.describe)
+            if let f = t.failure { return done(.failure(BrowserRefusal(stringLiteral: f + (f.contains("HTTP") ? "\n\n" + (text ?? "") : "")))) }
+            done(text.map { .success($0) } ?? .failure("The page could not be read."))
         }
     }
 
-    func agentClick(ref: Int?, text: String?, done: @escaping (String?) -> Void) {
-        agentAt(ref: ref, text: text, field: false, { [weak self] w, finish in
-            self?.overlay.pulse()
-            w.evaluateJavaScript(AgentScripts.click) { r, _ in finish((r as? String) == "ok" ? nil : "The element went away before the click.") }
-        }, done: done)
+    private func readPDF(_ t: BrowserTab, from page: Int, _ done: @escaping (Result<String, BrowserRefusal>) -> Void) {
+        guard let u = t.viewing ?? t.url else { return done(.failure("The page could not be read.")) }
+        let known = t.pdf
+        DispatchQueue.global(qos: .userInitiated).async {
+            let doc = known ?? (try? Data(contentsOf: u)).flatMap { PDFDocument(data: $0) }
+            let text = doc.map { PDFText.read($0, name: u.lastPathComponent, from: page) }
+            DispatchQueue.main.async { t.pdf = doc; done(text ?? .failure("This PDF is damaged or empty and could not be opened.")) }
+        }
     }
 
-    func agentType(ref: Int?, label: String?, text: String, submit: Bool, done: @escaping (String?) -> Void) {
-        agentAt(ref: ref, text: label, field: true, { [weak self] w, finish in
+    /// Where the agent points: an element by ref or text, or a point of the page as shown.
+    struct Spot {
+        var ref: Int?, text: String?, x: Double?, y: Double?
+        init(_ a: J, _ prefix: String = "", textKey: String = "text") {
+            ref = a.num(prefix + "ref").map { Int($0) }
+            text = a.str(prefix + textKey)
+            x = a.num(prefix + "x"); y = a.num(prefix + "y")
+        }
+        var isEmpty: Bool { ref == nil && (text ?? "").isEmpty && (x == nil || y == nil) }
+    }
+
+    /// Finds the spot, glides the cursor onto it, then runs `action` with its place in the web view.
+    private func agentAt(_ spot: Spot, field: Bool = false, _ action: @escaping (WKWebView, NSPoint, J) -> Void, fail: @escaping (String) -> Void) {
+        guard let w = agentWeb() else { return fail("No page is open. Use browser_open first.") }
+        if let i = tabs.firstIndex(where: { $0.web === w }), i != current { select(i) }
+        guard !spot.isEmpty else { return fail("Give a ref from browser_read, the element's text, or x and y.") }
+        w.evaluateJavaScript(AgentScripts.locate(spot, field: field)) { [weak self] r, _ in
+            guard (r as? String) == "ok" else { return fail("No such element on the page now. Read the page again (browser_read) for current refs.") }
+            // Measured until it stands still: a page may be scrolling or opening a menu.
+            var last = NSPoint(x: -1, y: -1), tries = 0
+            func measure() {
+                w.evaluateJavaScript(AgentScripts.target) { r, _ in
+                    guard let self = self, let j = (r as? String).flatMap({ parseJSON($0) as? J }) else { return fail("The element went away.") }
+                    let at = NSPoint(x: j.num("x") ?? 0, y: j.num("y") ?? 0)
+                    tries += 1
+                    if at != last, tries < 12 { last = at; DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: measure); return }
+                    let m = w.magnification
+                    let inWeb = NSPoint(x: at.x * m, y: w.isFlipped ? at.y * m : w.bounds.height - at.y * m)
+                    var p = w.convert(inWeb, to: self.overlay)
+                    p.x = min(max(p.x, 4), self.overlay.bounds.width - 20)
+                    p.y = min(max(p.y, 4), self.overlay.bounds.height - 30)
+                    self.overlay.move(to: p) { action(w, inWeb, j) }
+                }
+            }
+            measure()
+        }
+    }
+
+    /// A real mouse event at a point of the web view, so hover styles, menus, canvases and
+    /// maps answer as they do to the user's own pointer. False when the page is in no window.
+    @discardableResult
+    private func mouse(_ w: WKWebView, _ type: NSEvent.EventType, _ p: NSPoint) -> Bool {
+        guard let win = w.window, !w.isHidden,
+              let e = NSEvent.mouseEvent(with: type, location: w.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                         windowNumber: win.windowNumber, context: nil, eventNumber: 0, clickCount: type == .mouseMoved ? 0 : 1,
+                                         pressure: type == .leftMouseDown || type == .leftMouseDragged ? 1 : 0) else { return false }
+        switch type {
+        case .mouseMoved:
+            // Newer WebKit follows the pointer in its tracking area's owner, not in the view.
+            let owner = w.trackingAreas.first { $0.options.contains(.mouseMoved) }?.owner as? NSObject
+            if let o = owner, o !== w, o.responds(to: #selector(NSResponder.mouseMoved(with:))) { o.perform(#selector(NSResponder.mouseMoved(with:)), with: e) }
+            else { w.mouseMoved(with: e) }
+        case .leftMouseDown: w.mouseDown(with: e)
+        case .leftMouseDragged: w.mouseDragged(with: e)
+        default: w.mouseUp(with: e)
+        }
+        return true
+    }
+
+    func agentClick(_ spot: Spot, done: @escaping (String?) -> Void) {
+        agentAt(spot, { [weak self] w, p, j in
+            guard let self = self else { return }
+            // A list opens a system menu nobody could answer.
+            if j.bool("list") { return done("This is a list. Choose with browser_type: its ref and the option's name as text.") }
+            self.overlay.pulse()
+            if j.bool("hit"), self.mouse(w, .mouseMoved, p) {
+                self.mouse(w, .leftMouseDown, p)
+                self.mouse(w, .leftMouseUp, p)
+                self.settled { done(nil) }
+            } else {
+                // Something lies over it (a sticky bar): the element itself is clicked.
+                w.evaluateJavaScript(AgentScripts.click) { r, _ in
+                    guard (r as? String) == "ok" else { return done("The element went away before the click.") }
+                    self.settled { done(nil) }
+                }
+            }
+        }, fail: done)
+    }
+
+    func agentHover(_ spot: Spot, done: @escaping (String?) -> Void) {
+        agentAt(spot, { [weak self] w, p, _ in
+            self?.mouse(w, .mouseMoved, NSPoint(x: p.x - 3, y: p.y - 3))
+            self?.mouse(w, .mouseMoved, p)
+            // WebKit ignores the pointer in a window that isn't in front, as when the user works in another app.
+            if !NSApp.isActive || w.window?.isKeyWindow != true { w.evaluateJavaScript(AgentScripts.hover, completionHandler: nil) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { done(nil) }     // menus fade in
+        }, fail: done)
+    }
+
+    func agentDrag(_ from: Spot, _ to: Spot, done: @escaping (String?) -> Void) {
+        agentAt(from, { [weak self] w, a, j in
+            guard let self = self else { return }
+            // HTML drag and drop would start a system drag that follows the user's own mouse: scripted instead.
+            let html = j.bool("draggable")
+            w.evaluateJavaScript("window.__mieruFrom = window.__mieruTarget; 1") { _, _ in
+                if !html { self.mouse(w, .mouseMoved, a); self.mouse(w, .leftMouseDown, a) }
+                self.agentAt(to, { w, b, _ in
+                    if html {
+                        w.evaluateJavaScript(AgentScripts.drop) { _, _ in self.settled { done(nil) } }
+                        return
+                    }
+                    for i in 1...12 {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.016) {
+                            let t = CGFloat(i) / 12
+                            self.mouse(w, .leftMouseDragged, NSPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
+                            if i == 12 { self.mouse(w, .leftMouseUp, b); self.settled { done(nil) } }
+                        }
+                    }
+                }, fail: { e in if !html { self.mouse(w, .leftMouseUp, a) }; done(e) })
+            }
+        }, fail: done)
+    }
+
+    func agentType(_ spot: Spot, text: String, submit: Bool, done: @escaping (String?) -> Void) {
+        agentAt(spot, field: true, { [weak self] w, _, _ in
             self?.overlay.pulse()
             w.evaluateJavaScript(AgentScripts.type(text, submit: submit)) { r, _ in
                 switch r as? String {
-                case "ok": finish(nil)
-                case "no option": finish("That list has no option named \(text).")
-                default: finish("The field went away before typing.")
+                case "ok": self?.settled { done(nil) }
+                case "no option": done("That list has no option named \(text).")
+                default: done("The field went away before typing.")
                 }
             }
-        }, done: done)
+        }, fail: done)
     }
 
     func agentScroll(_ direction: String, then: @escaping () -> Void) {
         guard let w = agentWeb() else { return then() }
         overlay.touch()
-        w.evaluateJavaScript(AgentScripts.scroll(direction)) { _, _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: then) }
+        w.evaluateJavaScript(AgentScripts.scroll(direction)) { _, _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: then) }
     }
 
     func agentBack(then: @escaping () -> Void) {
@@ -614,6 +788,84 @@ extension BrowserPanel {
         overlay.touch()
         if w.canGoBack { w.goBack() }
         settled(then)
+    }
+
+    /// Waits until the page shows `text`, or for `seconds`; whether the text came.
+    func agentWait(_ text: String?, seconds: Double, _ done: @escaping (Bool) -> Void) {
+        let end = Date().addingTimeInterval(min(max(seconds, 0.2), 60))
+        func poll() {
+            overlay.touch()
+            guard let want = text, let w = agentWeb() else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + max(0, end.timeIntervalSinceNow)) { done(true) }
+                return
+            }
+            w.evaluateJavaScript("(document.body ? document.body.innerText : '').includes(\(jsonString(want)))") { r, _ in
+                if r as? Bool == true { return done(true) }
+                if Date() > end { return done(false) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: poll)
+            }
+        }
+        poll()
+    }
+
+    /// The page as a picture, one pixel per page point, so its coordinates are the ones browser_click takes.
+    func agentScreenshot(_ done: @escaping (String?, NSSize) -> Void) {
+        guard let w = agentWeb() else { return done(nil, .zero) }
+        w.takeSnapshot(with: nil) { img, _ in
+            let size = w.bounds.size
+            guard let img = img, let png = img.png(size) else { return done(nil, size) }
+            let dir = mieruDataDir() + "/shots"
+            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            let path = dir + "/page-\(Int(Date().timeIntervalSince1970)).png"
+            done((try? png.write(to: URL(fileURLWithPath: path))) == nil ? nil : path, size)
+        }
+    }
+
+    /// The open tabs as text; `pick` (from 1) makes one of them the agent's.
+    func agentTabs(pick: Int?) -> String {
+        if let p = pick, tabs.indices.contains(p - 1) {
+            select(p - 1)
+            if tabs[p - 1].web == nil, let u = tabs[p - 1].url { load(u, in: tabs[p - 1]) }
+            agentTab = tabs[p - 1]
+        }
+        let mine = agentPage()
+        return tabs.enumerated().map { i, t in "\(i + 1). \(t.title)  \(t.url?.absoluteString ?? "(empty)")\(t === mine ? "  [yours]" : "")" }.joined(separator: "\n")
+    }
+}
+
+extension NSImage {
+    /// A PNG of `size` pixels.
+    func png(_ size: NSSize) -> Data? {
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: max(1, Int(size.width)), pixelsHigh: max(1, Int(size.height)), bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        draw(in: NSRect(x: 0, y: 0, width: rep.pixelsWide, height: rep.pixelsHigh))
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.representation(using: .png, properties: [:])
+    }
+}
+
+/// A PDF's text by page, for the agent.
+enum PDFText {
+    static let limit = 7000
+    static func read(_ doc: PDFDocument, name: String, from: Int) -> Result<String, BrowserRefusal> {
+        if doc.isLocked { return .failure("This PDF is protected with a password. Ask the user to open it themselves; never ask for or type the password.") }
+        let n = doc.pageCount
+        guard n > 0 else { return .failure("This PDF has no pages.") }
+        let first = min(max(from, 1), n)
+        var out = "", last = first, empty = 0
+        for i in first...n {
+            let t = (doc.page(at: i - 1)?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if i > first, out.count + t.count > limit { break }
+            if t.isEmpty { empty += 1 }
+            out += "\n\n--- Page \(i) ---\n" + (t.isEmpty ? "(no text)" : String(t.prefix(limit * 2)))
+            last = i
+        }
+        var head = "PDF: \(name), \(n) page\(n == 1 ? "" : "s"). Showing \(first == last ? "page \(first)" : "pages \(first)–\(last)")."
+        if last < n { head += " Continue with browser_read page=\(last + 1)." }
+        if empty == last - first + 1 { head += " These pages hold no text: they are scans or pictures. Use browser_screenshot to look at them." }
+        return .success(head + out)
     }
 }
 
@@ -777,7 +1029,7 @@ final class SheetAnnotator: NSObject, WKScriptMessageHandler {
     init(_ p: BrowserPanel) { panel = p }
     func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let text = message.body as? String, let web = message.webView, let d = text.data(using: .utf8),
-              let o = try? JSONSerialization.jsonObject(with: d) as? J, let path = o.str("path") else { return }
+              let o = try? JSONSerialization.jsonObject(with: d) as? J, let path = o.str("path"), LocalViewer.file(message, path) != nil else { return }
         let notes = o.objs("notes")
         let name = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
         let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-").prefix(19)
@@ -803,7 +1055,8 @@ final class SheetSaver: NSObject, WKScriptMessageHandler {
     private weak var panel: BrowserPanel?
     init(_ p: BrowserPanel) { panel = p }
     func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let text = message.body as? String, let web = message.webView else { return }
+        guard let text = message.body as? String, let web = message.webView,
+              LocalViewer.file(message, (parseJSON(text) as? J)?.str("path")) != nil else { return }
         DispatchQueue.global(qos: .userInitiated).async {
             let r = LocalViewer.saveSheet(text)
             DispatchQueue.main.async {

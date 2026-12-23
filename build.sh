@@ -33,6 +33,7 @@ cp build/dsh-native "$APP/Contents/MacOS/$EXE"
 cp Info.plist "$APP/Contents/Info.plist"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 cp assets/mieru-mark.png "$APP/Contents/Resources/"
+mkdir -p "$APP/Contents/Resources/deck" && cp assets/deck/deck.html "$APP/Contents/Resources/deck/"
 mkdir -p "$APP/Contents/Resources/fonts" && cp assets/fonts/*.ttf assets/fonts/OFL.txt "$APP/Contents/Resources/fonts/"
 [ -f icon.icns ] && cp icon.icns "$APP/Contents/Resources/icon.icns"
 

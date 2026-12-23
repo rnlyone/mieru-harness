@@ -1,24 +1,24 @@
 {
   "schemaVersion": 1,
   "latest": {
-    "version": "1.5.0-preview.0.4",
-    "notes": "Mieru 1.5.0 Preview 0.4: membuka obrolan lama kini mulus dengan spinner hanya bila lewat 0,5 detik; agen bisa memakai Browser Mieru dengan kursornya sendiri (membuka halaman, membaca, mengklik, mengetik, menggulir) sambil Anda menonton, dengan tombol Stop; mode Annotate untuk PDF, DOCX, PPTX dan XLSX: beri komentar lalu jadikan lampiran untuk pesan berikutnya; pilih teks di obrolan untuk Ask in side chat atau Quote; menu / bisa dipakai di mana saja dalam pesan; waktu relatif di samping ikon balasan; chat yang diarsipkan kini jelas berbeda di sidebar; klik dua kali di title bar memperbesar jendela; jarak logo sidebar dirapikan; dialog pasang plugin tidak lagi berulang; Stop lalu Rewind kini berhasil; timer Thinking tidak lagi salah; mendukung macOS 10.15 Catalina; menu Support Mieru (Donate); alamat update pindah ke update.harness.mieru.or.id.",
-    "releasedAt": "2026-12-21T12:38:09Z",
+    "version": "1.5.0-preview.0.5",
+    "notes": "Mieru 1.5.0 Preview 0.5: Mieru Slides: minta presentasi, lalu sunting di samping obrolan. Bentuk, gambar, tabel, grafik, catatan pembicara, komentar yang dikerjakan agen, presentasi layar penuh dengan jendela catatan, dan ekspor ke PowerPoint, PDF, PNG atau HTML; Edit pesan langsung di gelembungnya, dengan Cancel dan Send; Obrolan panjang terbuka lebih cepat dan digulir lebih mulus: giliran lama dimuat saat Anda menggulir ke atas, dan judul tidak lagi tertulis New Session saat obrolan dimuat; Browser agen bisa mengarahkan kursor, menyeret, mengklik posisi, memilih file dan menjawab dialog. File HTML dan Markdown terbuka dalam bentuk jadi, sumbernya satu klik saja, dan alamat localhost berfungsi; Gambar kotak di pratinjau PDF, Word atau PowerPoint untuk mengomentari gambar atau area; Tempel gambar dengan ⌘V, dan klik kanan teks terpilih untuk mengutipnya atau bertanya di side chat; Diperbaiki: jendela yang membesar sendiri, header di layar penuh, pembatas panel yang sulit diseret, giliran yang dihentikan tampil sebagai error, pemberitahuan update yang menjeda pekerjaan, dan pesan yang hilang bila plugin atau pengaturan berubah tepat setelah dikirim; Halaman donasi kini punya pilihan nominal.",
+    "releasedAt": "2026-12-22T20:42:28Z",
     "minMacOS": "10.15",
     "downloads": {
-      "macos-universal": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.4-macos.dmg",
-      "macos-arm64": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.4-macos-arm64.dmg",
-      "macos-x64": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.4-macos-x64.dmg"
+      "macos-universal": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.5-macos.dmg",
+      "macos-arm64": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.5-macos-arm64.dmg",
+      "macos-x64": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.5-macos-x64.dmg"
     },
     "sha256": {
-      "macos-universal": "774d4a01a401a64351c5dce49a776a600b2d6c9fa1f495d2366795a76b50296a",
-      "macos-arm64": "881b5203030d05f94253458cdd498ec448f746b43cecf33b9de1aed8971a900e",
-      "macos-x64": "e6342fa5ef6002f8d5b42266c0cdb15d6d62067802f50c9b163a21c084c1a318"
+      "macos-universal": "9922537b78b0c82bc93c91fd95e90e4e6ae922354d1654b81818c950c921031b",
+      "macos-arm64": "7cc34f7abd9595377b1e27ea63679a754933950cea1b88a9182745ddaaad88de",
+      "macos-x64": "a4098698f00519d7a0563cf7d78775d257e00dc903dc80a779bca08409ecd74e"
     },
     "size": {
-      "macos-universal": 41022241,
-      "macos-arm64": 19050507,
-      "macos-x64": 21145110
+      "macos-universal": 41435584,
+      "macos-arm64": 19261690,
+      "macos-x64": 21370473
     }
   }
 }

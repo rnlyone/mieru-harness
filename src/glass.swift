@@ -302,7 +302,7 @@ enum SymbolFallback {
 // ---------------------------------------------------------------------------
 
 enum Markdown {
-    enum Block { case text(NSAttributedString), code(String, String), table([[NSAttributedString]]) }
+    enum Block: Equatable { case text(NSAttributedString), code(String, String), table([[NSAttributedString]]) }
 
     static func blocks(_ source: String) -> [Block] {
         var out: [Block] = [], lines: [String] = [], inCode = false, lang = ""

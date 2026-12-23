@@ -46,8 +46,8 @@ After that, Mieru updates itself: **Mieru → Check for Updates…**.
 - **Sessions in workspaces.** Each session works in a folder you choose. Pin, rename, fork,
   archive and search them in a Finder-like sidebar.
 - **A chat you can steer.** Streamed replies, collapsible steps ("Ran 3 commands, read
-  2 files"), diffs, plans and to-dos. **Retry** a reply, **Edit** or **Rewind** your own
-  message, **Fork** from any point, and pin messages as chapters.
+  2 files"), diffs, plans and to-dos. **Retry** a reply, **Edit** your own message in its
+  bubble, **Rewind** to it, **Fork** from any point, and pin messages as chapters.
 - **Side Chat (⌘J).** Ask a quick question beside a session. It knows the conversation
   but adds nothing to it.
 - **Control what the agent may do.** Ask First, Auto Mode or Always Allow, plus plan mode,
@@ -58,6 +58,14 @@ After that, Mieru updates itself: **Mieru → Check for Updates…**.
   Browser tabs. Markdown notes the agent writes open there *while they are written*, and
   you can edit and save them. Spreadsheets (CSV, TSV, xlsx) open as editable grids, and
   PDFs, images, Office files, video and audio preview in place.
+- **Mieru Slides.** Ask for a presentation and edit it beside the chat: text, shapes,
+  pictures, tables, charts from a CSV, speaker notes and layouts. Comment on an element to
+  have the agent change it, present full screen with a notes window, and export to
+  PowerPoint, PDF, PNG or a single HTML file. A deck is a readable `.deck.json` file.
+- **A browser the agent can use.** It opens pages, clicks, hovers, drags, types and answers
+  dialogs in the Browser tab while you watch, and Stop takes the page back.
+- **Comments on documents.** Select text or draw a box in a PDF, Word or PowerPoint
+  preview, and send the notes with your next message.
 - **Code blocks with Run in Terminal.** Shell blocks run in a terminal tab, and the output
   follows under the block.
 - **Skills and MCP servers.** Add them in **Plugins** or let the agent add them: they work
@@ -84,6 +92,15 @@ After that, Mieru updates itself: **Mieru → Check for Updates…**.
 - macOS 10.15 Catalina or later on Intel, macOS 11 or later on Apple silicon.
 - A DeepSeek API key, an Antix account, or a key for another provider (local Ollama and
   LM Studio need none).
+
+## What document previews can and cannot do
+
+Word and PowerPoint files are shown through a conversion, so they are for reading and
+commenting, not for judging the final layout. Word previews drop some table borders and
+number pages by height, not as Word does. PowerPoint previews show text, shapes, pictures,
+tables and bar, line and pie charts, but not animations or SmartArt. PDFs with a
+password must be unlocked elsewhere first, and scanned pages have no text to select: draw a
+box instead.
 
 ## Where your data lives
 

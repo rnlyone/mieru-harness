@@ -7,6 +7,7 @@
 // and csv write them back; pulldown-cmark renders Markdown.
 
 import AppKit
+import PDFKit
 import WebKit
 
 // ---------------------------------------------------------------------------
@@ -82,6 +83,16 @@ enum LocalViewer {
     static let media: Set<String> = ["mp4", "m4v", "mov", "webm", "mp3", "m4a", "wav", "aac", "ogg", "oga", "flac"]
     static let sheets: Set<String> = ["xlsx", "xlsm", "xls", "xlsb", "ods", "csv", "tsv"]
     static let markdown: Set<String> = ["md", "markdown", "mdown"]
+    static let html: Set<String> = ["html", "htm"]
+    static let word: Set<String> = ["docx", "doc", "rtf", "odt"]
+    /// What WebKit shows by itself.
+    private static let web: Set<String> = ["html", "htm", "xhtml", "pdf", "svg", "png", "jpg", "jpeg", "gif", "webp", "heic", "avif", "tiff", "bmp", "ico", "txt"]
+
+    /// Kinds that open in the Browser tab rather than as a preview: it can play, edit, or run them.
+    static func inBrowser(_ path: String) -> Bool {
+        let ext = (path as NSString).pathExtension.lowercased()
+        return media.contains(ext) || sheets.contains(ext) || markdown.contains(ext) || html.contains(ext) || Deck.isDeck(path)
+    }
 
     /// A path typed in the address bar: /…, ~/…, or file://….
     static func parse(_ input: String) -> URL? {
@@ -105,17 +116,71 @@ enum LocalViewer {
     }
 
     /// What to load for `file`, and the folder the page may read.
-    static func page(for file: URL) -> (URL, URL) {
+    static func page(for file: URL) -> Result<(URL, URL), Kit.Failure> {
         let ext = file.pathExtension.lowercased()
         let html: String
-        if media.contains(ext) { html = mediaPage(file) }
+        guard let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int else { return .failure(Kit.Failure(message: "There is no file at \(file.path).")) }
+        if size == 0 { return .failure(Kit.Failure(message: "\(file.lastPathComponent) is empty.")) }
+        if Deck.isDeck(file.path) {
+            switch Deck.page(for: file) {
+            case .success(let h): html = h
+            case .failure(let f): return .failure(f)
+            }
+        } else if word.contains(ext) {
+            guard let p = wordPage(file) else { return .failure(Kit.Failure(message: "\(file.lastPathComponent) is damaged, or isn't a Word document.")) }
+            return .success((p, p.deletingLastPathComponent()))
+        } else if ext == "pdf", PDFDocument(url: file) == nil {
+            return .failure(Kit.Failure(message: "\(file.lastPathComponent) is damaged, or isn't a PDF."))
+        } else if media.contains(ext) { html = mediaPage(file) }
         else if sheets.contains(ext) { html = sheetPage(file) }
         else if markdown.contains(ext), let text = try? String(contentsOf: file, encoding: .utf8) { html = notePage(file, text, live: false) }
-        else { return (file, file.deletingLastPathComponent()) }
-        let page = pagesDir.appendingPathComponent(UUID().uuidString + ".html")
-        try? html.write(to: page, atomically: true, encoding: .utf8)
+        else if !web.contains(ext) {
+            // Code and other plain text; anything else has no page to show.
+            guard size < 4_000_000, let text = try? String(contentsOf: file, encoding: .utf8) else {
+                return .failure(Kit.Failure(message: "\(file.lastPathComponent) can't be shown here: Mieru doesn't read .\(ext) files."))
+            }
+            html = "<!doctype html><html><head>\(base)<title>\(htmlEscape(file.lastPathComponent))</title></head><body><pre style='margin:14px;font:12px/1.55 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere'>\(htmlEscape(text))</pre></body></html>"
+        }
+        else { return .success((file, file.deletingLastPathComponent())) }
+        guard let page = write(html, for: file) else { return .failure(Kit.Failure(message: "There is no room to show \(file.lastPathComponent): the disk may be full.")) }
         // The wrapper page reads the file where it is.
-        return (page, URL(fileURLWithPath: "/"))
+        return .success((page, URL(fileURLWithPath: "/")))
+    }
+
+    /// Which file each viewer page shows. Its messages may save that file and no other: any web
+    /// page in the Browser can post to the same handlers.
+    private static var shows: [String: String] = [:]
+    private static let lock = NSLock()
+    static func write(_ html: String, for file: URL) -> URL? {
+        let page = pagesDir.appendingPathComponent(UUID().uuidString + ".html")
+        guard (try? html.write(to: page, atomically: true, encoding: .utf8)) != nil else { return nil }
+        lock.lock(); shows[page.lastPathComponent] = file.path; lock.unlock()
+        return page
+    }
+    /// The file `path` a page's message is about, when that page is the viewer of it.
+    static func file(_ m: WKScriptMessage, _ path: String?) -> URL? {
+        guard m.frameInfo.isMainFrame, let u = m.frameInfo.request.url ?? m.webView?.url, isViewerPage(u), let p = path else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        return shows[u.lastPathComponent] == p ? URL(fileURLWithPath: p) : nil
+    }
+
+    /// A Word document as the page Quick Look makes of it (pictures, tables, headers), else as
+    /// textutil does (text and simple styles). Both come with macOS.
+    static func wordPage(_ file: URL) -> URL? {
+        let dir = pagesDir.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // One that hangs on a strange file is ended.
+        let limit: (Process) -> Void = { p in DispatchQueue.global().asyncAfter(deadline: .now() + 20) { if p.isRunning { p.terminate() } } }
+        _ = runSync("/usr/bin/qlmanage", ["-p", "-o", dir.path, file.path], onStart: limit)
+        let page = dir.appendingPathComponent(file.lastPathComponent + ".qlpreview/Preview.html")
+        if let html = try? String(contentsOf: page, encoding: .utf8) {
+            // Quick Look's sizes have no unit, which a page in standards mode would ignore.
+            try? html.replacingOccurrences(of: "</head>", with: "<style>body{background:#fff;color:#000}body>div{margin:0 auto}</style></head>", options: [], range: html.range(of: "</head>")).write(to: page, atomically: true, encoding: .utf8)
+            return page
+        }
+        let plain = dir.appendingPathComponent("page.html")
+        _ = runSync("/usr/bin/textutil", ["-convert", "html", "-output", plain.path, file.path], onStart: limit)
+        return FileManager.default.fileExists(atPath: plain.path) ? plain : nil
     }
 
     private static let base = """
@@ -141,9 +206,7 @@ enum LocalViewer {
 
     /// A page for a note the agent is writing: the editor page in its live state.
     static func livePage(for file: URL) -> URL {
-        let page = pagesDir.appendingPathComponent(UUID().uuidString + ".html")
-        try? notePage(file, "", live: true).write(to: page, atomically: true, encoding: .utf8)
-        return page
+        write(notePage(file, "", live: true), for: file) ?? file
     }
 
     /// Markdown, rendered and editable: Edit shows the source beside the preview, which
@@ -363,7 +426,8 @@ final class NoteBridge: NSObject, WKScriptMessageHandler {
 
     func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? String, let d = body.data(using: .utf8),
-              let m = (try? JSONSerialization.jsonObject(with: d)) as? J, let web = message.webView else { return }
+              let m = (try? JSONSerialization.jsonObject(with: d)) as? J, let web = message.webView,
+              m.str("op") == "render" || LocalViewer.file(message, m.str("path")) != nil else { return }
         switch m.str("op") {
         case "hello":
             let p = m.str("path") ?? ""

@@ -24,11 +24,21 @@ final class LinkField: NSTextField {
          .underlineColor: Theme.ink.withAlphaComponent(0.55), .cursor: NSCursor.pointingHand]
     }
 
+    /// Only text with links pays for finding where they are.
+    private var hasLinks = false
+    override var attributedStringValue: NSAttributedString {
+        didSet {
+            let all = NSRange(location: 0, length: attributedStringValue.length)
+            hasLinks = false
+            attributedStringValue.enumerateAttribute(.link, in: all) { v, _, stop in if v != nil { hasLinks = true; stop.pointee = true } }
+        }
+    }
+
     /// A pointing hand over each link, before and while the text is selected.
     override func resetCursorRects() {
         super.resetCursorRects()
+        guard hasLinks, bounds.width > 4 else { return }
         let text = attributedStringValue
-        guard text.length > 0, bounds.width > 4 else { return }
         var ranges: [NSRange] = []
         text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { v, r, _ in if v != nil { ranges.append(r) } }
         guard !ranges.isEmpty else { return }
@@ -53,7 +63,7 @@ final class LinkField: NSTextField {
         (currentEditor() as? NSTextView)?.linkTextAttributes = LinkField.style
         return ok
     }
-    override func layout() { super.layout(); window?.invalidateCursorRects(for: self) }
+    override func layout() { super.layout(); if hasLinks { window?.invalidateCursorRects(for: self) } }
     @objc(textView:clickedOnLink:atIndex:)
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         let url = (link as? URL) ?? (link as? String).flatMap { URL(string: $0) }
@@ -149,6 +159,7 @@ final class ActionButton: NSButton {
         if let n = name {
             image = symbol(n, title.isEmpty ? n : title, size: size)
             imagePosition = title.isEmpty ? .imageOnly : .imageLeading
+            imageHugsTitle = true
         }
         setAccessibilityLabel(title.isEmpty ? name : title)
         translatesAutoresizingMaskIntoConstraints = false
@@ -277,6 +288,14 @@ final class ResizeHandle: NSView {
     }
     override func mouseEntered(with event: NSEvent) { hot = true }
     override func mouseExited(with event: NSEvent) { hot = false }
+    /// The whole drag, from its first press to its release.
+    func track(_ press: NSEvent) {
+        mouseDown(with: press)
+        while let e = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            if e.type == .leftMouseUp { mouseUp(with: e); return }
+            mouseDragged(with: e)
+        }
+    }
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2 { onReset?(); return }
         last = event.locationInWindow.x

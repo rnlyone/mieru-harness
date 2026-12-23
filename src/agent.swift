@@ -105,33 +105,33 @@ enum BrowserAgentSocket {
         return parseJSON(String(decoding: line, as: UTF8.self)) as? J
     }
 
+    private static func tool(_ name: String, _ what: String, _ props: J = [:], required: [String] = []) -> J {
+        ["name": name, "description": what, "inputSchema": ["type": "object", "required": required, "properties": props] as J]
+    }
+    private static let int: J = ["type": "integer"], num: J = ["type": "number"], str: J = ["type": "string"]
+    private static func says(_ type: J, _ d: String) -> J { type.merging(["description": d]) { $1 } }
+    private static let spot: J = ["ref": says(int, "Element ref from the last read"), "text": says(str, "Or: text the element shows"),
+                                  "x": says(num, "Or: a point of the visible page, as in browser_screenshot"), "y": num]
+
     static let tools: [J] = [
-        ["name": "browser_open",
-         "description": "Open a web page in Mieru's Browser panel, where the user watches. Use it to look things up, check a site or a local dev server, or carry out a procedure on the web for the user. Returns the page's text and its interactive elements, each with a ref number for browser_click and browser_type.",
-         "inputSchema": ["type": "object", "required": ["url"], "properties": [
-            "url": ["type": "string", "description": "Address, e.g. https://example.com or localhost:3000"]] as J] as J],
-        ["name": "browser_read",
-         "description": "Read the page shown in the Browser panel (the agent's tab, or the tab the user has open): its title, address, text and interactive elements with ref numbers.",
-         "inputSchema": ["type": "object", "properties": [:] as J] as J],
-        ["name": "browser_click",
-         "description": "Click an element of the page with the agent cursor: give its ref from the last browser_read, or text it shows. Returns the page afterwards. Before anything that buys, pays, sends, posts, deletes or signs in, ask the user first.",
-         "inputSchema": ["type": "object", "properties": [
-            "ref": ["type": "integer", "description": "Element ref from the last read"],
-            "text": ["type": "string", "description": "Or: visible text of the element to click"]] as J] as J],
-        ["name": "browser_type",
-         "description": "Type into a field of the page (replacing what it holds), optionally pressing Return to submit. Never type passwords, card numbers or other secrets: ask the user to type those.",
-         "inputSchema": ["type": "object", "required": ["text"], "properties": [
-            "ref": ["type": "integer", "description": "Field ref from the last read"],
-            "label": ["type": "string", "description": "Or: the field's label or placeholder"],
-            "text": ["type": "string"],
-            "submit": ["type": "boolean", "description": "Press Return afterwards"]] as J] as J],
-        ["name": "browser_scroll",
-         "description": "Scroll the page up or down by about one screen (or to the top or bottom), then read it.",
-         "inputSchema": ["type": "object", "required": ["direction"], "properties": [
-            "direction": ["type": "string", "enum": ["down", "up", "top", "bottom"]]] as J] as J],
-        ["name": "browser_back",
-         "description": "Go back to the previous page in the agent's tab.",
-         "inputSchema": ["type": "object", "properties": [:] as J] as J],
+        tool("browser_open", "Open a web page, or a file of this session's folder (HTML, PDF, Word, PowerPoint, spreadsheets, Markdown, pictures), in Mieru's Browser panel, where the user watches. Use it to look things up, check a site or a local dev server, or carry out a procedure on the web for the user. Returns the page's text and its interactive elements, each with a ref number for browser_click and browser_type.",
+             ["url": says(str, "Address or file path, e.g. https://example.com, localhost:3000 or docs/report.pdf")], required: ["url"]),
+        tool("browser_read", "Read the page shown in the Browser panel (your tab, or the tab the user has open): its title, address, text and interactive elements with ref numbers. Long pages come in parts, PDFs by page.",
+             ["offset": says(int, "Start the text at this character"), "page": says(int, "For a PDF: start at this page")]),
+        tool("browser_click", "Click with the agent cursor: an element by its ref from the last browser_read or by text it shows, or a point x, y (canvas, maps). Returns the page afterwards. Before anything that buys, pays, sends, posts, deletes or signs in, ask the user first.", spot),
+        tool("browser_hover", "Move the agent cursor onto an element or point without clicking, for menus and tips that open on hover. Returns the page afterwards.", spot),
+        tool("browser_drag", "Press on one element or point, drag to another and let go: sliders, sortable lists, maps, drawing.",
+             spot.merging(["to_ref": int, "to_text": str, "to_x": num, "to_y": num]) { $1 }),
+        tool("browser_type", "Type into a field of the page (replacing what it holds) or choose an option of a list, optionally pressing Return to submit. Never type passwords, card numbers or other secrets: ask the user to type those.",
+             ["ref": says(int, "Field ref from the last read"), "label": says(str, "Or: the field's label or placeholder"), "text": str,
+              "submit": says(["type": "boolean"], "Press Return afterwards")], required: ["text"]),
+        tool("browser_scroll", "Scroll the page up or down by about one screen (or to the top or bottom), then read it.",
+             ["direction": ["type": "string", "enum": ["down", "up", "top", "bottom"]]], required: ["direction"]),
+        tool("browser_wait", "Wait until the page shows some text, or for some seconds (60 at most), then read it.",
+             ["text": str, "seconds": says(num, "How long, or how long at most; 10 if left out")]),
+        tool("browser_screenshot", "Save a picture of the visible page and get its path, to look at with your Read tool. Its pixels are the x, y that browser_click, browser_hover and browser_drag take."),
+        tool("browser_tabs", "List the Browser panel's tabs, or make one of them yours.", ["select": says(int, "Number of the tab to use from now on")]),
+        tool("browser_back", "Go back to the previous page in your tab."),
     ]
 
     /// MieruMCP's handler for the browser_* tools.
@@ -169,36 +169,74 @@ final class BrowserAgent {
         let tool = req.str("tool") ?? ""
         if tool == "browser_open" || b.agentWeb() == nil { w.right.show(.browser) }
         b.agentActive()
+        // A page with a dialog open runs no scripts: anything that asks it would wait with it.
+        if let d = b.dialog, !["browser_open", "browser_read", "browser_tabs"].contains(tool) {
+            return done(["error": "A dialog is open on the page and waits for the user: “\(d)”. Ask them to answer it first."])
+        }
         let page: (String?) -> Void = { note in
-            b.agentSnapshot { snap in
-                guard let snap = snap else { return done(["error": "The page could not be read."]) }
-                done(["text": (note.map { $0 + "\n\n" } ?? "") + snap])
+            b.agentRead(page: a.int("page") ?? 1, offset: a.int("offset") ?? 0) { r in
+                switch r {
+                case .success(let t): done(["text": (note.map { $0 + "\n\n" } ?? "") + t])
+                case .failure(let e): done(["error": e.message])
+                }
             }
         }
+        // What each action answers: its error, or the page afterwards.
+        func then(_ note: String) -> (String?) -> Void { { err in if let e = err { done(["error": e]) } else { page(note) } } }
         switch tool {
         case "browser_open":
-            let text = a.str("url") ?? ""
-            guard case .success(let u) = BrowserAddress.parse(text) else { return done(["error": "Not a web address: \(text)"]) }
-            guard u.scheme == "http" || u.scheme == "https" else { return done(["error": "Only http and https pages can be opened."]) }
-            b.agentOpen(u) { page(nil) }
-        case "browser_read":
-            guard b.agentWeb() != nil else { return done(["error": "No page is open. Use browser_open first."]) }
-            page(nil)
-        case "browser_click":
-            b.agentClick(ref: a.num("ref").map { Int($0) }, text: a.str("text")) { err in
-                if let e = err { done(["error": e]) } else { page("Clicked.") }
+            let text = (a.str("url") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let root = w.folder(of: req.str("session") ?? "")
+            if let file = BrowserAgent.localFile(text, root: root) {
+                guard BrowserAgent.mayShow(file, root: root) else {
+                    return done(["error": "That file is outside this session's folder. Ask the user to open it in the Browser panel, then use browser_read."])
+                }
+                return b.agentOpen(file) { page(nil) }
             }
+            // "report.pdf", "docs/x.html": a file that isn't there, not a server of that name.
+            let ext = (text as NSString).pathExtension.lowercased()
+            if !text.contains(":"), !text.hasPrefix("www."), LocalViewer.inBrowser(text) || LocalViewer.word.contains(ext) || ext == "pdf",
+               !text.contains("/") || !text.prefix(while: { $0 != "/" }).contains(".") {
+                return done(["error": "There is no file \(text) in this session's folder."])
+            }
+            switch BrowserAddress.parse(text) {
+            case .success(let u): b.agentOpen(u) { page(nil) }
+            case .failure(let e): done(["error": e.message])
+            }
+        case "browser_read": page(nil)
+        case "browser_click": b.agentClick(.init(a), done: then("Clicked."))
+        case "browser_hover": b.agentHover(.init(a), done: then("The cursor is there now."))
+        case "browser_drag": b.agentDrag(.init(a), .init(a, "to_"), done: then("Dragged."))
         case "browser_type":
-            b.agentType(ref: a.num("ref").map { Int($0) }, label: a.str("label"), text: a.str("text") ?? "", submit: a["submit"] as? Bool ?? false) { err in
-                if let e = err { done(["error": e]) } else { page("Typed.") }
+            b.agentType(.init(a, textKey: "label"), text: a.str("text") ?? "", submit: a.bool("submit"), done: then("Typed."))
+        case "browser_scroll": b.agentScroll(a.str("direction") ?? "down") { page(nil) }
+        case "browser_wait":
+            let text = a.str("text")
+            b.agentWait(text, seconds: a.num("seconds") ?? 10) { ok in page(ok ? nil : "“\(text ?? "")” did not appear in time.") }
+        case "browser_screenshot":
+            b.agentScreenshot { path, size in
+                done(path.map { ["text": "Saved to \($0) (\(Int(size.width))×\(Int(size.height)))."] } ?? ["error": "No page is open to take a picture of."])
             }
-        case "browser_scroll":
-            b.agentScroll(a.str("direction") ?? "down") { page(nil) }
-        case "browser_back":
-            b.agentBack { page(nil) }
-        default:
-            done(["error": "Unknown browser tool \(tool)."])
+        case "browser_tabs": done(["text": b.agentTabs(pick: a.int("select"))])
+        case "browser_back": b.agentBack { page(nil) }
+        default: done(["error": "Unknown browser tool \(tool)."])
         }
+    }
+
+    /// The file `text` names: an absolute path, file://, or a path in the session's folder.
+    static func localFile(_ text: String, root: String?) -> URL? {
+        if let f = LocalViewer.parse(text) { return f }
+        guard let r = root, !text.isEmpty, !text.contains("://") else { return nil }
+        let p = (r as NSString).appendingPathComponent(text)
+        var dir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: p, isDirectory: &dir) && !dir.boolValue ? URL(fileURLWithPath: p) : nil
+    }
+
+    /// Only the session's folder and Mieru's own files: a page the agent reads must not talk
+    /// it into opening the user's other files.
+    static func mayShow(_ file: URL, root: String?) -> Bool {
+        let p = file.resolvingSymlinksInPath().path
+        return [root, mieruDataDir()].compactMap { $0 }.contains { p.hasPrefix(URL(fileURLWithPath: $0).resolvingSymlinksInPath().path + "/") }
     }
 }
 
@@ -272,7 +310,7 @@ final class AgentOverlay: NSView {
         touch()
         let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = reduce ? 0 : 0.45
+            ctx.duration = reduce ? 0 : 0.22
             ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             cursor.animator().setFrameOrigin(p)
         }, completionHandler: then)
@@ -344,86 +382,143 @@ final class AgentCursor: NSView {
 // ---------------------------------------------------------------------------
 
 enum AgentScripts {
-    static let snapshot = """
-    (() => {
-      const vis = e => { const r = e.getBoundingClientRect(); if (r.width < 1 || r.height < 1) return false;
-        const s = getComputedStyle(e); return s.visibility !== 'hidden' && s.display !== 'none' && +s.opacity > 0.05; };
-      document.querySelectorAll('[data-mieru-ref]').forEach(e => e.removeAttribute('data-mieru-ref'));
-      const sel = 'a[href],button,input:not([type=hidden]),textarea,select,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=option],[role=switch],[contenteditable=""],[contenteditable=true]';
-      const els = []; let n = 0;
-      for (const e of document.querySelectorAll(sel)) {
-        if (els.length >= 160) break;
-        if (e.disabled || !vis(e) || e.closest('[aria-hidden="true"]')) continue;
-        n++; e.setAttribute('data-mieru-ref', n);
-        const tag = e.tagName.toLowerCase(), role = e.getAttribute('role');
-        const type = tag === 'input' ? (e.type || 'text') : '';
-        let label = e.getAttribute('aria-label') || (e.labels && e.labels[0] && e.labels[0].innerText) || e.innerText ||
-                    e.placeholder || e.title || e.alt || e.name || '';
-        if (tag === 'input' && type !== 'submit' && type !== 'button') label = (label || '') + (e.value ? ' = "' + String(e.value).slice(0, 60) + '"' : '');
-        if (tag === 'input' && (type === 'checkbox' || type === 'radio')) label += e.checked ? ' [checked]' : '';
-        if (tag === 'select') label += ' = "' + (e.selectedOptions[0] ? e.selectedOptions[0].text : '') + '"';
-        label = String(label).trim().replace(/\\s+/g, ' ').slice(0, 90);
-        const href = tag === 'a' ? ' -> ' + (e.getAttribute('href') || '').slice(0, 90) : '';
-        els.push('[' + n + '] ' + (role || tag) + (type ? '(' + type + ')' : '') + ' "' + label + '"' + href);
-      }
-      const text = (document.body ? document.body.innerText : '').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n');
-      return JSON.stringify({ title: document.title, url: location.href, text: text.slice(0, 7000), more: text.length > 7000,
-        els, y: Math.round(scrollY), h: document.documentElement.scrollHeight, v: innerHeight });
-    })()
+    /// Every document and open shadow root the page may look into, and an element's box in the
+    /// visible page (frames add their own offset).
+    private static let common = """
+      const roots = []; const add = r => { roots.push(r); for (const e of r.querySelectorAll('*')) {
+        if (e.shadowRoot) add(e.shadowRoot);
+        if (e.tagName === 'IFRAME') { try { if (e.contentDocument && e.contentDocument.body) add(e.contentDocument); } catch (x) {} } } };
+      add(document);
+      const all = s => roots.flatMap(r => [...r.querySelectorAll(s)]);
+      const box = e => { const b = e.getBoundingClientRect(); let x = b.left, y = b.top, w = e.ownerDocument.defaultView;
+        while (w && w !== window && w.frameElement) { const f = w.frameElement.getBoundingClientRect(); x += f.left; y += f.top; w = w.parent; }
+        return { x, y, w: b.width, h: b.height }; };
     """
 
-    /// Finds the element (by ref, or by text for a click, by label for a field), scrolls it
-    /// into view, keeps it for the next step and returns its centre in page coordinates.
-    static func locate(ref: Int?, text: String?, field: Bool) -> String {
-        let r = ref.map(String.init) ?? "null"
-        let t = text.flatMap { try? String(data: JSONSerialization.data(withJSONObject: [$0]), encoding: .utf8) } ?? "[null]"
-        return """
+    static func snapshot(from offset: Int) -> String {
+        """
         (() => {
-          const ref = \(r), want = \(t)[0], field = \(field ? "true" : "false");
-          let e = ref != null ? document.querySelector('[data-mieru-ref="' + ref + '"]') : null;
-          if (!e && want) {
-            const w = want.toLowerCase().trim();
-            const sel = field ? 'input:not([type=hidden]),textarea,select,[contenteditable=""],[contenteditable=true]'
-                              : 'a,button,input[type=submit],input[type=button],input[type=checkbox],input[type=radio],summary,label,[role=button],[role=link],[role=tab],[role=menuitem],[role=option]';
-            const name = x => ((x.getAttribute('aria-label') || '') + ' ' + ((x.labels && x.labels[0] && x.labels[0].innerText) || '') + ' ' +
-                               (x.placeholder || '') + ' ' + (x.innerText || x.value || '') + ' ' + (x.title || '') + ' ' + (x.name || '')).toLowerCase();
-            const all = [...document.querySelectorAll(sel)].filter(x => x.getBoundingClientRect().width > 0 && !x.closest('[aria-hidden="true"]'));
-            e = all.find(x => name(x).trim() === w) || all.find(x => name(x).includes(w));
+          \(common)
+          const vis = e => { const r = e.getBoundingClientRect(); if (r.width < 1 || r.height < 1) return false;
+            const s = getComputedStyle(e); return s.visibility !== 'hidden' && s.display !== 'none' && +s.opacity > 0.05; };
+          const sel = 'a[href],button,input:not([type=hidden]),textarea,select,summary,canvas,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=option],[role=switch],[role=slider],[aria-haspopup],[draggable=true],[onclick],[contenteditable=""],[contenteditable=true]';
+          const refs = window.__mieruRefs = [], els = []; let n = 0;
+          for (const e of all(sel)) {
+            if (e.disabled || !vis(e) || e.closest('[aria-hidden="true"]')) continue;
+            if (++n > 160) continue;
+            refs[n] = e;
+            const tag = e.tagName.toLowerCase(), role = e.getAttribute('role');
+            const type = tag === 'input' ? (e.type || 'text') : '';
+            let label = e.getAttribute('aria-label') || (e.labels && e.labels[0] && e.labels[0].innerText) || e.innerText ||
+                        e.placeholder || e.title || e.alt || e.name || '';
+            if (type === 'password') label += e.value ? ' [filled]' : '';
+            else if (type === 'checkbox' || type === 'radio') label += e.checked ? ' [checked]' : '';
+            else if (tag === 'input' && type !== 'submit' && type !== 'button') label += e.value ? ' = "' + String(e.value).slice(0, 60) + '"' : '';
+            if (tag === 'select') label += ' = "' + (e.selectedOptions[0] ? e.selectedOptions[0].text : '') + '" of ' + [...e.options].slice(0, 12).map(o => o.text.trim()).join(' | ');
+            label = String(label).trim().replace(/\\s+/g, ' ').slice(0, tag === 'select' ? 240 : 90);
+            const href = tag === 'a' ? ' -> ' + (e.getAttribute('href') || '').slice(0, 90) : '';
+            const b = box(e), at = tag === 'canvas' || e.draggable && tag !== 'a' || role === 'slider' || type === 'range'
+              ? ' at x ' + Math.round(b.x) + '–' + Math.round(b.x + b.w) + ', y ' + Math.round(b.y) + '–' + Math.round(b.y + b.h) : '';
+            els.push('[' + n + '] ' + (role || tag) + (type ? '(' + type + ')' : '') + ' "' + label + '"' + href + at);
           }
-          if (!e) return JSON.stringify({ ok: false });
-          e.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
-          window.__mieruTarget = e;
-          return JSON.stringify({ ok: true });
+          const text = roots.map(r => r.body ? r.body.innerText : [...r.children].map(c => c.innerText || '').join('\\n')).join('\\n')
+            .replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n');
+          return JSON.stringify({ title: document.title, url: location.href, text: text.slice(\(max(0, offset)), \(max(0, offset) + 7000)), from: \(max(0, offset)), length: text.length,
+            els, found: n, y: Math.round(scrollY), h: document.documentElement.scrollHeight, v: innerHeight });
         })()
         """
     }
 
-    /// Where the kept element is now (after any smooth scrolling), in page coordinates.
+    /// Finds the spot (by ref, by text, or by point), scrolls it into view and keeps it for the next step.
+    static func locate(_ s: BrowserPanel.Spot, field: Bool) -> String {
+        """
+        (() => {
+          \(common)
+          const ref = \(s.ref.map(String.init) ?? "null"), want = \(s.text.map(jsonString) ?? "null"), field = \(field);
+          window.__mieruPoint = null;
+          let e = ref != null ? (window.__mieruRefs || [])[ref] : null;
+          if (e && !e.isConnected) e = null;
+          if (!e && want) {
+            const w = want.toLowerCase().trim();
+            const sel = field ? 'input:not([type=hidden]),textarea,select,[contenteditable=""],[contenteditable=true]'
+                              : 'a,button,input[type=submit],input[type=button],input[type=checkbox],input[type=radio],summary,label,[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[aria-haspopup],[draggable=true],[onclick]';
+            const name = x => ((x.getAttribute('aria-label') || '') + ' ' + ((x.labels && x.labels[0] && x.labels[0].innerText) || '') + ' ' +
+                               (x.placeholder || '') + ' ' + (x.innerText || x.value || '') + ' ' + (x.title || '') + ' ' + (x.name || '')).toLowerCase();
+            const seen = x => x.getBoundingClientRect().width > 0 && !x.closest('[aria-hidden="true"]');
+            const found = all(sel).filter(seen);
+            e = found.find(x => name(x).trim() === w) || found.find(x => name(x).includes(w));
+            // Anything else that shows the text (a list item that opens on hover).
+            if (!e && !field) e = all('li,div,span,p,h1,h2,h3,h4,td,th,img').filter(seen).reverse().find(x => (x.innerText || x.alt || '').toLowerCase().trim() === w);
+          }
+          if (!e && ref == null && !want) {
+            const x = \(s.x ?? 0), y = \(s.y ?? 0);
+            e = document.elementFromPoint(x, y);
+            window.__mieruPoint = { x, y };
+          }
+          if (!e) return 'none';
+          if (!window.__mieruPoint) e.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+          window.__mieruTarget = e;
+          return 'ok';
+        })()
+        """
+    }
+
+    /// Where the kept spot is now, whether a click there reaches it, and what kind it is.
     static let target = """
-    (() => { const e = window.__mieruTarget; if (!e) return null; const b = e.getBoundingClientRect();
-      return JSON.stringify({ x: b.left + Math.min(b.width / 2, 24), y: b.top + b.height / 2 }); })()
+    (() => {
+      \(common)
+      const e = window.__mieruTarget; if (!e || !e.isConnected) return null;
+      const b = box(e), p = window.__mieruPoint || { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+      // The middle of a link broken over two lines may lie outside it.
+      const r = e.getClientRects(); if (!window.__mieruPoint && r.length > 1) { p.x += r[0].left + r[0].width / 2 - (e.getBoundingClientRect().left + b.w / 2); p.y += r[0].top + r[0].height / 2 - (e.getBoundingClientRect().top + b.h / 2); }
+      const t = document.elementFromPoint(p.x, p.y);
+      return JSON.stringify({ x: p.x, y: p.y, hit: !!window.__mieruPoint || !!t && (e.contains(t) || !!t.shadowRoot || t.tagName === 'IFRAME'),
+        list: e.tagName === 'SELECT' && !e.multiple, draggable: !!e.closest('[draggable=true]') });
+    })()
     """
 
     static let click = """
     (() => { const e = window.__mieruTarget; if (!e) return 'gone';
-      const b = e.getBoundingClientRect(), o = { bubbles: true, cancelable: true, view: window, clientX: b.left + b.width / 2, clientY: b.top + b.height / 2 };
+      const b = e.getBoundingClientRect(), o = { bubbles: true, cancelable: true, view: e.ownerDocument.defaultView, clientX: b.left + b.width / 2, clientY: b.top + b.height / 2 };
       for (const t of ['pointerover', 'mouseover', 'pointerdown', 'mousedown']) e.dispatchEvent(new MouseEvent(t, o));
       if (e.focus) e.focus();
       for (const t of ['pointerup', 'mouseup']) e.dispatchEvent(new MouseEvent(t, o));
       e.click(); return 'ok'; })()
     """
 
+    /// HTML drag and drop from the first kept element to the second.
+    /// Hover without a pointer: the page's :hover rules copied onto a class the element and its parents get.
+    static let hover = #"""
+    (() => {
+      const k = '__mieru_hover', e = window.__mieruTarget; if (!e) return 0;
+      const d = e.ownerDocument, V = d.defaultView, copy = l => { for (const r of [...l]) { if (r.selectorText && r.selectorText.includes(':hover')) out.push(r.cssText.replace(r.selectorText, r.selectorText.replace(/:hover/g, '.' + k)));
+        else if (r.media) { const n = out.length; copy(r.cssRules); if (out.length > n) out.push('@media ' + r.media.mediaText + '{' + out.splice(n).join('') + '}'); } } }, out = [];
+      if (!d.getElementById(k)) { for (const s of d.styleSheets) { try { copy(s.cssRules); } catch (x) {} } const t = d.createElement('style'); t.id = k; t.textContent = out.join('\n'); d.head.append(t); }
+      d.querySelectorAll('.' + k).forEach(x => x.classList.remove(k));
+      const ev = (n, t, b) => t.dispatchEvent(new (n[0] === 'p' ? V.PointerEvent : V.MouseEvent)(n, { bubbles: b, cancelable: true, view: V }));
+      ev('pointerover', e, true); ev('mouseover', e, true);
+      for (let x = e; x && x.classList; x = x.parentElement) { x.classList.add(k); ev('pointerenter', x, false); ev('mouseenter', x, false); }
+      ev('mousemove', e, true); return 1;
+    })()
+    """#
+
+    static let drop = """
+    (() => { const a = window.__mieruFrom.closest('[draggable=true]'), b = window.__mieruTarget, d = new DataTransfer();
+      const r = b.getBoundingClientRect();
+      const go = (e, t) => e.dispatchEvent(new DragEvent(t, { bubbles: true, cancelable: true, dataTransfer: d, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
+      go(a, 'dragstart'); go(b, 'dragenter'); go(b, 'dragover'); go(b, 'drop'); go(a, 'dragend'); return 'ok'; })()
+    """
+
     static func type(_ text: String, submit: Bool) -> String {
-        let t = (try? String(data: JSONSerialization.data(withJSONObject: [text]), encoding: .utf8)) ?? "[\"\"]"
-        return """
-        (() => { const e = window.__mieruTarget, text = \(t)[0]; if (!e) return 'gone';
+        """
+        (() => { const e = window.__mieruTarget, text = \(jsonString(text)); if (!e) return 'gone';
           e.focus();
           if (e.isContentEditable) { document.execCommand('selectAll'); document.execCommand('insertText', false, text); }
           else if (e.tagName === 'SELECT') {
             const o = [...e.options].find(o => o.text.trim().toLowerCase() === text.trim().toLowerCase() || o.value === text);
             if (!o) return 'no option'; e.value = o.value; e.dispatchEvent(new Event('change', { bubbles: true }));
           } else {
-            const proto = e.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+            const v = e.ownerDocument.defaultView, proto = e.tagName === 'TEXTAREA' ? v.HTMLTextAreaElement.prototype : v.HTMLInputElement.prototype;
             Object.getOwnPropertyDescriptor(proto, 'value').set.call(e, text);
             e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true }));
           }
@@ -454,7 +549,9 @@ enum AgentScripts {
         var out = "Page: \(s.str("title") ?? "")\nAddress: \(s.str("url") ?? "")\n"
         out += h > v ? "Scrolled to \(y) of \(max(h - v, 0)) px (browser_scroll for more).\n" : "The whole page fits on screen.\n"
         out += "\nInteractive elements (pass the number as ref):\n" + (els.isEmpty ? "(none)" : els.joined(separator: "\n"))
-        out += "\n\nText:\n" + (s.str("text") ?? "") + ((s["more"] as? Bool) == true ? "\n… (more below)" : "")
+        if let n = s.int("found"), n > els.count { out += "\n… \(n - els.count) more; reach them by their text." }
+        let text = s.str("text") ?? "", end = (s.int("from") ?? 0) + (text as NSString).length, all = s.int("length") ?? 0
+        out += "\n\nText:\n" + text + (end < all ? "\n… (characters \(s.int("from") ?? 0)–\(end) of \(all); continue with browser_read offset=\(end))" : "")
         return out
     }
 }

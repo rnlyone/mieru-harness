@@ -149,7 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let demo = ProcessInfo.processInfo.environment["MIERU_DEMO_PROMPT"], !demo.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.main.demoSend(demo) }
         }
-        updates.check(userInitiated: false)
+        if env["MIERU_BACKGROUND"] == nil { updates.check(userInitiated: false) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in Reporter.checkCrashes(in: self?.main.window) }
     }
 
@@ -314,10 +314,18 @@ if let i = CommandLine.arguments.firstIndex(of: "--backend-test") {
     runBackendTest(rest)
 }
 
+// `--deck-export <deck> <out.pdf|png|html|pptx>`: writes a deck in another format, for checks.
+if let i = CommandLine.arguments.firstIndex(of: "--deck-export"), CommandLine.arguments.indices.contains(i + 2) {
+    let file = URL(fileURLWithPath: CommandLine.arguments[i + 1]), out = URL(fileURLWithPath: CommandLine.arguments[i + 2])
+    _ = NSApplication.shared
+    guard case .success(let deck) = Deck.read(file) else { print("not a deck"); exit(1) }
+    DeckBridge.shared.write(kind: out.pathExtension, deck, file, slide: 0, to: out) { e in print(e ?? "ok"); exit(e == nil ? 0 : 1) }
+    RunLoop.main.run()
+}
 // `--viewer-page <file>`: writes the page the Browser tab would show for a local file
 // (a sheet, Markdown, media) and prints its path, for checking the viewer outside the app.
 if let i = CommandLine.arguments.firstIndex(of: "--viewer-page"), CommandLine.arguments.indices.contains(i + 1) {
-    print(LocalViewer.page(for: URL(fileURLWithPath: CommandLine.arguments[i + 1])).0.path)
+    print((try? LocalViewer.page(for: URL(fileURLWithPath: CommandLine.arguments[i + 1])).get().0.path) ?? "no page")
     exit(0)
 }
 

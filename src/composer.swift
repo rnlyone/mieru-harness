@@ -16,8 +16,33 @@ final class ComposerText: NSTextView {
     var suggestionKeys: ((UInt16) -> Bool)?
     /// Up in an empty box brings back the last message sent in this session.
     var recall: (() -> String?)?
+    /// Esc, where there is something to cancel (editing a sent message).
+    var onCancel: (() -> Void)?
+
+    func setUp() {
+        font = .systemFont(ofSize: 14)
+        textColor = Theme.ink
+        insertionPointColor = Theme.ink
+        drawsBackground = false
+        isRichText = false
+        allowsUndo = true
+        isAutomaticQuoteSubstitutionEnabled = false
+        isAutomaticDashSubstitutionEnabled = false
+        textContainerInset = NSSize(width: 4, height: 4)
+        isVerticallyResizable = true
+        autoresizingMask = [.width]
+        textContainer?.widthTracksTextView = true
+    }
+
+    /// The height its text needs, within limits.
+    func fittingHeight(max most: CGFloat) -> CGFloat {
+        guard let lm = layoutManager, let tc = textContainer else { return 24 }
+        lm.ensureLayout(for: tc)
+        return min(most, max(24, lm.usedRect(for: tc).height + 10))
+    }
 
     override func keyDown(with e: NSEvent) {
+        if e.keyCode == 53, !hasMarkedText(), let cancel = onCancel { cancel(); return }
         if !hasMarkedText(), let handle = suggestionKeys, [125, 126, 36, 48, 53].contains(e.keyCode), handle(e.keyCode) { return }
         if e.keyCode == 126, string.isEmpty, !hasMarkedText(), e.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
            let last = recall?(), !last.isEmpty {
@@ -38,10 +63,17 @@ final class ComposerText: NSTextView {
     override func paste(_ sender: Any?) {
         let pb = NSPasteboard.general
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty { onPasteFiles?(urls); return }
-        if let img = pb.data(forType: .png) ?? pb.data(forType: .tiff).flatMap({ NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }) {
+        // Any picture AppKit reads (PNG, TIFF, JPEG, HEIC, AVIF…), sent as PNG.
+        if onPasteImage != nil, let img = pb.data(forType: .png) ?? NSImage(pasteboard: pb)?.tiffRepresentation.flatMap({ NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }) {
             onPasteImage?(img); return
         }
         pasteAsPlainText(sender)
+    }
+    /// AppKit turns Paste off when the clipboard holds no text; pictures and files paste here too.
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)), onPasteImage != nil, isEditable,
+           NSImage.canInit(with: .general) || NSPasteboard.general.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) { return true }
+        return super.validateUserInterfaceItem(item)
     }
     override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         if let urls = pboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty { onPasteFiles?(urls); return true }
@@ -87,18 +119,7 @@ final class ComposerView: NSView {
         glass.translatesAutoresizingMaskIntoConstraints = false
         addSubview(glass)
 
-        text.font = .systemFont(ofSize: 14)
-        text.textColor = Theme.ink
-        text.insertionPointColor = Theme.ink
-        text.drawsBackground = false
-        text.isRichText = false
-        text.allowsUndo = true
-        text.isAutomaticQuoteSubstitutionEnabled = false
-        text.isAutomaticDashSubstitutionEnabled = false
-        text.textContainerInset = NSSize(width: 4, height: 4)
-        text.isVerticallyResizable = true
-        text.autoresizingMask = [.width]
-        text.textContainer?.widthTracksTextView = true
+        text.setUp()
         text.registerForDraggedTypes([.fileURL])
         text.setAccessibilityLabel("Message")
         text.onSend = { [weak self] in self?.sendOrStop() }
@@ -267,9 +288,7 @@ final class ComposerView: NSView {
 
     private func textChanged() {
         refreshSend()
-        let lm = text.layoutManager!, tc = text.textContainer!
-        lm.ensureLayout(for: tc)
-        textHeight.constant = min(200, max(24, lm.usedRect(for: tc).height + 10))
+        textHeight.constant = text.fittingHeight(max: 200)
         updateSuggestions()
     }
 

@@ -95,14 +95,37 @@ final class MainWindow: NSObject, NSWindowDelegate {
         if #available(macOS 11.0, *) { window.toolbarStyle = .unified }
         build()
         if window.frame.origin == .zero { window.center() }
+        keepOnScreen()
+    }
+
+    /// The window inside its screen and the panels inside the window: a frame saved on a
+    /// bigger display, or panels saved too wide, never leave the window off-screen.
+    private func keepOnScreen() {
+        if let v = (window.screen ?? NSScreen.main)?.visibleFrame, !window.styleMask.contains(.fullScreen), !v.contains(window.frame) {
+            var f = window.frame
+            f.size = NSSize(width: min(f.width, v.width), height: min(f.height, v.height))
+            f.origin = NSPoint(x: min(max(f.minX, v.minX), v.maxX - f.width), y: min(max(f.minY, v.minY), v.maxY - f.height))
+            window.setFrame(f, display: true)
+        }
+        backdrop.layoutSubtreeIfNeeded()
+        fitPanels()
     }
 
     // -- layout -------------------------------------------------------------------
 
     private var titleClicks: Any?
+    private var handleDrags: Any?
     /// A double-click on a blank part of the top bar does what it does in other apps: zooms
     /// the window, or minimizes it, as set in System Settings > Desktop & Dock.
     private func watchTitleDoubleClicks() {
+        // The toolbar lies over the top of the resize handles and would move the window
+        // instead: a press on a handle there goes to the handle.
+        handleDrags = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
+            guard let self = self, e.window === self.window,
+                  let h = [self.sideHandle, self.rightHandle].first(where: { !$0.isHidden && $0.bounds.contains($0.convert(e.locationInWindow, from: nil)) }) else { return e }
+            h.track(e)
+            return nil
+        }
         titleClicks = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] e in
             guard let self = self, e.clickCount == 2, e.window === self.window, let content = self.window.contentView,
                   !self.window.styleMask.contains(.fullScreen) else { return e }
@@ -210,12 +233,10 @@ final class MainWindow: NSObject, NSWindowDelegate {
         transcript.onAskSide = { [weak self] text in self?.openSideChat(asking: text) }
         transcript.onRetry = { [weak self] it in self?.rewind(it, then: .resend) }
         transcript.onRewind = { [weak self] it in self?.rewind(it, then: .intoBox) }
-        transcript.onEdit = { [weak self] it in
-            guard let self = self else { return }
-            prompt("Edit message", value: it.text, in: self.window) { [weak self] text in
-                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-                self?.rewind(it, then: .send(text))
-            }
+        transcript.onEdit = { [weak self] it, text in
+            guard let self = self, !self.composer.running else { NSSound.beep(); return false }
+            self.rewind(it, then: .send(text))
+            return true
         }
         transcript.onPinChapter = { [weak self] it in self?.pinChapter(it) }
         transcript.onOpenPath = { [weak self] p in self?.openPath(p) }
@@ -364,11 +385,11 @@ final class MainWindow: NSObject, NSWindowDelegate {
             main.leadingAnchor.constraint(equalTo: side.trailingAnchor, constant: e),
             main.trailingAnchor.constraint(equalTo: rightPanel.leadingAnchor, constant: -e),
             sideHandle.centerXAnchor.constraint(equalTo: side.trailingAnchor, constant: e / 2),
-            sideHandle.topAnchor.constraint(equalTo: side.topAnchor, constant: 12),
+            sideHandle.topAnchor.constraint(equalTo: side.topAnchor),
             sideHandle.bottomAnchor.constraint(equalTo: side.bottomAnchor, constant: -12),
             sideHandle.widthAnchor.constraint(equalToConstant: 10),
             rightHandle.centerXAnchor.constraint(equalTo: rightPanel.leadingAnchor, constant: -e / 2),
-            rightHandle.topAnchor.constraint(equalTo: rightPanel.topAnchor, constant: 12),
+            rightHandle.topAnchor.constraint(equalTo: rightPanel.topAnchor),
             rightHandle.bottomAnchor.constraint(equalTo: rightPanel.bottomAnchor, constant: -12),
             rightHandle.widthAnchor.constraint(equalToConstant: 10),
             main.bottomAnchor.constraint(equalTo: back.bottomAnchor, constant: -e),
@@ -486,6 +507,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
         }
         loadCatalogs()
         checkKey()
+        DeckBridge.shared.onComment = { [weak self] text in self?.send(text, []) }
+        DeckBridge.shared.onOpen = { [weak self] f in self?.right.show(.browser); self?.right.browser.openLocal(f) }
         // A new install gets ~/Documents/Mieru Workspace; an existing list is left alone.
         withWorkspace { _ in }
         if let last = UserDefaults.standard.string(forKey: "lastSession") { open(last) } else { newSession(in: nil) }
@@ -590,8 +613,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
         openedAt = CFAbsoluteTimeGetCurrent()
         trace("open \(id)")
         m.start()
-        // A spinner only when the history takes more than half a second.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self, weak m] in
+        // A spinner only when the history takes a moment.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self, weak m] in
             guard let self = self, let m = m, self.model === m, !m.loaded else { return }
             self.transcript.setLoading(true)
         }
@@ -852,7 +875,32 @@ final class MainWindow: NSObject, NSWindowDelegate {
         return model?.items().last(where: { $0.kind == .user })?.text
     }
 
-    private func send(_ text: String, _ attachments: [ComposerView.Attachment]) {
+    /// A message on its way: shown at once, until the session's own record of it arrives.
+    /// `cut`: it replaces the messages from this seq on (an edit).
+    private var pending: (session: String, item: Item, cut: Int?)?
+    private func showPending(_ text: String, _ blocks: [J], replacing cut: Int? = nil) {
+        guard let id = current() else { return }
+        var it = Item(id: "pending-" + UUID().uuidString, kind: .user, text: text)
+        it.live = true
+        it.time = Date().timeIntervalSince1970 * 1000
+        it.attachments = blocks
+        pending = (id, it, cut)
+        render()
+        transcript.scrollToEnd()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.refreshRunning() }
+    }
+    /// It could not be sent: back into the box, unless something else is there by now.
+    private func dropPending() {
+        guard let p = pending else { return }
+        pending = nil
+        if current() == p.session, composer.text.string.isEmpty {
+            composer.text.string = p.item.text
+            composer.text.didChangeText()
+        }
+        render()
+    }
+
+    private func send(_ text: String, _ attachments: [ComposerView.Attachment], kept: [J] = [], replacing cut: Int? = nil) {
         sentHistory[current() ?? ""] = text
         // A skill named anywhere in the message ("make this with /frontend-design"): the message
         // runs through the first one, and names any others, which the agent loads as well.
@@ -879,10 +927,17 @@ final class MainWindow: NSObject, NSWindowDelegate {
                 if let img = a.image { content.append(["type": "image", "mediaType": a.mediaType, "data": img.base64EncodedString(), "name": a.name]) }
                 else if let r = a.receipt { content.append(["type": "file", "receiptId": r]) }
             }
+            content += kept
+            if !self.composer.running || cut != nil {
+                self.showPending(text, content.filter { $0.str("type") != "text" }.map { var b = $0; b["block"] = b["type"]; return b }, replacing: cut)
+            }
             let req: J = ["requestId": UUID().uuidString.lowercased(), "sessionId": id, "mode": "queue", "content": content,
                           "clientTimeZone": TimeZone.current.identifier]
             self.api?.call("session/prompt", ["request": req]) { [weak self] r in
-                if case .failure(let e) = r {
+                switch r {
+                case .success(let v): if (v as? J)?.bool("queued") == true { self?.pending = nil; self?.render() }
+                case .failure(let e):
+                    self?.dropPending()
                     if e.isMissingKey { self?.askForKey() } else { showError(e.description, in: self?.window) }
                 }
             }
@@ -965,7 +1020,9 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private func renderSoon() {
         guard !renderScheduled else { return }
         renderScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in
+        // Long live text is drawn less often, and a scroll in progress comes first.
+        let wait = transcript.liveScrolling ? 0.3 : min(0.25, 0.04 + Double(model?.liveLength ?? 0) / 50_000)
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
             self?.renderScheduled = false
             self?.render()
         }
@@ -993,8 +1050,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
     }
 
     private var openedAt: CFAbsoluteTime = 0
-    static let turnPage = 10
-    /// How many of the latest turns the conversation draws; grows by a page on request.
+    static let turnPage = 3
+    /// How many of the latest turns the conversation draws; grows by a page as you scroll up.
     private var shownTurns = MainWindow.turnPage
     /// MIERU_TRACE=1 prints how long opening a session takes, for measuring.
     private func trace(_ what: String) {
@@ -1010,12 +1067,19 @@ final class MainWindow: NSObject, NSWindowDelegate {
         var items = m.items()
         if openedAt > 0 && m.loaded { trace(String(format: "items %.0f ms (%d)", (CFAbsoluteTimeGetCurrent() - t0) * 1000, items.count)) }
         if let id = currentId, let extra = notices[id] { items = merge(items, extra) }
+        if let p = pending, p.session == currentId {
+            if items.contains(where: { $0.kind == .user && $0.time >= p.item.time - 50 }) { pending = nil }
+            else {
+                if let c = p.cut { items.removeAll { $0.seq >= c } }
+                items.append(p.item)
+            }
+        }
         transcript.feedback = feedback.mapValues { $0.rating }
         if let id = currentId {
             transcript.chapterSeqs = Set(((projections?.get(id, "chapters") as? [J]) ?? []).compactMap { $0.int("seq") })
         }
         // Only the latest turns are drawn when a session opens; earlier ones come a page at a
-        // time from "Load earlier messages". Drawing every row of a long session took seconds.
+        // time while scrolling up. Drawing every row of a long session took seconds.
         let users = items.indices.filter { items[$0].kind == .user }
         var hidden = false
         if users.count > shownTurns {
@@ -1092,6 +1156,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         var it = Item(id: "n\(UUID().uuidString)", kind: error ? .error : .notice, text: text, seq: seq)
         it.time = Date().timeIntervalSince1970 * 1000
         notices[session, default: []].append(it)
+        if error, pending?.session == session { dropPending() }
         if session == currentId { render() }
         if error && APIError(code: "", message: text).isMissingKey && session == currentId { renderCards() }
     }
@@ -1105,7 +1170,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
             return
         }
         guard let id = currentId else { return }
-        let t = sessions?.title(id) ?? "Session"
+        // Its name has not arrived yet: say so, rather than "New Session".
+        let t = model?.loaded == false && projections?.get(id, "title") == nil ? "Loading…" : sessions?.title(id) ?? "Session"
         titleLabel.stringValue = t
         window.title = t
         let ws = workspaces?.workspace(of: id)
@@ -1158,6 +1224,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
         let waiting = id.map { !(approvals[$0] ?? []).isEmpty } ?? false
         if waiting { setStatus("Waiting for your approval", busy: false) }
         else if running || streaming { setStatus("Working…", busy: true) }
+        else if model?.loaded == false { setStatus("Loading conversation…", busy: true) }
+        else if let p = pending, p.session == id, p.item.time < Date().timeIntervalSince1970 * 1000 - 400 { setStatus("Starting the engine…", busy: true) }
         else { setStatus("", busy: false) }
     }
 
@@ -1943,10 +2011,16 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private func alignToWindowButtons() {
         guard headerClear != nil, sidebar.logoY != nil, let back = backdrop, let zoom = window.standardWindowButton(.zoomButton),
               let mini = window.standardWindowButton(.miniaturizeButton), zoom.superview != nil else { return }
+        // Full screen hides the buttons, and their frames say nothing: fixed places instead.
+        if window.styleMask.contains(.fullScreen) || sidebar.fullScreen {
+            headerY?.constant = 26
+            sidebar.logoY.constant = 26
+            return
+        }
         let z = zoom.convert(zoom.bounds, to: nil), m = mini.convert(mini.bounds, to: nil)
         let gap = max(6, z.minX - m.maxX)
         let fromTop = back.bounds.height - back.convert(z, from: nil).midY
-        if !window.styleMask.contains(.fullScreen) { headerClear.constant = z.maxX + gap - 4 }
+        headerClear.constant = z.maxX + gap - 4
         headerY?.constant = max(14, fromTop)
         // The logo beside the buttons, on their centre line.
         let close = window.standardWindowButton(.closeButton).map { $0.convert($0.bounds, to: nil) } ?? z
@@ -2063,6 +2137,9 @@ final class MainWindow: NSObject, NSWindowDelegate {
     @objc func showChat(_ sender: Any?) { tabs.selectedSegment = 0; switchView() }
     @objc func showTrajectory(_ sender: Any?) { tabs.selectedSegment = 1; switchView() }
 
+    /// The folder a session works in.
+    func folder(of session: String) -> String? { workspaces?.workspace(of: session)?.path }
+
     private func openPath(_ path: String) {
         var p = path
         let reveal = p.hasPrefix("reveal:")
@@ -2074,20 +2151,13 @@ final class MainWindow: NSObject, NSWindowDelegate {
         if reveal { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: abs)]); return }
         // Pictures open over the window, as in Claude.
         if ImageViewer.show(path: abs, in: window) { return }
-        // Video and audio play in a browser tab; spreadsheets open in its grid, with their styles.
+        // Inside the workspace: the side panel. Elsewhere, what the Browser shows opens in a tab
+        // there; only other kinds go to their own app.
         let ext = (abs as NSString).pathExtension.lowercased()
-        if RightPanel.mediaExtensions.contains(ext) || LocalViewer.sheets.contains(ext), FileManager.default.fileExists(atPath: abs) {
-            if !rightShown { toggleRight(nil) }
-            right.show(.browser)
-            right.browser.openLocal(URL(fileURLWithPath: abs))
-            return
-        }
-        // Inside the workspace: preview in the side panel. Elsewhere, what WebKit shows opens
-        // in a browser tab; only other kinds go to their own app.
         if let r = root, abs.hasPrefix(r + "/") {
             if !rightShown { toggleRight(nil) }
             right.preview(String(abs.dropFirst(r.count + 1)))
-        } else if LocalViewer.markdown.contains(ext) || ["pdf", "html", "htm", "png", "jpg", "jpeg", "gif", "webp", "svg", "txt", "json"].contains(ext) {
+        } else if FileManager.default.fileExists(atPath: abs), LocalViewer.inBrowser(abs) || LocalViewer.word.contains(ext) || ["pdf", "svg", "txt", "json"].contains(ext) {
             if !rightShown { toggleRight(nil) }
             right.show(.browser)
             right.browser.openLocal(URL(fileURLWithPath: abs))
@@ -2118,16 +2188,12 @@ final class MainWindow: NSObject, NSWindowDelegate {
         let paths = files.compactMap { $0.str("path") }.map { p -> String in
             p.hasPrefix("/") ? p : ((root ?? NSHomeDirectory()) as NSString).appendingPathComponent(p)
         }.filter { FileManager.default.fileExists(atPath: $0) }
+        if let deck = paths.first(where: { $0.lowercased().hasSuffix(".deck.json") }) { if !rightShown { toggleRight(nil) }; right.preview(deck); return }
         let rank = ["md", "pdf", "html", "htm", "xlsx", "csv", "docx", "pptx", "png", "jpg", "jpeg", "svg", "mp4", "mov"]
         guard let pick = paths.min(by: { (rank.firstIndex(of: ($0 as NSString).pathExtension.lowercased()) ?? 99) < (rank.firstIndex(of: ($1 as NSString).pathExtension.lowercased()) ?? 99) }) else { return }
-        let ext = (pick as NSString).pathExtension.lowercased()
-        if RightPanel.mediaExtensions.contains(ext) || LocalViewer.markdown.contains(ext) || LocalViewer.sheets.contains(ext) {
+        if LocalViewer.inBrowser(pick) || root.map({ pick.hasPrefix($0 + "/") }) == true {
             if !rightShown { toggleRight(nil) }
-            right.show(.browser)
-            right.browser.openLocal(URL(fileURLWithPath: pick))
-        } else if let r = root, pick.hasPrefix(r + "/") {
-            if !rightShown { toggleRight(nil) }
-            right.preview(String(pick.dropFirst(r.count + 1)))
+            right.preview(root.map { pick.hasPrefix($0 + "/") ? String(pick.dropFirst($0.count + 1)) : pick } ?? pick)
         }
     }
 
@@ -2177,6 +2243,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     }
     func windowDidExitFullScreen(_ notification: Notification) {
         if let tb = savedToolbar { window.toolbar = tb }
+        keepOnScreen()
         alignToWindowButtons()
     }
 }
@@ -2270,10 +2337,14 @@ extension MainWindow {
             switch r {
             case .failure(let e): showAlert("Can't rewind", e.message, in: self.window)
             case .success(let v):
-                let old = (v as? J)?.str("text") ?? ""
+                let content = (v as? J)?.objs("content") ?? []
+                let old = content.compactMap { $0.str("text") }.joined(separator: "\n")
+                // The message's own pictures and files go along again.
+                let kept = content.filter { $0["attachment"] != nil }
+                let cut = (v as? J)?.int("seq")
                 switch after {
-                case .resend: if !old.isEmpty { self.send(old, []) }
-                case .send(let t): self.send(t, [])
+                case .resend: self.send(old, [], kept: kept, replacing: cut)
+                case .send(let t): self.send(t, [], kept: kept, replacing: cut)
                 case .intoBox:
                     self.composer.text.string = old
                     self.composer.text.didChangeText()

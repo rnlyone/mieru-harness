@@ -506,7 +506,10 @@ final class UpdateController: NSObject {
             + (info.notes.map { $0.isEmpty ? "" : "\n\n" + $0 } ?? "")
         a.addButton(withTitle: "Download & Install")
         a.addButton(withTitle: "Later")
-        if a.runModal() == .alertFirstButtonReturn { startDownload(info, url) }
+        let done: (NSApplication.ModalResponse) -> Void = { [weak self] r in if r == .alertFirstButtonReturn { self?.startDownload(info, url) } }
+        // A sheet: an app-modal alert would hold up the running turns until it is answered.
+        if let w = NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }), w.attachedSheet == nil { a.beginSheetModal(for: w, completionHandler: done) }
+        else { done(a.runModal()) }
     }
 
     /// Shows one step: its text, the overall progress, and after a while how long it has run.

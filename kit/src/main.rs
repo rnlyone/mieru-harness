@@ -8,9 +8,13 @@
 //!   mieru-kit md-blocks            Markdown on stdin; JSON [{kind, html, open}] by top-level block,
 //!                                  the last one marked open while it may still be growing
 //!
+//!   mieru-kit pptx-deck <path> <dir>   a PowerPoint file as deck JSON, its pictures written to <dir>
+//!   mieru-kit deck-pptx <out>      deck JSON on stdin (picture paths absolute), written as PowerPoint
+//!
 //! Errors go to stderr with a non-zero exit, in words a person can act on.
 
 mod annotate;
+mod deck;
 
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -30,8 +34,10 @@ fn main() {
         Some("md") => stdin().map(|t| markdown(&t)),
         Some("md-blocks") => stdin().map(|t| md_blocks(&t)),
         Some("annotate") => args.get(1).ok_or("Which file?".to_string()).and_then(|p| stdin().and_then(|t| annotate::annotate(Path::new(p), &t))),
+        Some("pptx-deck") => args.get(1).zip(args.get(2)).ok_or("Which file, and which folder for its pictures?".to_string()).and_then(|(p, d)| deck::import(Path::new(p), Path::new(d))),
+        Some("deck-pptx") => args.get(1).ok_or("Where to?".to_string()).and_then(|p| stdin().and_then(|t| deck::export(&t, Path::new(p)))),
         Some("--version") => Ok(env!("CARGO_PKG_VERSION").to_string()),
-        _ => Err("usage: mieru-kit sheet-read|sheet-write|annotate <path> | md | md-blocks".into()),
+        _ => Err("usage: mieru-kit sheet-read|sheet-write|annotate <path> | pptx-deck <path> <dir> | deck-pptx <out> | md | md-blocks".into()),
     };
     match result {
         Ok(out) => {
