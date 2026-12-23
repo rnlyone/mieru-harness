@@ -852,6 +852,55 @@ func runWindowTest() -> Never {
         }
         check(worst < 1 && out < 1, "dragging the side panel keeps a \(Int(size.width)) wide window: it grew by \(worst), the panel left it by \(out); panel \(mw.rightPanel.frame.width)")
     }
+    // Paging up through a long session once shrank the chat column to 200 points for good.
+    let long = SessionModel(api: nil, sessionId: "long")
+    for i in 0..<60 {
+        let text = i % 2 == 0 ? "Question \(i): how does the parser handle nested input, and what should change?"
+            : "## Result\n\nThe parser walks the input **once**. See `parse()`.\n\n- Reads a token\n- Pops on close\n\n```swift\nlet depth = 0\n```\n\n| Case | Before | After |\n|---|---|---|\n| small | 12 ms | 3 ms |"
+        let content: [J] = [["type": "text", "text": text]]
+        let data: J = i % 2 == 0 ? ["id": "m\(i)", "source": ["kind": "user"], "content": content] : ["message": ["content": content] as J]
+        long.feed(["type": "event", "event": ["seq": i + 1, "type": i % 2 == 0 ? "user/message" : "assistant/message", "time": 1.0, "data": data] as J])
+    }
+    let pages = long.items()
+    var narrowed: [String] = []
+    for turns in stride(from: 3, through: 30, by: 3) {
+        mw.transcript.show(Array(pages.suffix(turns * 2)), hasMore: false, loadEarlier: nil)
+        mw.window.layoutIfNeeded()
+        until(0.1) { false }
+        var rows: [NSView] = [mw.transcript]
+        while let v = rows.first, !(v is RowView) { rows.removeFirst(); rows += v.subviews }
+        let column = rows.first?.frame.width ?? 0, wanted = min(780, mw.transcript.frame.width - 56)
+        if abs(column - wanted) > 1 { narrowed.append("\(turns) turns: \(Int(column)) of \(Int(wanted))") }
+    }
+    check(narrowed.isEmpty, "the chat column keeps its width as older messages load \(narrowed)")
+
+    // Rows far from the screen keep their height, not their contents.
+    let clip = mw.transcript.scroll.contentView, doc = mw.transcript.scroll.documentView!
+    var list: [RowView] = [], queue: [NSView] = [doc]
+    while !queue.isEmpty { let v = queue.removeFirst(); if let r = v as? RowView { list.append(r) } else { queue += v.subviews } }
+    func at(_ r: RowView) -> NSRect { r.convert(r.bounds, to: doc) }
+    list.sort { at($0).minY < at($1).minY }
+    func go(_ y: CGFloat) { clip.scroll(to: NSPoint(x: 0, y: y)); mw.transcript.scroll.reflectScrolledClipView(clip); until(0.05) { false } }
+    func blank() -> Int { list.filter { at($0).intersects(clip.bounds) && $0.subviews.isEmpty }.count }
+    mw.transcript.scrollToEnd(); until(0.1) { false }
+    let released = list.filter { $0.asleep }.count, tall = doc.frame.height
+    check(released > list.count / 2 && blank() == 0, "rows far from the screen are released \(released) of \(list.count)")
+    var empties = 0
+    for y in [-8, tall / 2, tall / 4, tall - clip.bounds.height] as [CGFloat] { go(y); empties += blank() }
+    check(empties == 0 && abs(doc.frame.height - tall) < 1, "a jump anywhere shows full rows, at the same length \(empties) \(Int(doc.frame.height - tall))")
+    let frame = mw.window.frame
+    mw.window.setFrame(NSRect(x: frame.minX, y: frame.minY, width: frame.width - 300, height: frame.height), display: false)
+    mw.window.layoutIfNeeded()
+    mw.transcript.scrollToEnd(); until(0.1) { false }
+    var jumps = 0, steps = 0
+    while clip.bounds.minY > 130, steps < 120, let ref = list.first(where: { !$0.asleep && at($0).minY >= clip.bounds.minY }) {
+        let was = at(ref).minY - clip.bounds.minY
+        go(clip.bounds.minY - 120)
+        if abs(at(ref).minY - clip.bounds.minY - was - 120) > 2 || blank() > 0 { jumps += 1 }
+        steps += 1
+    }
+    check(jumps == 0 && steps > 20, "scrolling up after a resize does not jump or blank \(jumps) of \(steps), column \(Int(list.last?.frame.width ?? 0))")
+    mw.window.setFrame(frame, display: false); mw.window.layoutIfNeeded()
     // Pictures: the arrows follow what the session made, not the folder; zoom and fit.
     let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("mieru-pictures-\(ProcessInfo.processInfo.processIdentifier)")
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

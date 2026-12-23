@@ -316,7 +316,7 @@ final class AgentOverlay: NSView {
         wantsLayer = true
         banner.material = .hudWindow
         banner.blendingMode = .withinWindow
-        banner.state = .active
+        banner.state = Theme.minimal ? .inactive : .active   // inactive draws flat
         banner.wantsLayer = true
         banner.layer?.cornerRadius = 13
         banner.translatesAutoresizingMaskIntoConstraints = false

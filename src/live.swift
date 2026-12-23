@@ -5,7 +5,8 @@
 
 import AppKit
 
-private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+// The Minimal style stops the loader and the sheen too; the running time still counts.
+private var reduceMotion: Bool { Theme.minimal || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
 /// The Mieru mark (arc, eye, dot) as shape layers, animated while something runs.
 final class MieruLoader: NSView {

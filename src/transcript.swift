@@ -61,6 +61,7 @@ final class TranscriptView: NSView {
         scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak self] _ in
             self?.fillAbove()
+            self?.queueTrim()
         }
         doc.translatesAutoresizingMaskIntoConstraints = false
         pin(scroll, in: self)
@@ -70,18 +71,13 @@ final class TranscriptView: NSView {
             doc.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
             stack.topAnchor.constraint(equalTo: doc.topAnchor, constant: 8),
             stack.centerXAnchor.constraint(equalTo: doc.centerXAnchor),
-            stack.widthAnchor.constraint(lessThanOrEqualToConstant: 780),
-            // Under the priority that holds the window's size (500): wide content is cut off
-            // at the column's edge, it never makes the window wider.
-            { let c = stack.widthAnchor.constraint(lessThanOrEqualTo: doc.widthAnchor, constant: -56); c.priority = NSLayoutConstraint.Priority(499); return c }(),
             cards.topAnchor.constraint(equalTo: stack.bottomAnchor, constant: 14),
             cards.centerXAnchor.constraint(equalTo: doc.centerXAnchor),
             cards.widthAnchor.constraint(equalTo: stack.widthAnchor),
             cards.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
         ])
-        let w = stack.widthAnchor.constraint(equalTo: doc.widthAnchor, constant: -56)
-        w.priority = NSLayoutConstraint.Priority(490)   // below the window's stay-put size
-        w.isActive = true
+        columnWidth.priority = NSLayoutConstraint.Priority(999)
+        columnWidth.isActive = true
         empty.orientation = .vertical
         empty.alignment = .centerX
         empty.spacing = 10
@@ -94,6 +90,54 @@ final class TranscriptView: NSView {
         ])
     }
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    // The column's width is worked out from the pane's, and only the column holds it: nothing
+    // ties it to the pane, so wide content is cut off and never widens the window. As a
+    // low-priority wish it lost to the sum of many rows' own, and the column fell to 200 points.
+    private lazy var columnWidth = stack.widthAnchor.constraint(equalToConstant: 780)
+    override func setFrameSize(_ s: NSSize) {
+        super.setFrameSize(s)
+        columnWidth.constant = min(780, max(240, s.width - 56))
+        queueTrim()
+    }
+
+    // A row more than two screens away gives up its contents and keeps only its height, and
+    // gets them back within one screen: a long conversation lays out and weighs like a short one.
+    private var trimQueued = false
+    private func queueTrim() {
+        guard !trimQueued else { return }
+        trimQueued = true
+        DispatchQueue.main.async { [weak self] in self?.trimQueued = false; self?.trim() }
+    }
+
+    private func trim() {
+        guard window != nil, !rows.isEmpty else { return }
+        layoutSubtreeIfNeeded()
+        let seen = scroll.contentView.bounds, h = seen.height
+        guard h > 0, stack.frame.width > 100 else { return }
+        let near = seen.insetBy(dx: 0, dy: -h), far = seen.insetBy(dx: 0, dy: -2 * h)
+        // VoiceOver reads the whole conversation, so nothing is taken from it.
+        let keepAll = NSWorkspace.shared.isVoiceOverEnabled
+        var wake: [RowView] = [], nap: [RowView] = []
+        var anchor: (row: RowView, y: CGFloat)?
+        for case let r as RowView in stack.arrangedSubviews {
+            let f = r.convert(r.bounds, to: doc)
+            if anchor == nil, f.maxY > seen.minY { anchor = (r, f.minY) }
+            if r.asleep { if keepAll || f.intersects(near) { wake.append(r) } }
+            else if !keepAll, !f.intersects(far), r.canNap { nap.append(r) }
+        }
+        guard !wake.isEmpty || !nap.isEmpty else { return }
+        let follow = isAtEnd, height = doc.frame.height
+        wake.forEach { $0.wake() }
+        nap.forEach { $0.nap() }
+        layoutSubtreeIfNeeded()
+        // A row made again at another width has another height: the reader stays put.
+        guard abs(doc.frame.height - height) > 0.5 else { return }
+        if follow { return scrollToEnd() }
+        guard let a = anchor else { return }
+        let dy = a.row.convert(a.row.bounds, to: doc).minY - a.y
+        if abs(dy) > 0.5 { scroll.contentView.scroll(to: NSPoint(x: 0, y: seen.minY + dy)); scroll.reflectScrolledClipView(scroll.contentView) }
+    }
 
     var isAtEnd: Bool {
         guard let d = scroll.documentView else { return true }
@@ -346,6 +390,7 @@ final class TranscriptView: NSView {
             let dy = r.frame.minY - old
             if dy > 1 { scroll.contentView.scroll(to: NSPoint(x: 0, y: scroll.contentView.bounds.minY + dy)); scroll.reflectScrolledClipView(scroll.contentView) }
         }
+        trim()   // rows just made above have their height now, and need no more than that
         fillAbove()
     }
 
@@ -414,6 +459,25 @@ final class RowView: NSView {
     private var textStack: NSStackView?
     private var textBlocks: [Markdown.Block] = []
 
+    /// Holds the row's height while its contents are gone.
+    private var held: NSLayoutConstraint?
+    var asleep: Bool { held != nil }
+    /// Not while it is being written, open, edited or has the selection.
+    var canNap: Bool {
+        !asleep && !item.live && !expanded && editing == nil
+            && !((window?.firstResponder as? NSView)?.isDescendant(of: self) ?? false)
+    }
+    func nap() {
+        let h = heightAnchor.constraint(equalToConstant: frame.height)
+        subviews.forEach { $0.removeFromSuperview() }
+        textStack = nil
+        textBlocks = []
+        childRows = [:]
+        h.isActive = true
+        held = h
+    }
+    func wake() { if asleep { rebuild() } }
+
     func update(_ it: Item) {
         let grows = it.live && (it.kind == .thought || it.kind == .text)
         var sig = "\(it.kind)|\(it.attachments.count)|\(grows ? 0 : it.text.count)|\(it.status)|\(it.output.count)|\(it.argsText.count)|\(it.messageId)|\(it.live)|\(owner?.feedback[it.messageId.replacingOccurrences(of: "!", with: "")] ?? "")|\(owner?.reported.contains(it.id) == true)|\(owner?.chapterSeqs.contains(it.seq) == true)"
@@ -437,6 +501,8 @@ final class RowView: NSView {
     }
 
     private func rebuild() {
+        held?.isActive = false
+        held = nil
         subviews.forEach { $0.removeFromSuperview() }
         switch item.kind {
         case .user: buildUser()

@@ -509,6 +509,11 @@ final class SettingsWindow: PagedWindow {
         let modeRow = choice("Appearance", ["System", "Light", "Dark"], modes.firstIndex(of: AppearanceMode.current) ?? 0) { i in
             AppearanceMode.current = modes[i]
         }
+        let styleRow = choice("Style", ["Glass", "Minimal"], Theme.minimal ? 1 : 0) { i in
+            UserDefaults.standard.set(i == 1 ? "minimal" : "glass", forKey: "uiStyle")
+            Theme.minimal = i == 1
+            NotificationCenter.default.post(name: Theme.styleChanged, object: nil)
+        }
         let styles = ["divider", "card"]
         let leftRow = choice("Sidebar", ["Divider", "Card"], MainWindow.sidebarCards ? 1 : 0) { i in
             UserDefaults.standard.set(styles[i], forKey: "sidebarStyle")
@@ -521,6 +526,7 @@ final class SettingsWindow: PagedWindow {
 
         setPage([heading("Appearance", "How Mieru looks."),
                  card([modeRow, selectable(plain("System follows the Mac: light by day, dark at night if you set it so in System Settings.", size: 11.5, color: Theme.inkSoft))]),
+                 card([styleRow, selectable(plain("Minimal keeps every button where it is and drops the blur, gradients, shadows and looping animations, for a lighter window.", size: 11.5, color: Theme.inkSoft))]),
                  card([leftRow, rightRow, selectable(plain("The sidebar is the list of folders and sessions on the left; the side panel holds files, the browser and previews on the right. Divider puts a panel flush against the conversation behind one thin line, which leaves the most room. Card floats it as a rounded card with a margin.", size: 11.5, color: Theme.inkSoft))]),
                  card([fontRow, selectable(plain("Lexend is a typeface made for easy reading. Code always stays in a monospaced font.", size: 11.5, color: Theme.inkSoft))])])
     }

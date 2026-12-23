@@ -2078,7 +2078,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         for c in moving { c.handle.isHidden = true }
         if right && !MainWindow.panelCards { rightRule.isHidden = false }
         backdrop.layoutSubtreeIfNeeded()
-        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let reduce = Theme.minimal || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = reduce ? 0 : 0.28
             ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)

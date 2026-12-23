@@ -517,7 +517,7 @@ final class PanelTabButton: NSView {
         let saved = NSAppearance.current
         NSAppearance.current = effectiveAppearance
         layer?.backgroundColor = isSelected ? Theme.tabSelected.cgColor : hovering ? Theme.rowHover.cgColor : NSColor.clear.cgColor
-        layer?.shadowOpacity = isSelected ? 1 : 0
+        layer?.shadowOpacity = isSelected && !Theme.minimal ? 1 : 0
         layer?.shadowColor = NSColor.black.withAlphaComponent(0.18).cgColor
         layer?.shadowRadius = 1.5
         layer?.shadowOffset = CGSize(width: 0, height: -0.5)

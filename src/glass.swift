@@ -37,11 +37,19 @@ enum Theme {
     static let tabTrack = color(rgb(0x14181F, 0.06), rgb(0x000000, 0.22))
     static let tabSelected = color(rgb(0xFFFFFF, 0.92), rgb(0xFFFFFF, 0.14))
     static var reduceTransparency: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
+
+    /// Settings ▸ Appearance ▸ Style. Minimal keeps the layout and draws it flat: no blur,
+    /// gradients, shadows or looping animations. MIERU_STYLE overrides it (checks, benchmarks).
+    static var minimal = (ProcessInfo.processInfo.environment["MIERU_STYLE"] ?? UserDefaults.standard.string(forKey: "uiStyle")) == "minimal"
+    static var flat: Bool { minimal || reduceTransparency }
+    static let panel = color(rgb(0xFFFFFF), rgb(0x1D222B))
+    static let styleChanged = Notification.Name("app.dsh.native.style")
 }
 
 /// A view whose layer colours follow light/dark and the transparency setting.
 class AdaptiveView: NSView {
     private var token: NSObjectProtocol?
+    private var styleToken: NSObjectProtocol?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -49,9 +57,13 @@ class AdaptiveView: NSView {
         token = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.refresh() }
+        styleToken = NotificationCenter.default.addObserver(forName: Theme.styleChanged, object: nil, queue: .main) { [weak self] _ in self?.refresh() }
     }
     required init?(coder: NSCoder) { fatalError("not used") }
-    deinit { token.map(NSWorkspace.shared.notificationCenter.removeObserver) }
+    deinit {
+        token.map(NSWorkspace.shared.notificationCenter.removeObserver)
+        styleToken.map(NotificationCenter.default.removeObserver)
+    }
 
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); refresh() }
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); refresh() }
@@ -107,25 +119,26 @@ final class SeaBackdrop: AdaptiveView {
         f(urls)
         return true
     }
-    private let blur = NSVisualEffectView()
-    private let tint = NSView()
+    private var glass: [NSView] = []   // blur and tint
     private let pools = (0..<3).map { _ in CAGradientLayer() }
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
+    private func addGlass() {
+        let blur = NSVisualEffectView(), tint = NSView()
         blur.material = .underWindowBackground
         blur.blendingMode = .behindWindow
         blur.state = .followsWindowActiveState
         tint.wantsLayer = true
-        for v in [blur, tint] { v.frame = bounds; v.autoresizingMask = [.width, .height]; addSubview(v) }
+        // Under everything else in the window: the tint first, then the blur below it.
+        for v in [tint, blur] { v.frame = bounds; v.autoresizingMask = [.width, .height]; addSubview(v, positioned: .below, relativeTo: nil) }
         for p in pools {
             p.type = .radial
             p.startPoint = CGPoint(x: 0.5, y: 0.5)
             p.endPoint = CGPoint(x: 1, y: 1)
             tint.layer?.addSublayer(p)
         }
+        glass = [blur, tint]
+        needsLayout = true
     }
-    required init?(coder: NSCoder) { fatalError("not used") }
 
     override func layout() {
         super.layout()
@@ -138,9 +151,13 @@ final class SeaBackdrop: AdaptiveView {
         CATransaction.commit()
     }
     override func applyColors() {
-        let solid = Theme.reduceTransparency
-        layer?.backgroundColor = solid ? Theme.solid.cgColor : nil
-        tint.isHidden = solid
+        layer?.backgroundColor = Theme.flat ? Theme.solid.cgColor : nil
+        if Theme.flat {
+            glass.forEach { $0.removeFromSuperview() }
+            glass = []
+            return
+        }
+        if glass.isEmpty { addGlass() }
         for (p, c) in zip(pools, Theme.sea) { p.colors = [c.cgColor, c.withAlphaComponent(0).cgColor] }
     }
 }
@@ -148,7 +165,7 @@ final class SeaBackdrop: AdaptiveView {
 /// One pane of glass: frost, translucent fill, a rim lit from the top left, and a soft shadow.
 final class GlassPanel: AdaptiveView {
     let content = NSView()
-    private let frost = NSVisualEffectView()
+    private var frost: NSVisualEffectView?
     private let fillView = NSView()
     private let rim = CAGradientLayer()
     private let rimMask = CAShapeLayer()
@@ -156,19 +173,15 @@ final class GlassPanel: AdaptiveView {
     private let cardRadius: CGFloat
     /// No card: the panel's content sits straight on the window, set apart by a divider
     /// line drawn by its owner (Settings ▸ General ▸ Side panel).
-    var plain = false { didSet { radius = plain ? 0 : cardRadius; for v in [frost, fillView, content] { v.layer?.cornerRadius = radius }; needsLayout = true; refresh() } }
+    var plain = false { didSet { radius = plain ? 0 : cardRadius; for v in [frost, fillView, content] { v?.layer?.cornerRadius = radius }; needsLayout = true; refresh() } }
 
     init(radius: CGFloat) {
         self.radius = radius
         self.cardRadius = radius
         super.init(frame: .zero)
-        frost.material = .popover
-        frost.blendingMode = .withinWindow
-        frost.state = .active
-        frost.wantsLayer = true
         fillView.wantsLayer = true
         content.wantsLayer = true
-        for v in [frost, fillView, content] {
+        for v in [fillView, content] {
             v.autoresizingMask = [.width, .height]
             v.layer?.cornerRadius = radius
             v.layer?.masksToBounds = true
@@ -186,26 +199,42 @@ final class GlassPanel: AdaptiveView {
 
     override func layout() {
         super.layout()
-        for v in [frost, fillView, content] { v.frame = bounds }
+        for v in [frost, fillView, content] { v?.frame = bounds }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if rim.superlayer == nil { layer?.addSublayer(rim) }
         rim.zPosition = 10
         rim.frame = bounds
         rimMask.path = CGPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerWidth: radius, cornerHeight: radius, transform: nil)
         layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
         CATransaction.commit()
     }
+    private func addFrost() {
+        let f = NSVisualEffectView(frame: bounds)
+        f.material = .popover
+        f.blendingMode = .withinWindow
+        f.state = .active
+        f.wantsLayer = true
+        f.autoresizingMask = [.width, .height]
+        f.layer?.cornerRadius = radius
+        f.layer?.masksToBounds = true
+        addSubview(f, positioned: .below, relativeTo: fillView)
+        frost = f
+    }
     override func applyColors() {
-        let solid = Theme.reduceTransparency
-        frost.isHidden = solid || plain
+        let flat = Theme.flat || plain
+        if flat { frost?.removeFromSuperview(); frost = nil; rim.removeFromSuperlayer() }
+        else {
+            if frost == nil { addFrost() }
+            if rim.superlayer == nil { layer?.addSublayer(rim) }
+        }
         fillView.isHidden = plain
-        rim.isHidden = plain
-        layer?.shadowOpacity = plain ? 0 : 0.16
+        layer?.shadowOpacity = flat ? 0 : 0.16
         guard !plain else { return }
-        fillView.layer?.backgroundColor = (solid ? Theme.solid : Theme.fill).cgColor
-        rim.colors = solid ? [Theme.hairline.cgColor, Theme.hairline.cgColor]
-                           : [Theme.rimLit.cgColor, Theme.rimDim.cgColor, Theme.rimLit.withAlphaComponent(0.35).cgColor]
+        fillView.layer?.backgroundColor = (Theme.minimal ? Theme.panel : Theme.flat ? Theme.solid : Theme.fill).cgColor
+        fillView.layer?.borderWidth = flat ? 1 : 0
+        fillView.layer?.borderColor = Theme.hairline.cgColor
+        guard !flat else { return }
+        rim.colors = [Theme.rimLit.cgColor, Theme.rimDim.cgColor, Theme.rimLit.withAlphaComponent(0.35).cgColor]
         layer?.shadowColor = NSColor.black.cgColor
         layer?.shadowRadius = 18
         layer?.shadowOffset = CGSize(width: 0, height: -6)

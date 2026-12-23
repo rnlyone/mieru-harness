@@ -327,6 +327,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--backend-test") {
 
 if let i = CommandLine.arguments.firstIndex(of: "--doc-test"), CommandLine.arguments.indices.contains(i + 1) { runDocTest(CommandLine.arguments[i + 1]) }
 if CommandLine.arguments.contains("--window-test") { runWindowTest() }
+if CommandLine.arguments.contains("--ui-bench") { runUIBench() }
 
 // `--deck-export <deck> <out.pdf|png|html|pptx>`: writes a deck in another format, for checks.
 if let i = CommandLine.arguments.firstIndex(of: "--deck-export"), CommandLine.arguments.indices.contains(i + 2) {
