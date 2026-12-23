@@ -206,8 +206,16 @@ final class SessionModel {
     private(set) var hasMore = false
     private(set) var cursor = 0
     private(set) var loaded = false
-    /// attemptId → blocks by index: (type, text, name, args)
-    private var live: [(id: String, blocks: [Int: (type: String, text: String, name: String, args: String)])] = []
+    /// A block still being streamed. A reference type so appending deltas does not copy the
+    /// whole accumulated string on every chunk.
+    private final class LiveBlock {
+        var type = "text"
+        var text = ""
+        var name = ""
+        var args = ""
+    }
+    /// attemptId → blocks by index.
+    private var live: [(id: String, blocks: [Int: LiveBlock])] = []
     var onChange: (() -> Void)?
     var onLive: (() -> Void)?
     var onFailure: ((APIError) -> Void)?
@@ -293,7 +301,13 @@ final class SessionModel {
     private func chunk(_ aid: String, _ c: J) {
         guard let i = live.firstIndex(where: { $0.id == aid }) else { return }
         let idx = c.int("index") ?? 0
-        var b = live[i].blocks[idx] ?? ("text", "", "", "")
+        let b: LiveBlock
+        if let existing = live[i].blocks[idx] {
+            b = existing
+        } else {
+            b = LiveBlock()
+            live[i].blocks[idx] = b
+        }
         switch c.str("type") {
         case "block-start": b.type = c.str("blockType") ?? "text"
         case "text-delta": b.text += c.str("text") ?? ""
@@ -311,7 +325,6 @@ final class SessionModel {
             }
         default: return
         }
-        live[i].blocks[idx] = b
     }
 
     var isStreaming: Bool { !live.isEmpty }

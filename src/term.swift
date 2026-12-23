@@ -58,6 +58,8 @@ final class TerminalView: NSView {
         if let a = alt { alt = adapt(a) }
         cols = c; rows = r
         y = max(0, min(r - 1, y - shift)); x = min(x, c - 1)
+        saved = (min(saved.0, c - 1), min(saved.1, r - 1))
+        savedMain = (min(savedMain.x, c - 1), min(savedMain.y, r - 1))
         top = 0; bottom = r - 1
         updateHeight()
         onResize?(c, r)
@@ -150,7 +152,7 @@ final class TerminalView: NSView {
 
     private func csi(_ final: Character) {
         let priv = params.hasPrefix("?")
-        let nums = params.trimmingCharacters(in: CharacterSet(charactersIn: "?>= ")).split(separator: ";", omittingEmptySubsequences: false).map { Int($0) ?? 0 }
+        let nums = params.trimmingCharacters(in: CharacterSet(charactersIn: "?>= ")).split(separator: ";", omittingEmptySubsequences: false).map { max(0, min(9999, Int($0) ?? 0)) }
         func p(_ i: Int, _ d: Int = 1) -> Int { i < nums.count && nums[i] != 0 ? nums[i] : d }
         wrapPending = false
         switch final {
@@ -172,12 +174,12 @@ final class TerminalView: NSView {
             let mode = nums.first ?? 0
             erase(row: y, from: mode == 0 ? x : 0, to: mode == 1 ? x + 1 : cols)
         case "X": erase(row: y, from: x, to: min(cols, x + p(0)))
-        case "L": if y >= top && y <= bottom { for _ in 0..<p(0) { screen.remove(at: bottom); screen.insert(blank(), at: y) } }
-        case "M": if y >= top && y <= bottom { for _ in 0..<p(0) { screen.remove(at: y); screen.insert(blank(), at: bottom) } }
-        case "@": for _ in 0..<p(0) { screen[y].insert(Cell(), at: x); screen[y].removeLast() }
-        case "P": for _ in 0..<p(0) { screen[y].remove(at: x); screen[y].append(Cell()) }
-        case "S": scrollUp(p(0))
-        case "T": scrollDown(p(0))
+        case "L": if y >= top && y <= bottom { for _ in 0..<min(p(0), rows) { screen.remove(at: bottom); screen.insert(blank(), at: y) } }
+        case "M": if y >= top && y <= bottom { for _ in 0..<min(p(0), rows) { screen.remove(at: y); screen.insert(blank(), at: bottom) } }
+        case "@": for _ in 0..<min(p(0), cols) { screen[y].insert(Cell(), at: x); screen[y].removeLast() }
+        case "P": for _ in 0..<min(p(0), cols) { screen[y].remove(at: x); screen[y].append(Cell()) }
+        case "S": scrollUp(min(p(0), rows))
+        case "T": scrollDown(min(p(0), rows))
         case "r": top = max(0, p(0) - 1); bottom = min(rows - 1, p(1, rows) - 1); if top >= bottom { top = 0; bottom = rows - 1 }; x = 0; y = top
         case "s": saved = (x, y)
         case "u": (x, y) = saved

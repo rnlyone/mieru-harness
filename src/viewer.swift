@@ -206,8 +206,10 @@ enum LocalViewer {
     /// follows as you type; ⌘S saves. While the agent writes the note (`live`), what has
     /// arrived is rendered and skeleton lines stand in for the rest.
     static func notePage(_ file: URL, _ text: String, live: Bool) -> String {
-        """
-        <!doctype html><html><head>\(base)<title>\(htmlEscape(file.lastPathComponent))</title>
+        // Only the page's own script runs: a note may carry HTML, and not all notes are the user's.
+        let nonce = UUID().uuidString
+        return """
+        <!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="script-src 'nonce-\(nonce)'">\(base)<title>\(htmlEscape(file.lastPathComponent))</title>
         <style>
         body{display:flex;flex-direction:column;height:100vh;overflow:hidden}
         .bar{display:flex;gap:8px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--head)}
@@ -240,7 +242,7 @@ enum LocalViewer {
         <div class="bar"><span class="name"></span><span class="note"></span>
         <button id="edit" title="Edit the Markdown beside the preview">Edit</button><button id="save" disabled title="Save (⌘S)">Save</button></div>
         <div class="main"><textarea id="src" spellcheck="false"></textarea><div class="doc" id="doc"></div></div>
-        <script>
+        <script nonce="\(nonce)">
         const path = \(jsonString(file.path));
         let text = \(jsonString(text)), live = \(live ? "true" : "false"), dirty = false, seq = 0, shown = 0;
         const $ = s => document.querySelector(s), doc = $('#doc'), src = $('#src');
@@ -263,11 +265,14 @@ enum LocalViewer {
         window.mieruStream = (html, done) => { live = !done; paint(html, !done); state(); };
         window.mieruLoad = (t, html) => { if (dirty) return; text = t; src.value = t; live = false; paint(html, false); state(); };
         window.mieruRendered = (id, html) => { if (id === seq) paint(html, false); };
-        window.mieruSaved = (ok, msg) => { if (ok) { dirty = false; } $('.note').textContent = ok ? 'Saved' : msg; $('#save').disabled = ok; };
+        // `text` is the file as the page last knew it: a save says so, and a file that has changed since is not written over unasked.
+        let sent = '', overwrite = false;
+        window.mieruSaved = (ok, msg) => { if (ok) { dirty = false; text = sent; overwrite = false; } $('.note').textContent = ok ? 'Saved' : msg; $('#save').disabled = ok; };
+        window.mieruConflict = () => { overwrite = true; $('.note').textContent = 'Changed on disk since you opened it. Save again to overwrite.'; };
         let timer;
         src.addEventListener('input', () => { dirty = true; state(); clearTimeout(timer); timer = setTimeout(() => post({op:'render', id: ++seq, text: src.value}), 180); });
         $('#edit').onclick = () => { document.body.classList.toggle('editing'); if (document.body.classList.contains('editing')) src.focus(); state(); };
-        $('#save').onclick = () => post({op:'save', path, text: src.value});
+        $('#save').onclick = () => { sent = src.value; post({op:'save', path, text: sent, base: overwrite ? null : text}); };
         document.addEventListener('keydown', e => { if ((e.metaKey||e.ctrlKey) && e.key === 's') { e.preventDefault(); if (dirty && !live) $('#save').click(); } });
         src.value = text;
         if (live) paint('', true); else paint(\(jsonString(live ? "" : Kit.markdown(text))), false);
@@ -313,6 +318,9 @@ final class NoteBridge: NSObject, WKScriptMessageHandler {
             }
         case "save":
             let p = m.str("path") ?? "", text = m.str("text") ?? ""
+            if let base = m.str("base"), let now = try? String(contentsOfFile: p, encoding: .utf8), now != base, now != text {
+                web.evaluateJavaScript("mieruConflict()"); break
+            }
             do {
                 try text.write(toFile: p, atomically: true, encoding: .utf8)
                 web.evaluateJavaScript("mieruSaved(true, \(jsonString(p)))")

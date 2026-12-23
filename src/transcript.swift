@@ -1268,6 +1268,11 @@ final class DeliverableCard: NSView {
         } catch { showError("Could not download \(src.lastPathComponent): \(error.localizedDescription)", in: window) }
     }
 
+    static func save(_ path: String, as url: URL) throws {
+        // Never removed first: `url` may be the file itself.
+        try Documents.replace(url) { try FileManager.default.copyItem(at: URL(fileURLWithPath: path).resolvingSymlinksInPath(), to: $0) }
+    }
+
     private func saveAs() {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = (path as NSString).lastPathComponent
@@ -1275,8 +1280,7 @@ final class DeliverableCard: NSView {
         let done: (NSApplication.ModalResponse) -> Void = { [weak self] r in
             guard r == .OK, let url = panel.url, let self = self else { return }
             do {
-                if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
-                try FileManager.default.copyItem(at: URL(fileURLWithPath: self.path), to: url)
+                try DeliverableCard.save(self.path, as: url)
             } catch { showError("Could not save: \(error.localizedDescription)", in: self.window) }
         }
         if let w = window { panel.beginSheetModal(for: w, completionHandler: done) } else { done(panel.runModal()) }

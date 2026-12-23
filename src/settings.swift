@@ -12,7 +12,10 @@ import AppKit
 enum AnteSettings {
     static var path: String { AnteEngine.home() + "/settings.json" }
     static func read() -> J { JSONFile.read(path) as? J ?? [:] }
+    /// Settings and the MCP token refresh both write: one read-change-write at a time.
+    private static let lock = NSRecursiveLock()
     static func update(_ change: (inout J) -> Void) {
+        lock.lock(); defer { lock.unlock() }
         var s = read()
         change(&s)
         JSONFile.write(path, s)

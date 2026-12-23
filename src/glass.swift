@@ -264,10 +264,24 @@ final class InkButton: NSButton {
     override var focusRingMaskBounds: NSRect { bounds }
 }
 
+private let symbolCacheLock = NSLock()
+private var symbolCache: [String: NSImage] = [:]
+
 func symbol(_ name: String, _ label: String, size: CGFloat = 13, weight: NSFont.Weight = .medium) -> NSImage {
     if #available(macOS 11.0, *), !SymbolFallback.forced {
+        let key = "\(name)|\(size)|\(weight.rawValue)|\(label)"
+        symbolCacheLock.lock()
+        if let cached = symbolCache[key] {
+            symbolCacheLock.unlock()
+            return cached
+        }
+        symbolCacheLock.unlock()
         let image = NSImage(systemSymbolName: name, accessibilityDescription: label) ?? NSImage()
-        return image.withSymbolConfiguration(.init(pointSize: size, weight: weight)) ?? image
+        let configured = image.withSymbolConfiguration(.init(pointSize: size, weight: weight)) ?? image
+        symbolCacheLock.lock()
+        symbolCache[key] = configured
+        symbolCacheLock.unlock()
+        return configured
     }
     return SymbolFallback.image(name, label: label, size: size)
 }

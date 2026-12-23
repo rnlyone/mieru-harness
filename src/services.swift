@@ -33,15 +33,20 @@ final class Services {
             guard let r = root(args) else { fail("No folder for this session."); return }
             let rel = args.str("path") ?? "."
             let dir = resolve(r, rel)
-            let fm = FileManager.default
-            guard let names = try? fm.contentsOfDirectory(atPath: dir) else { fail("The folder could not be read."); return }
-            let skip: Set<String> = [".DS_Store", ".git"]
-            let entries: [J] = names.filter { !skip.contains($0) }.map { n in
-                var isDir: ObjCBool = false
-                fm.fileExists(atPath: dir + "/" + n, isDirectory: &isDir)
-                return ["name": n, "type": isDir.boolValue ? "directory" : "file"]
+            DispatchQueue.global(qos: .userInitiated).async {
+                let fm = FileManager.default
+                guard let names = try? fm.contentsOfDirectory(atPath: dir) else {
+                    DispatchQueue.main.async { fail("The folder could not be read.") }
+                    return
+                }
+                let skip: Set<String> = [".DS_Store", ".git"]
+                let entries: [J] = names.filter { !skip.contains($0) }.map { n in
+                    var isDir: ObjCBool = false
+                    fm.fileExists(atPath: dir + "/" + n, isDirectory: &isDir)
+                    return ["name": n, "type": isDir.boolValue ? "directory" : "file"]
+                }
+                DispatchQueue.main.async { ok(["path": rel == "." ? "" : rel, "entries": entries] as J) }
             }
-            ok(["path": rel == "." ? "" : rel, "entries": entries] as J)
         case "workspaceFiles/readBytes":
             guard let r = root(args) else { fail("No folder for this session."); return }
             let p = resolve(r, args.str("path") ?? "")
@@ -117,7 +122,12 @@ final class Services {
             t.attach(s)
         case "job/list":
             let sid = req.str("sessionId") ?? ""
-            let tick = { [weak s] in s?.push(["type": "rows", "jobs": Jobs.list(session: sid)] as J) }
+            let tick = { [weak s] in
+                DispatchQueue.global(qos: .utility).async {
+                    let rows = Jobs.list(session: sid)
+                    s?.push(["type": "rows", "jobs": rows] as J)
+                }
+            }
             tick()
             timers[key] = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in tick() }
             s.onCancel = { [weak self] in self?.timers[key]?.invalidate(); self?.timers[key] = nil }

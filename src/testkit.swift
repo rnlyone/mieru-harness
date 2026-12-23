@@ -5,6 +5,7 @@
 
 import AppKit
 import PDFKit
+import WebKit
 
 func runBackendTest(_ args: [String]) -> Never {
     let folder = args.first ?? FileManager.default.currentDirectoryPath
@@ -314,6 +315,61 @@ private func runCompatTests(_ api: DSHAPI, session sid: String, hooks: TestHooks
             }
         }
     }
+    // The next two delete folders: only ever in a test's own Ante home.
+    if ProcessInfo.processInfo.environment["ANTE_HOME"] != nil {
+        step { next in
+            let fm = FileManager.default, keep = AnteEngine.home() + "/keep-me"
+            let bad = NSTemporaryDirectory() + "mieru-badskill-" + UUID().uuidString, own = AnteEngine.home() + "/skills/own-skill"
+            try? fm.createDirectory(atPath: bad, withIntermediateDirectories: true)
+            try? fm.createDirectory(atPath: own, withIntermediateDirectories: true)
+            try? "x".write(toFile: keep, atomically: true, encoding: .utf8)
+            try? "---\nname: ..\ndescription: bad\n---\n".write(toFile: bad + "/SKILL.md", atomically: true, encoding: .utf8)
+            try? "---\nname: own-skill\n---\n".write(toFile: own + "/SKILL.md", atomically: true, encoding: .utf8)
+            api.call("pluginManager/installBundle", ["spec": own, "options": ["requestId": "t3"] as J]) { _ in
+                check(fm.fileExists(atPath: own + "/SKILL.md"), "installing a skill from its own folder keeps it")
+                api.call("pluginManager/installBundle", ["spec": bad, "options": ["requestId": "t4"] as J]) { _ in
+                    check(fm.fileExists(atPath: keep), "a skill named \"..\" removes nothing outside the skills folder")
+                    try? fm.removeItem(atPath: own); try? fm.removeItem(atPath: bad)
+                    next()
+                }
+            }
+        }
+    }
+    step { next in
+        // A draft has no session yet: its "/" list is asked for by workspace.
+        let path = api.backend.cwd(of: sid) ?? NSTemporaryDirectory()
+        api.call("workspace/create", ["request": ["path": path]]) { r in
+        guard case .success(let v) = r, let wid = (v as? J)?.str("workspaceId") else { check(false, "workspace/create for a draft"); return next() }
+        let dir = path + "/.claude/skills/draft-skill"
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try? "---\nname: draft-skill\n---\n".write(toFile: dir + "/SKILL.md", atomically: true, encoding: .utf8)
+        // Skill folders are read again after 3 s.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) {
+            check(api.backend.commandList(wid).contains { $0.str("name") == "draft-skill" }, "a draft lists its workspace's skills")
+            try? FileManager.default.removeItem(atPath: path + "/.claude/skills/draft-skill")
+            next()
+        }
+        }
+    }
+    print("== stopped turns and terminal output")
+    step { next in
+        // Stop on a stuck turn and an Ante that quits both end it here; the cleanup must run.
+        let t = AnteTranslator()
+        var ended: String?
+        t.onTurnEnd = { ended = $0.str("kind") }
+        t.handle(["TurnStart": ["turn_id": "x"] as J] as J)
+        t.abandon("Stopped.", kind: "interrupted")
+        check(ended == "interrupted", "a turn ended without Ante still runs its cleanup, so Full Access ends with it")
+
+        let term = TerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        term.fit(to: term.frame.size)
+        term.feed("\u{1B}[-1L\u{1B}[-1S\u{1B}[-5;-5Hx\u{1B}[99999999S\u{1B}[9223372036854775807B\u{1B}[999@\u{1B}[999P")
+        term.feed("\u{1B}[999;999H\u{1B}7\u{1B}[?1049h")
+        term.fit(to: NSSize(width: 200, height: 100))
+        term.feed("\u{1B}8x\u{1B}[?1049lx\u{1B}[999L\u{1B}[999M")
+        check(true, "hostile terminal output does not crash")
+        next()
+    }
     print("== modes")
     step { next in
         api.call("agentPresets/list") { r in
@@ -491,8 +547,47 @@ func runDocTest(_ folder: String) -> Never {
         q.bind(api: nil, session: "one", projections: nil)
         for t in q.tabs.filter({ $0.kind == .preview }) { q.close(t.id) }
         check(names(q).isEmpty, "they close")
+        p.bind(api: nil, session: nil, projections: nil)
+        p.show(.browser); _ = p.browser
+        p.openDocument(URL(fileURLWithPath: folder + "/a.csv")); let typed = p.document; typed?.dirty = true
+        p.bind(api: nil, session: "fresh", projections: nil)
+        check(names(p) == ["a.csv"] && p.unsaved.count == 1, "a draft's documents go with its first message: \(names(p)), \(p.unsaved.count) unsaved")
+        typed?.dirty = false
         UserDefaults.standard.removeObject(forKey: "sessionPanels")
     }
+
+    print("== files")
+    let precious = dir.appendingPathComponent("precious.txt")
+    try? "precious".write(to: precious, atomically: true, encoding: .utf8)
+    try? DeliverableCard.save(precious.path, as: precious)
+    check((try? String(contentsOf: precious, encoding: .utf8)) == "precious", "Save As over the same file keeps it")
+
+    let md = dir.appendingPathComponent("note.md")
+    try? "# One\r\n\r\n<img src=x onerror=\"window.pwned = 1\">\r\n".write(to: md, atomically: true, encoding: .utf8)
+    if case .success(let (page, access)) = LocalViewer.page(for: md) {
+        let c = WKWebViewConfiguration()
+        c.userContentController.add(NoteBridge.shared, name: "mieruNote")
+        let w = WKWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 400), configuration: c)
+        window.contentView?.addSubview(w)
+        w.loadFileURL(page, allowingReadAccessTo: access)
+        func js(_ s: String) -> String { var out: String?; w.evaluateJavaScript("String(\(s))") { r, _ in out = r as? String ?? "" }; until(5) { out != nil }; return out ?? "" }
+        func disk() -> String { (try? String(contentsOf: md, encoding: .utf8)) ?? "" }
+        func type(_ t: String) { _ = js("(src.value = '\(t)', src.dispatchEvent(new Event('input')), $('#save').disabled = false, 1)") }
+        func save() { _ = js("($('#save').click(), 1)") }
+        until(10) { !w.isLoading }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        check(js("!!document.querySelector('#doc h1') && !window.pwned") == "true", "a note renders, and HTML in it runs no script")
+        type("mine")
+        try? "theirs".write(to: md, atomically: true, encoding: .utf8)
+        save()
+        until(5) { disk() != "theirs" || js("$('.note').textContent").contains("Changed") }
+        check(disk() == "theirs", "saving a note does not write over a newer change on disk")
+        save(); until(5) { disk() == "mine" }
+        check(disk() == "mine", "saving again does")
+        type("mine too"); save(); until(5) { disk() == "mine too" }
+        check(disk() == "mine too", "and the next save is a plain one")
+        w.removeFromSuperview()
+    } else { check(false, "note page") }
 
     print("== pdf")
     let pdf = dir.appendingPathComponent("made.pdf"), made = PDFDocument()

@@ -79,6 +79,8 @@ final class Backend {
     private var signInProvider = "antix"
     lazy var compat = Compat(self)
     private(set) var lastSkills: [J] = []
+    private var skillDirCache: [String: (at: Date, list: [J])] = [:]
+    private var lastDiskScan: CFTimeInterval = 0
     /// Approval for new sessions: Always Ask (strict), Auto Mode (auto), Always Allow (yolo).
     var defaultAccess: String {
         get { Access.normalize(mieruDefaults.string(forKey: "defaultAccess")) ?? Access.auto }
@@ -131,7 +133,7 @@ final class Backend {
         services.backend = self
         SessionHost.ensureFileRules()
         schedules = Schedules(backend: self)
-        scanDisk()
+        scanDisk(force: true)
         writeMCPConfig()
         _ = compat   // catalog.json before anything reads the catalog
         refreshSignIns()
@@ -183,7 +185,10 @@ final class Backend {
 
     var sessionsDir: String { AnteEngine.home() + "/sessions" }
 
-    func scanDisk() {
+    func scanDisk(force: Bool = false) {
+        let now = CFAbsoluteTimeGetCurrent()
+        if !force, now - lastDiskScan < 2 { return }
+        lastDiskScan = now
         var found: [String: J] = [:]
         for name in (try? FileManager.default.contentsOfDirectory(atPath: sessionsDir)) ?? [] where name.hasPrefix("ses_") {
             if let m = JSONFile.read(sessionsDir + "/" + name + "/meta.json") as? J { found[name] = m }
@@ -488,7 +493,13 @@ final class Backend {
         case "skills/list":
             ok(["skills": skills(for: req.str("sessionId"))] as J)
         case "fileReferences/list":
-            ok(services.fileReferences(root: cwd(of: args.str("agentId") ?? "") ?? NSHomeDirectory(), query: args.str("query") ?? ""))
+            let root = cwd(of: args.str("agentId") ?? "") ?? NSHomeDirectory()
+            let query = args.str("query") ?? ""
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard let self = self else { return }
+                let found = self.services.fileReferences(root: root, query: query)
+                DispatchQueue.main.async { ok(found) }
+            }
         case "sessionReferenceResolver/candidates":
             ok([] as [J])
         case "fileUploads/upload":
@@ -646,7 +657,7 @@ final class Backend {
 
     /// A session Ante saved under a new id (a fork): it joins the same workspace.
     func adopt(_ id: String, from parent: String, cwd: String) {
-        scanDisk()
+        scanDisk(force: true)
         let h = hosts[id] ?? SessionHost(backend: self, id: id, cwd: cwd, meta: disk[id] ?? [:])
         hosts[id] = h
         if let w = sessionWorkspace[parent] { sessionWorkspace[id] = w }
@@ -692,10 +703,10 @@ final class Backend {
 
     func modelCatalog() -> J {
         var groups: [J] = []
+        let overrides = AnteSettings.read().obj("model_effort") ?? [:]
         for p in AnteCatalog.providers {
             let id = p.str("id") ?? ""
             guard id == "deepseek" || providerConfigured(p) else { continue }
-            let overrides = AnteSettings.read().obj("model_effort") ?? [:]
             let models: [J] = p.objs("preferred_models").map { m in
                 let mid = m.str("id") ?? ""
                 var x: J = ["id": mid, "name": DeepSeekModels.names[mid] ?? mid, "description": m.str("description") ?? ""]
@@ -730,12 +741,25 @@ final class Backend {
         var names = Set(list.compactMap { $0.str("name") })
         // Skills on disk that no session has listed yet.
         var dirs = [AnteEngine.home() + "/skills", NSHomeDirectory() + "/.claude/skills", NSHomeDirectory() + "/.agents/skills"]
-        if let c = session.flatMap({ cwd(of: $0) }) { dirs += [c + "/.ante/skills", c + "/.claude/skills", c + "/.agents/skills"] }
+        if let c = scopePath(session) { dirs += [c + "/.ante/skills", c + "/.claude/skills", c + "/.agents/skills"] }
         for d in dirs {
-            for n in (try? FileManager.default.contentsOfDirectory(atPath: d)) ?? [] where !names.contains(n) {
-                guard let text = try? String(contentsOfFile: d + "/" + n + "/SKILL.md", encoding: .utf8) else { continue }
+            let cached: [J]
+            if let c = skillDirCache[d], Date().timeIntervalSince(c.at) < 3 {
+                cached = c.list
+            } else {
+                var found: [J] = []
+                for n in (try? FileManager.default.contentsOfDirectory(atPath: d)) ?? [] {
+                    guard let text = try? String(contentsOfFile: d + "/" + n + "/SKILL.md", encoding: .utf8) else { continue }
+                    found.append(["name": n, "description": Skills.frontMatter(text)["description"] ?? "", "scope": d])
+                }
+                skillDirCache[d] = (Date(), found)
+                cached = found
+            }
+            for s in cached {
+                let n = s.str("name") ?? ""
+                guard !names.contains(n) else { continue }
                 names.insert(n)
-                list.append(["name": n, "description": Skills.frontMatter(text)["description"] ?? "", "scope": d])
+                list.append(s)
             }
         }
         return list
@@ -1267,7 +1291,11 @@ final class SessionHost {
         }
         SessionHost.ensureFileRules()
         var extra: [String: String] = [:]
-        if let w = Sandbox.shell(sandbox, root: cwd, session: shellId) { extra["ANTE_BASH"] = w }
+        // Never start without the wrapper: commands would run with no sandbox at all.
+        guard let w = Sandbox.shell(sandbox, root: cwd, session: shellId) else {
+            throw APIError(code: "sandbox-unavailable", message: "Mieru could not set up the sandbox, so the session was not started.")
+        }
+        extra["ANTE_BASH"] = w
         try e.start(cwd: cwd, extra: extra)
         engine = e
         return e
@@ -1559,8 +1587,8 @@ final class SessionHost {
         let turn = translator.turnId
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
             guard let self = self, self.engine === e, self.translator.running, self.translator.turnId == turn else { return }
-            self.translator.abandon("Stopped.", kind: "interrupted")
             self.terminate()
+            self.translator.abandon("Stopped.", kind: "interrupted")
             if !self.id.isEmpty { self.backend.sessionChanged(self.id, running: false) }
         }
     }
@@ -1819,7 +1847,14 @@ final class SessionHost {
         sandbox = v
         set("permissions", ["currentValue": v] as J)
         guard engine != nil else { return }
-        Sandbox.shell(v, root: cwd, session: shellId)
+        if Sandbox.shell(v, root: cwd, session: shellId) == nil {
+            // The wrapper still holds the old sandbox: end the process rather than run under it.
+            terminate()
+            notice("Mieru could not change the sandbox, so the session was stopped.", error: true)
+            translator.abandon("Stopped.", kind: "interrupted")
+            if !id.isEmpty { backend.sessionChanged(id, running: false) }
+            return
+        }
         if ready { send(["UpdateSession": ["permission_mode": anteMode] as J]) }
         if running { send(["Steer": UserText.hidden("The user changed the sandbox to \(Sandbox.title(v)). It holds from the next command on: try again what it stopped.")]) }
     }

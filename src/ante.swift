@@ -34,6 +34,7 @@ enum ULID {
 enum Keys {
     private static var path: String { appSupportDir() + "/keys.json" }
     private static var cache: [String: String]?
+    private static let lock = NSLock()
 
     private static func load() -> [String: String] {
         if let c = cache { return c }
@@ -44,11 +45,13 @@ enum Keys {
 
     static func get(_ name: String) -> String? {
         if let v = ProcessInfo.processInfo.environment[name], !v.isEmpty { return v }
+        lock.lock(); defer { lock.unlock() }
         return load()[name]
     }
 
     static func set(_ name: String, _ value: String?) {
         guard !name.isEmpty else { return }
+        lock.lock(); defer { lock.unlock() }
         var all = load()
         if let v = value?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty { all[name] = v } else { all[name] = nil }
         cache = all
@@ -69,6 +72,7 @@ enum Keys {
         var out: [String: String] = [:]
         for name in AnteCatalog.keyNames { if let v = get(name) { out[name] = v } }
         // Tokens of MCP servers Mieru signed in to (McpAuth), filled into their headers by Ante.
+        lock.lock(); defer { lock.unlock() }
         for (k, v) in load() where k.hasPrefix("MIERU_MCP_") { out[k] = v }
         return out
     }
@@ -543,6 +547,8 @@ final class AnteTranslator {
         turnId = nil
         let reason: J = kind == "error" ? ["kind": "error", "error": ["message": message] as J] : ["kind": kind, "message": message]
         record("turn/end", ["reason": reason], now)
+        // The same cleanup as a turn Ante ended: Full Access for the turn, approvals, the queue.
+        onTurnEnd?(reason)
         onChange?()
     }
 }

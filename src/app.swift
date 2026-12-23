@@ -448,7 +448,10 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     // -- connection -----------------------------------------------------------------
 
+    private var lastStatus: (text: String, busy: Bool)?
     func setStatus(_ text: String, busy: Bool) {
+        if let last = lastStatus, last.text == text, last.busy == busy { return }
+        lastStatus = (text, busy)
         if api == nil {
             overlay.stringValue = text
             overlay.isHidden = text.isEmpty
@@ -466,6 +469,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     func attach(api: DSHAPI) {
         self.api = api
+        lastStatus = nil
         BrowserAddress.appOrigin = nil
         LinkField.onOpen = { [weak self] u in self?.openLink(u) ?? false }
         overlay.isHidden = true
@@ -587,6 +591,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
     // -- sessions -----------------------------------------------------------------
 
     private func current() -> String? { draft ? nil : currentId }
+    /// Whose "/" list this is: the session's, or in a draft that of the workspace it will start in.
+    private func commandScope() -> String { current() ?? draftWorkspace ?? "" }
 
     func open(_ id: String) {
         guard api != nil else { return }
@@ -912,7 +918,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         // A skill named anywhere in the message ("make this with /frontend-design"): the message
         // runs through the first one, and names any others, which the agent loads as well.
         if !text.hasPrefix("/"), !attachments.contains(where: { $0.image != nil }),
-           let skill = MainWindow.firstSkill(in: text, among: Set((current().flatMap { commands[$0] } ?? []).filter { $0["skill"] as? Bool == true }.compactMap { $0.str("name") })) {
+           let skill = MainWindow.firstSkill(in: text, among: Set((commands[commandScope()] ?? []).filter { $0["skill"] as? Bool == true }.compactMap { $0.str("name") })) {
             let notes = kept.filter { $0.str("type") == "context" }.map { "\n" + UserText.hidden($0.str("text") ?? "") }.joined()
             ensureSession { [weak self] _ in self?.runCommand("/\(skill) \(text)\(notes)", receipts: attachments.compactMap { $0.receipt }) }
             return
@@ -921,7 +927,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         if text.hasPrefix("/") {
             let name = String(text.dropFirst().split(separator: " ").first ?? "")
             let known = ["compact", "context", "export", "feedback", "goal", "permission", "plan", "rewind"]
-            if known.contains(name) || (current().flatMap { commands[$0] }?.contains { $0.str("name") == name } ?? false) {
+            if known.contains(name) || (commands[commandScope()]?.contains { $0.str("name") == name } ?? false) {
                 if name == "export" { exportSession(nil); return }
                 ensureSession { [weak self] _ in self?.runCommand(text, receipts: attachments.compactMap { $0.receipt }) }
                 return
@@ -1485,9 +1491,9 @@ final class MainWindow: NSObject, NSWindowDelegate {
         while menu.items.count > 1 { menu.removeItem(at: 1) }
         menu.addItem(ClosureMenuItem("Attach Files…", symbol: "paperclip") { [weak self] in self?.attachFiles(nil) })
         menu.addItem(.separator())
-        let list = current().flatMap { commands[$0] } ?? []
+        let list = commands[commandScope()] ?? []
         // Read again in the background, so a skill installed a moment ago is there next time.
-        if let id = current() { loadCommands(id) }
+        loadCommands(commandScope())
         let shown = list.isEmpty ? [["name": "compact", "description": "Compact older conversation history"], ["name": "plan", "description": "Enter or leave plan mode"],
                                     ["name": "goal", "description": "Set or view the goal"], ["name": "export", "description": "Download this session log"]] as [J] : list
         for c in shown {
@@ -1521,6 +1527,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     /// harness's catalog for this session, read again each time, so a skill installed a
     /// moment ago shows without a restart.
     private func loadCommands(_ id: String, then: (() -> Void)? = nil) {
+        guard api != nil else { return }
         var cmds: [J]?, skills: [J]?
         let group = DispatchGroup()
         group.enter()
@@ -1551,13 +1558,13 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private func suggest(_ token: String, _ start: Int, refresh: Bool, _ done: @escaping ([Suggestion]) -> Void) {
         let q = String(token.dropFirst()).lowercased()
         if token.hasPrefix("/") {
-            let list = current().flatMap { commands[$0] } ?? []
+            let id = commandScope(), list = commands[id] ?? []
             // Read again while "/" is being typed (at most every few seconds): show what is
             // known now, then the fresh list, which has any skill installed meanwhile.
-            if refresh, let id = current(), Date().timeIntervalSince(commandsReadAt[id] ?? .distantPast) > 3 {
+            if refresh, Date().timeIntervalSince(commandsReadAt[id] ?? .distantPast) > 3 {
                 commandsReadAt[id] = Date()
                 loadCommands(id) { [weak self] in
-                    guard let self = self, self.current() == id, !(self.commands[id] ?? []).isEmpty else { return }
+                    guard let self = self, self.commandScope() == id, !(self.commands[id] ?? []).isEmpty else { return }
                     self.suggest(token, start, refresh: false, done)
                 }
             }

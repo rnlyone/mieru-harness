@@ -361,9 +361,14 @@ final class RightPanel: NSView {
         lately = lately.filter { $0 != old && $0 != new } + [old]
         session = next
         let own = kept(new)
-        // A new session goes on with what was opened before its first message.
-        if own == nil, old.isEmpty, let b = browsers.removeValue(forKey: old) { browsers[new] = b; parked[old] = nil }
-        tabs = own?.tabs ?? kinds.map { tab($0) }
+        // A new session goes on with what was opened before its first message: the documents
+        // too, unsaved changes and all.
+        var carried: [Tab] = []
+        if own == nil, old.isEmpty {
+            if let b = browsers.removeValue(forKey: old) { browsers[new] = b }
+            carried = parked.removeValue(forKey: old)?.tabs.filter { $0.kind == .preview } ?? []
+        }
+        tabs = own?.tabs ?? kinds.map { tab($0) } + carried
         for (k, l) in parked where !lately.suffix(2).contains(k) {
             l.tabs.forEach { $0.rest() }
             if browsers[k]?.agentWorks == false { browsers[k] = nil }

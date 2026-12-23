@@ -109,7 +109,7 @@ final class ComposerView: NSView {
     struct Attachment { let name: String; let image: Data?; let mediaType: String; var receipt: String?; var uploading: Bool }
     private(set) var attachments: [Attachment] = []
 
-    var running = false { didSet { refreshSend() } }
+    var running = false { didSet { if oldValue != running { refreshSend() } } }
     /// The message, its attachments, and notes only the agent reads.
     var onSend: ((String, [Attachment], [String]) -> Void)?
     var onStop: (() -> Void)?
@@ -294,9 +294,15 @@ final class ComposerView: NSView {
         refreshSend()
     }
 
+    private var lastSendKey = ""
     private func refreshSend() {
-        let hasText = !text.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty || !quotes.isEmpty
+        let s = text.string
+        let hasText = (!s.isEmpty && s.rangeOfCharacter(from: CharacterSet.whitespacesAndNewlines.inverted) != nil)
+            || !attachments.isEmpty || !quotes.isEmpty
         let stop = running && !hasText
+        let key = "\(stop)|\(running)|\(hasText)"
+        guard key != lastSendKey else { return }
+        lastSendKey = key
         send.image = symbol(stop ? "stop.fill" : "arrow.up", stop ? "Stop" : "Send", size: stop ? 11 : 14, weight: .bold)
         send.toolTip = stop ? "Stop" : running ? "Queue this message" : "Send"
         send.setAccessibilityLabel(send.toolTip)
@@ -305,7 +311,8 @@ final class ComposerView: NSView {
 
     private func textChanged() {
         refreshSend()
-        textHeight.constant = text.fittingHeight(max: 200)
+        let height = text.fittingHeight(max: 200)
+        if abs(textHeight.constant - height) > 0.5 { textHeight.constant = height }
         updateSuggestions()
     }
 
@@ -365,8 +372,8 @@ final class ComposerView: NSView {
         guard cursor <= s.length else { return nil }
         var start = cursor
         while start > 0 {
-            let c = s.substring(with: NSRange(location: start - 1, length: 1))
-            if c == " " || c == "\n" || c == "\t" { break }
+            let c = s.character(at: start - 1)
+            if c == 32 || c == 10 || c == 9 || c == 13 { break }
             start -= 1
         }
         let token = s.substring(with: NSRange(location: start, length: cursor - start))
@@ -377,16 +384,34 @@ final class ComposerView: NSView {
         return nil
     }
 
+    private var suggestWork: DispatchWorkItem?
+    private var suggestGeneration = 0
+    private var lastSuggestionKey = ""
+
     private func updateSuggestions() {
+        suggestWork?.cancel()
+        suggestGeneration &+= 1
         guard let (token, start) = currentToken(), let suggest = suggest else { hideSuggestions(); return }
-        suggest(token, start) { [weak self] list in
-            guard let self = self, let now = self.currentToken(), now.0 == token else { return }
-            self.showSuggestions(list)
+        let generation = suggestGeneration
+        // File references walk the workspace; wait until the user pauses typing.
+        let delay: TimeInterval = token.hasPrefix("@") ? 0.12 : 0
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.suggestGeneration == generation, self.currentToken()?.0 == token else { return }
+            suggest(token, start) { [weak self] list in
+                guard let self = self, self.suggestGeneration == generation, self.currentToken()?.0 == token else { return }
+                self.showSuggestions(list)
+            }
         }
+        suggestWork = work
+        if delay > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work) } else { work.perform() }
     }
 
     private func showSuggestions(_ list: [Suggestion]) {
-        suggestions = Array(list.prefix(9))
+        let shown = Array(list.prefix(9))
+        let key = shown.map { "\($0.title)\u{1}\($0.detail)\u{1}\($0.insert)" }.joined(separator: "\u{2}")
+        if key == lastSuggestionKey, !suggestionCard.isHidden { return }
+        lastSuggestionKey = key
+        suggestions = shown
         selected = 0
         suggestionStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         guard !suggestions.isEmpty else { hideSuggestions(); return }
@@ -409,6 +434,8 @@ final class ComposerView: NSView {
     }
 
     private func hideSuggestions() {
+        suggestWork?.cancel()
+        lastSuggestionKey = ""
         suggestions = []
         suggestionCard.isHidden = true
     }

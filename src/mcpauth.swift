@@ -22,7 +22,9 @@ enum McpAuth {
 
     private static var statePath: String { appSupportDir() + "/mcp-auth.json" }
     private static func states() -> [String: J] { (JSONFile.read(statePath) as? [String: J]) ?? [:] }
+    private static let stateLock = NSLock()
     private static func saveState(_ name: String, _ v: J?) {
+        stateLock.lock(); defer { stateLock.unlock() }
         var all = states()
         all[name] = v
         JSONFile.write(statePath, all)
@@ -86,7 +88,10 @@ enum McpAuth {
         DispatchQueue.main.async { NSWorkspace.shared.open(q.url!) }
 
         // The browser comes back here; five minutes to sign in.
-        guard let path = loop.wait(timeout: 300, server: server) else { throw Failure(message: "The sign-in was not finished in the browser.") }
+        // A stray local request to the same port (another app, or a page probing loopback
+        // ports) must not take the one answer meant for the real redirect: only a request
+        // whose state matches is accepted; anything else is answered and ignored.
+        guard let path = loop.wait(timeout: 300, server: server, state: state) else { throw Failure(message: "The sign-in was not finished in the browser.") }
         let back = URLComponents(string: "http://127.0.0.1" + path)
         let get = { (n: String) in back?.queryItems?.first { $0.name == n }?.value }
         if let e = get("error") { throw Failure(message: "The server refused the sign-in: " + (get("error_description") ?? e)) }
@@ -277,7 +282,10 @@ final class Loopback {
 
     /// The path of the first request to /callback, after answering it with a page that
     /// says to go back to Mieru; nil after `timeout` seconds.
-    func wait(timeout: Double, server: String) -> String? {
+    /// The one request whose `state` matches `expected`: a stray local request (another
+    /// app, or a page guessing at loopback ports) is answered plainly and does not use up
+    /// the single answer this is waiting for.
+    func wait(timeout: Double, server: String, state expected: String) -> String? {
         let end = Date().addingTimeInterval(timeout)
         while Date() < end {
             var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
@@ -290,7 +298,8 @@ final class Loopback {
             let line = head.split(separator: "\r\n").first.map(String.init) ?? ""
             let parts = line.split(separator: " ")
             let path = parts.count > 1 ? String(parts[1]) : ""
-            let ok = path.hasPrefix("/callback")
+            let got = path.hasPrefix("/callback") ? URLComponents(string: "http://127.0.0.1" + path)?.queryItems?.first { $0.name == "state" }?.value : nil
+            let ok = got == expected
             let html = """
             <!doctype html><meta charset="utf-8"><title>Mieru</title>
             <body style="font:15px -apple-system,system-ui;display:flex;height:90vh;align-items:center;justify-content:center;color:#222">

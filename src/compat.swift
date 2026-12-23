@@ -656,10 +656,14 @@ final class Compat {
             var name = (dir as NSString).lastPathComponent
             if dir == root, let n = (try? String(contentsOfFile: dir + "/SKILL.md", encoding: .utf8)).flatMap({ Skills.frontMatter($0)["name"] }), !n.isEmpty { name = n }
             name = name.replacingOccurrences(of: "[^A-Za-z0-9._-]+", with: "-", options: .regularExpression)
-            let to = dest + "/" + name
-            try? fm.removeItem(atPath: to)
+            // The name comes from the skill itself: "." or ".." would name the folders above it.
+            guard !name.allSatisfy({ $0 == "." }) else { log("Skipped a skill whose name is not a folder name: \(name)"); continue }
+            let to = dest + "/" + name, tmp = NSTemporaryDirectory() + "mieru-skill-" + UUID().uuidString
             do {
-                try fm.copyItem(atPath: dir, toPath: to)
+                // Copied aside before the old one goes: the source may be that very folder.
+                try fm.copyItem(atPath: (dir as NSString).resolvingSymlinksInPath, toPath: tmp)
+                try? fm.removeItem(atPath: to)
+                try fm.moveItem(atPath: tmp, toPath: to)
                 try? fm.removeItem(atPath: to + "/.git")
                 log("Skill \(name) installed.")
             } catch { log("Could not copy \(name): \(error.localizedDescription)") }
