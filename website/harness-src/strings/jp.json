@@ -1,6 +1,6 @@
 {
   "title": "Mieru Harness for macOS",
-  "desc": "Mieru は Swift と Rust 製エンジンで作られた、AI コーディングエージェントのための Mac ネイティブアプリです。セッションは 0.03 秒で起動し、待機中のエンジンは約 19 MB。ひとつのユニバーサルアプリが macOS 10.15 Catalina 以降の Intel と Apple シリコンで動きます。",
+  "desc": "Mieru は Swift と Rust 製エンジンで作られた、AI コーディングエージェントのための Mac ネイティブアプリです。セッションは 0.03 秒で起動し、待機中のエンジンは約 19 MB。Apple シリコン版と Intel 版があり、macOS 10.15 Catalina 以降で動きます。",
   "nav_label": "ページ内の項目",
   "lang_label": "言語",
   "nav_features": "機能",
@@ -9,7 +9,7 @@
   "get": "ダウンロード",
   "hero_label": "01 / Mieru Harness",
   "h1": "どの Mac でも、軽く動く。",
-  "lede": "<strong>Mieru</strong> は Swift と Rust 製エンジンで作られた、AI コーディングエージェントのための Mac ネイティブアプリです。セッションは 0.03 秒で起動し、待機中のエンジンは約 19 MB。{dmg_mb} のダウンロードひとつで、macOS 10.15 Catalina 以降の Intel と Apple シリコンの両方で動きます。",
+  "lede": "<strong>Mieru</strong> は Swift と Rust 製エンジンで作られた、AI コーディングエージェントのための Mac ネイティブアプリです。セッションは 0.03 秒で起動し、待機中のエンジンは約 19 MB。Apple シリコン版のダウンロードは {dmg_mb}。Intel 版は別ファイルで、macOS 10.15 Catalina 以降に対応します。",
   "btn_install": "インストール方法",
   "note": "<b>ダウンロードは一度だけ。</b>次のバージョンからはアプリ内の Check for Updates で、SHA-256 と署名を確認したうえで更新されます。",
   "cap": "見える · mieru · to be seen",
@@ -78,7 +78,7 @@
     {
       "top": "アップデートと報告",
       "key": "↻",
-      "pre": "<b>A new Mieru is available</b>\n\nDownloading <b>███████████</b><i>░░░░</i>  75%\n<i>80 MB of {dmg_mb} · 14 s</i>\n                        <span class=\"k\"> Cancel </span>\n\n<i>Failed? </i><b>Report Bug</b><i> sends the log</i>",
+      "pre": "<b>A new Mieru is available</b>\n\nDownloading <b>███████████</b><i>░░░░</i>  75%\n<i>75% of {dmg_mb} · 14 s</i>\n                        <span class=\"k\"> Cancel </span>\n\n<i>Failed? </i><b>Report Bug</b><i> sends the log</i>",
       "h3": "アップデートと Report Bug",
       "p": "アップデートは各段階の進み具合が見え、いつでも中止できます。チャットで失敗が起きたら Report Bug ボタンで報告でき、会話の内容、ユーザー名、API キーは送られません。",
       "tags": "<span>SHA-256</span><span>codesign</span><span>クラッシュ報告</span>"
@@ -90,7 +90,7 @@
   "steps_data": [
     [
       "ディスクイメージをダウンロード",
-      "Apple シリコンと Intel 共通のファイルで、約 <span data-size>{dmg_mb}</span> です。"
+      "チップごとのファイルがあり、Apple シリコン版は約 {dmg_mb} です。"
     ],
     [
       "アプリケーションへドラッグ",
@@ -126,7 +126,8 @@
   "download": "Mieru {v} をダウンロード",
   "version": "バージョン {v}",
   "min": "macOS {m} 以降",
-  "universal": "ユニバーサル（Apple シリコンと Intel）",
+  "universal": "Apple シリコンと Intel",
+  "size_as": "Apple シリコン版 {s}",
   "released": "{d} 公開",
   "locale": "ja-JP",
   "copy": "コピー",
@@ -145,7 +146,7 @@
     ],
     [
       "Intel と Apple シリコン",
-      "ユニバーサルアプリ 1 つと {dmg_mb} のディスクイメージ 1 つで両方に対応し、Ante はそれぞれでネイティブに動きます。"
+      "Apple シリコン用は {dmg_mb} のディスクイメージ、Intel 用は別のファイルで、Ante はそれぞれでネイティブに動きます。"
     ],
     [
       "追加のインストールは不要",
@@ -186,7 +187,7 @@
   "ent_offer": [
     [
       "一括導入",
-      "Intel と Apple silicon 共通のユニバーサル DMG。MDM やスクリプトでそのまま配布できます。"
+      "Apple silicon 用と Intel 用の DMG。MDM やスクリプトでそのまま配布できます。"
     ],
     [
       "古いMac",
@@ -265,14 +266,14 @@
       "{disk_gain}",
       "792 MB",
       "{app_mb}",
-      "1.4.1 は 258 MB あり、初回起動時にさらに 534 MB のエンジンパッケージをダウンロードします。1.5 は追加のダウンロードがありません。"
+      "1.4.1 は 258 MB あり、初回起動時にさらに 534 MB のエンジンパッケージをダウンロードします。1.5 は追加のダウンロードがありません。数値は Apple シリコン版アプリです。"
     ],
     [
       "ダウンロード",
       "{dmg_gain}",
       "109 MB",
       "{dmg_mb}",
-      "Apple シリコンと Intel 共通のディスクイメージ 1 ファイル。"
+      "Apple シリコン版のディスクイメージです。Intel 版は別ファイルです。1.4.1 は両方共通の 1 ファイルでした。"
     ],
     [
       "コマンドを実行するターン",

@@ -1,6 +1,6 @@
 {
   "title": "Mieru Harness untuk macOS",
-  "desc": "Mieru adalah aplikasi Mac native untuk agen coding AI, dibuat dengan Swift dan engine yang ditulis dengan Rust. Sesi mulai dalam 0,03 detik, engine yang diam memakai sekitar 19 MB, dan satu aplikasi universal jalan di macOS 10.15 Catalina ke atas, Intel maupun Apple silicon.",
+  "desc": "Mieru adalah aplikasi Mac native untuk agen coding AI, dibuat dengan Swift dan engine yang ditulis dengan Rust. Sesi mulai dalam 0,03 detik, engine yang diam memakai sekitar 19 MB, dan tersedia unduhan untuk Apple silicon serta untuk Intel, mulai macOS 10.15 Catalina.",
   "nav_label": "Bagian halaman",
   "lang_label": "Bahasa",
   "nav_features": "Isi",
@@ -9,7 +9,7 @@
   "get": "Unduh",
   "hero_label": "01 / Mieru Harness",
   "h1": "Cukup ringan untuk Mac apa pun.",
-  "lede": "<strong>Mieru</strong> adalah aplikasi Mac native untuk agen coding AI, dibuat dengan Swift dan engine yang ditulis dengan Rust. Sesi mulai dalam 0,03 detik, engine yang diam memakai sekitar 19 MB, dan satu unduhan {dmg_mb} jalan di macOS 10.15 Catalina ke atas, di Intel maupun Apple silicon.",
+  "lede": "<strong>Mieru</strong> adalah aplikasi Mac native untuk agen coding AI, dibuat dengan Swift dan engine yang ditulis dengan Rust. Sesi mulai dalam 0,03 detik, engine yang diam memakai sekitar 19 MB, dan unduhan untuk Apple silicon hanya {dmg_mb}. Mac Intel punya berkas sendiri, mulai macOS 10.15 Catalina.",
   "btn_install": "Cara memasang",
   "note": "<b>Satu unduhan, lalu selesai.</b> Versi berikutnya dipasang dari dalam aplikasi lewat Check for Updates, lengkap dengan cek SHA-256 dan tanda tangan.",
   "cap": "見える · mieru · terlihat",
@@ -78,7 +78,7 @@
     {
       "top": "Update &amp; laporan",
       "key": "↻",
-      "pre": "<b>Mieru versi baru tersedia</b>\n\nMengunduh  <b>███████████</b><i>░░░░</i>  75%\n<i>80 MB dari {dmg_mb} · 14 dtk</i>\n                        <span class=\"k\"> Cancel </span>\n\n<i>Gagal? </i><b>Report Bug</b><i> mengirim lognya</i>",
+      "pre": "<b>Mieru versi baru tersedia</b>\n\nMengunduh  <b>███████████</b><i>░░░░</i>  75%\n<i>75% dari {dmg_mb} · 14 dtk</i>\n                        <span class=\"k\"> Cancel </span>\n\n<i>Gagal? </i><b>Report Bug</b><i> mengirim lognya</i>",
       "h3": "Update dan Report Bug",
       "p": "Progres tiap tahap terlihat dan bisa dibatalkan. Kegagalan di chat punya tombol Report Bug, tanpa isi percakapan, nama pengguna atau kunci API.",
       "tags": "<span>SHA-256</span><span>codesign</span><span>Crash report</span>"
@@ -90,7 +90,7 @@
   "steps_data": [
     [
       "Unduh DMG-nya",
-      "Satu berkas untuk Apple silicon dan Intel, sekitar <span data-size>{dmg_mb}</span>."
+      "Satu berkas untuk tiap chip: yang Apple silicon sekitar {dmg_mb}."
     ],
     [
       "Seret ke Applications",
@@ -126,7 +126,8 @@
   "download": "Unduh Mieru {v}",
   "version": "Versi {v}",
   "min": "macOS {m} atau lebih baru",
-  "universal": "Universal (Apple silicon dan Intel)",
+  "universal": "Apple silicon dan Intel",
+  "size_as": "{s} untuk Apple silicon",
   "released": "Dirilis {d}",
   "locale": "id-ID",
   "copy": "Salin",
@@ -145,7 +146,7 @@
     ],
     [
       "Intel dan Apple silicon",
-      "Satu aplikasi universal dan satu DMG {dmg_mb} untuk keduanya, dengan Ante berjalan native di masing-masing."
+      "DMG {dmg_mb} untuk Apple silicon dan DMG terpisah untuk Intel, dengan Ante berjalan native di masing-masing."
     ],
     [
       "Tidak ada yang perlu dipasang lagi",
@@ -186,7 +187,7 @@
   "ent_offer": [
     [
       "Pemasangan massal",
-      "Satu DMG universal untuk Intel dan Apple silicon, siap untuk MDM atau skrip."
+      "DMG untuk Apple silicon dan DMG untuk Intel, siap untuk MDM atau skrip."
     ],
     [
       "Mac lama",
@@ -265,14 +266,14 @@
       "{disk_gain}",
       "792 MB",
       "{app_mb}",
-      "1.4.1 berukuran 258 MB dan mengunduh 534 MB paket engine lagi saat pertama dibuka. 1.5 tidak mengunduh apa pun lagi."
+      "1.4.1 berukuran 258 MB dan mengunduh 534 MB paket engine lagi saat pertama dibuka. 1.5 tidak mengunduh apa pun lagi; angkanya untuk aplikasi Apple silicon."
     ],
     [
       "Unduhan",
       "{dmg_gain}",
       "109 MB",
       "{dmg_mb}",
-      "Disk image, satu berkas untuk Apple silicon dan Intel."
+      "Disk image Apple silicon; Intel punya berkas sendiri. 1.4.1 memakai satu berkas untuk keduanya."
     ],
     [
       "Giliran yang menjalankan perintah",

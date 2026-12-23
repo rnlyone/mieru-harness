@@ -11,7 +11,7 @@ from datetime import datetime
 
 SRC = pathlib.Path(__file__).resolve().parent
 OUT = SRC.parent / "harness"
-ASSET_V = "12"
+ASSET_V = "13"
 LANGS = {
     "en": {"prefix": "", "html": "en", "label": "EN"},
     "id": {"prefix": "/id", "html": "id", "label": "ID"},
@@ -170,7 +170,7 @@ MAIN = """
       <div class="lead">
         <h2 id="t-older" data-in>{{old_h2}}</h2>
         <p data-in style="--d:1">{{old_p}}</p>
-        <p class="meta mono" data-in style="--d:2">{{min_text}} · {{universal}} · {{size}}</p>
+        <p class="meta mono" data-in style="--d:2">{{min_text}} · {{universal}} · {{size_as}}</p>
       </div>
       <dl>
 {{olds}}
@@ -207,7 +207,7 @@ MAIN = """
         <dl class="facts mono">
           <dt>{{f_system}}</dt><dd data-min>{{min_text}}</dd>
           <dt>{{f_size}}</dt><dd data-size>{{size}}</dd>
-          <dt>{{f_arch}}</dt><dd data-arch>Universal</dd>
+          <dt>{{f_arch}}</dt><dd data-arch>{{arch}}</dd>
         </dl>
         <div>
           <p class="mono label">SHA-256</p>
@@ -351,7 +351,7 @@ METRIC = """      <figure class="metric" data-in style="--d:{{d}}">
 # Measured numbers behind the performance charts (1.4.1, 1.5), in the order of pf_data.
 # Bars are drawn to scale; the larger value of each pair fills the track.
 PERF = [(1.303, 0.025), (167, 19), (792, None), (108.58, None), (335, 240), (86.7, 38.8)]
-APP_MB = 70
+APP_MB = 39   # installed size, Apple silicon
 
 
 def pretty(v):
@@ -428,7 +428,10 @@ def build(lang):
         "rel_date": s["released"].replace("{d}", date(latest["date"], lang)),
         "dl_text": s["download"].replace("{v}", pretty(latest["version"])),
         "min_text": s["min"].replace("{m}", "10.15"),
-        "meta": " · ".join([s["min"].replace("{m}", "10.15"), s["universal"], mb(size)]),
+        "size_as": s["size_as"].replace("{s}", mb(size)),
+        "meta": " · ".join([s["min"].replace("{m}", "10.15"), s["universal"], s["size_as"].replace("{s}", mb(size))]),
+        # Each chip has its own disk image; "size" and "dmg" are the Apple silicon one.
+        "arch": f'Apple silicon · <a href="{latest["x64"]}">Intel</a>' if latest.get("x64") else "Universal",
         "donate_url": f"{p}/donate/", "og_locale": {"en": "en_US", "id": "id_ID", "jp": "ja_JP"}[lang],
         "rel_h3": s["rel_h3"].replace("{v}", pretty(latest["version"])),
         "rel_notes": "".join(f"<li>{html.escape(n)}</li>" for n in latest["notes"][lang]),
@@ -503,7 +506,8 @@ def build(lang):
                 if r.get("dmg"):
                     get = (f'<a class="btn{" primary" if r is latest else ""} mono" href="{r["dmg"]}">{DOWN}'
                            f'<span>{s["r_dl"]}</span></a>'
-                           f'<p class="mono">{mb(r["size"])} · Universal</p>'
+                           f'<p class="mono">{mb(r["size"])} · {"Apple silicon" if r.get("x64") else "Universal"}</p>'
+                           + (f'<p class="mono"><a href="{r["x64"]}">Intel</a></p>' if r.get("x64") else "") +
                            f'<p class="mono sha-line" title="{r["sha256"]}">SHA-256 {r["sha256"][:16]}…</p>')
                 else:
                     get = f'<p class="mono gone">{s["r_gone"]}</p>'

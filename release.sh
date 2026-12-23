@@ -14,7 +14,7 @@ SITE="https://update.harness.mieru.or.id"
 PUBLIC="website/public"
 plist() { /usr/libexec/PlistBuddy -c "Print :$1" Info.plist; }
 VERSION="$(plist CFBundleShortVersionString)"
-DMG="Mieru-${VERSION}-macos.dmg"
+DMG="Mieru-${VERSION}-macos-arm64.dmg"
 
 # A published version must never change: its checksum is already out there.
 if [ -e "$PUBLIC/downloads/$DMG" ] && [ "${FORCE:-}" != 1 ]; then
@@ -28,8 +28,9 @@ APP="${APP:-build/release/Mieru.app}" ./create-dmg.sh
 
 mkdir -p "$PUBLIC/downloads"
 ARGS=()
-for KEY in universal arm64 x64; do
-    F="Mieru-${VERSION}-macos.dmg"; [ "$KEY" != universal ] && F="Mieru-${VERSION}-macos-$KEY.dmg"
+# One image per chip. The universal one is built but not published (since 1.5.0 Preview 0.7).
+for KEY in arm64 x64; do
+    F="Mieru-${VERSION}-macos-$KEY.dmg"
     [ -f "$F" ] || continue
     cp "$F" "$PUBLIC/downloads/$F"
     ARGS+=("macos-$KEY" "$SITE/downloads/$F" "$(shasum -a 256 "$F" | cut -d' ' -f1)" "$(stat -f %z "$F")")

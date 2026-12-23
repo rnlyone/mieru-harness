@@ -1,10 +1,47 @@
 [
   {
+    "version": "1.5.0-preview.0.7",
+    "date": "2026-12-23T10:55:44Z",
+    "size": 19592186,
+    "sha256": "bce43b7f6ae9b11777fc3a6488c85a34ad4a97c919e766e7ab912955d70ad7dc",
+    "dmg": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.7-macos-arm64.dmg",
+    "x64": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.7-macos-x64.dmg",
+    "notes": {
+      "en": [
+        "Long chats are much lighter: only the messages near the screen are drawn. In a 30-message-pair test chat, loading earlier messages went from 2 seconds to 0.1, and memory from 139 MB to 89 MB.",
+        "New: a Minimal style (Settings, Appearance) with every button where it is and no blur, gradients, shadows or looping animations. Glass stays the default.",
+        "Typing, streaming replies, file lists and menus do less work.",
+        "Fixed: the chat column shrinking to a narrow strip after earlier messages loaded.",
+        "Fixed, data loss: a skill named '..' could delete Mieru's data, Save As onto the same file deleted it, documents opened before the first message were dropped, and saving a Markdown note wrote over newer changes.",
+        "Security: temporary Full Access now ends when a turn is stopped by force, a session never starts without its sandbox, scripts in Markdown notes no longer run, terminal output can no longer crash the app, and MCP sign-in ignores requests that are not its own.",
+        "Fixed: skills missing from the / menu of a new session."
+      ],
+      "id": [
+        "Chat panjang jauh lebih ringan: hanya pesan di dekat layar yang digambar. Pada chat uji 30 tanya jawab, memuat pesan lama turun dari 2 detik ke 0,1 detik, dan memori dari 139 MB ke 89 MB.",
+        "Baru: gaya Minimal (Settings, Appearance), semua tombol tetap di tempatnya tanpa blur, gradasi, bayangan atau animasi berulang. Glass tetap bawaan.",
+        "Mengetik, balasan yang sedang mengalir, daftar file dan menu kini bekerja lebih sedikit.",
+        "Diperbaiki: kolom chat menyusut menjadi sempit setelah pesan lama dimuat.",
+        "Diperbaiki, kehilangan data: skill bernama '..' bisa menghapus data Mieru, Save As ke file yang sama menghapusnya, dokumen yang dibuka sebelum pesan pertama hilang, dan menyimpan catatan Markdown menimpa perubahan yang lebih baru.",
+        "Keamanan: Full Access sementara kini berakhir saat turn dihentikan paksa, sesi tidak pernah berjalan tanpa sandbox, skrip di catatan Markdown tidak lagi dijalankan, output terminal tidak bisa menjatuhkan aplikasi, dan sign-in MCP mengabaikan permintaan yang bukan miliknya.",
+        "Diperbaiki: skill tidak muncul di menu / pada sesi baru."
+      ],
+      "jp": [
+        "長いチャットが大幅に軽くなりました。画面の近くにあるメッセージだけを描画します。30往復のテストチャットでは、以前のメッセージの読み込みが2秒から0.1秒に、メモリが139 MBから89 MBになりました。",
+        "新機能: Minimal スタイル（Settings の Appearance）。ボタンの位置はそのままで、ぼかし、グラデーション、影、繰り返しアニメーションがありません。初期設定は Glass のままです。",
+        "入力中、応答のストリーミング中、ファイル一覧やメニューの処理を軽くしました。",
+        "修正: 以前のメッセージを読み込むとチャット欄が細くなる問題。",
+        "修正（データ消失）: 「..」という名前のスキルで Mieru のデータが削除される問題、同じファイルへの「別名で保存」でファイルが消える問題、最初のメッセージの前に開いた書類が閉じられる問題、Markdown メモの保存で新しい変更が上書きされる問題。",
+        "セキュリティ: ターンを強制停止すると一時的な Full Access も終了します。サンドボックスなしではセッションを開始しません。Markdown メモ内のスクリプトは実行されません。ターミナル出力でアプリが落ちなくなりました。MCP サインインは自分宛てでないリクエストを無視します。",
+        "修正: 新しいセッションの / メニューにスキルが表示されない問題。"
+      ]
+    }
+  },
+  {
     "version": "1.5.0-preview.0.6",
     "date": "2026-12-23T06:10:40Z",
-    "size": 42087377,
-    "sha256": "a221a4db6746c3a0e984b65ab52be8689d8bfbc8846b2aa08ab7bc5b253cb9fe",
-    "dmg": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.6-macos.dmg",
+    "size": 19538075,
+    "sha256": "d7230721bc606d472e0800634420ef9f3e7ada22af0e029634ad2c5f9fd11076",
+    "dmg": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.6-macos-arm64.dmg",
     "notes": {
       "en": [
         "Spreadsheets are now a full editor: formulas that recalculate, number formats, borders, merged cells, rows and columns, sort, filter, freeze, charts, several sheets, find and replace, and export to Excel, CSV or PDF.",
@@ -36,14 +73,15 @@
         "長い文書がより速く開きます。まず画面に見える部分だけを読み込んで描画します。",
         "修正：同じ項目が二重に記録されるとアプリが終了する問題、多くのファイルを添付するとウインドウが伸びる問題、Full Access が初回に反映されない問題、ローカルページからローカル文書へのリンク、スライドのアニメーション画像が再開しない問題、停止後に残る承認、スライドのコメントが技術的な文面で送られる問題。"
       ]
-    }
+    },
+    "x64": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.6-macos-x64.dmg"
   },
   {
     "version": "1.5.0-preview.0.5",
     "date": "2026-12-22T20:42:28Z",
-    "size": 41435584,
-    "sha256": "9922537b78b0c82bc93c91fd95e90e4e6ae922354d1654b81818c950c921031b",
-    "dmg": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.5-macos.dmg",
+    "size": 19261690,
+    "sha256": "7cc34f7abd9595377b1e27ea63679a754933950cea1b88a9182745ddaaad88de",
+    "dmg": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.5-macos-arm64.dmg",
     "notes": {
       "en": [
         "Mieru Slides: ask for a presentation, then edit it beside the chat. Shapes, pictures, tables, charts, speaker notes, comments the agent acts on, full-screen presenting with a notes window, and export to PowerPoint, PDF, PNG or HTML.",
@@ -75,14 +113,15 @@
         "修正：ウインドウが勝手に大きくなる問題、全画面時のヘッダー、ドラッグしにくい仕切り、停止した処理がエラーと表示される問題、アップデート通知が実行中の作業を止める問題、送信直後にプラグインや設定が変わるとメッセージが失われる問題。",
         "寄付ページで金額を選べるようになりました。"
       ]
-    }
+    },
+    "x64": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.5-macos-x64.dmg"
   },
   {
     "version": "1.5.0-preview.0.4",
     "date": "2026-12-21T12:38:09Z",
-    "size": 41022241,
-    "sha256": "774d4a01a401a64351c5dce49a776a600b2d6c9fa1f495d2366795a76b50296a",
-    "dmg": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.4-macos.dmg",
+    "size": 19050507,
+    "sha256": "881b5203030d05f94253458cdd498ec448f746b43cecf33b9de1aed8971a900e",
+    "dmg": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.4-macos-arm64.dmg",
     "notes": {
       "en": [
         "The agent can use Mieru's Browser with a cursor of its own: it opens pages, reads them, clicks, types and scrolls while you watch, and Stop takes the page back.",
@@ -114,14 +153,15 @@
         "修正：繰り返し表示されるプラグインのインストールダイアログ、Stop 後の Rewind、Thinking タイマーのずれ。",
         "macOS 10.15 Catalina（Intel）で動作します。アップデートは update.harness.mieru.or.id から届きます。"
       ]
-    }
+    },
+    "x64": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.4-macos-x64.dmg"
   },
   {
     "version": "1.5.0-preview.0.3.1",
     "date": "2026-12-21T06:31:44Z",
-    "size": 38755745,
-    "sha256": "6a3473c8be1339b54d9b522448726dfe8ccae1351fa82fe0f29b6bbf17d1da27",
-    "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.3.1-macos.dmg",
+    "size": 17742284,
+    "sha256": "afd2871dd2c6c0df4f49c5dca46f58f7b78ad28b2331b5b04e2467499e1f6c51",
+    "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.3.1-macos-arm64.dmg",
     "notes": {
       "en": [
         "The first message of a new session is no longer lost; ↑ recalls the last message.",
@@ -138,14 +178,15 @@
         "設定にエージェントプリセットと内蔵プラグインを追加し、承認とサンドボックスを分けました。",
         "スプレッドシートが元のスタイルで表示され、画像プレビューはライトボックスで開き、再起動してもチャットが残ります。"
       ]
-    }
+    },
+    "x64": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.3.1-macos-x64.dmg"
   },
   {
     "version": "1.5.0-preview.0.3",
     "date": "2026-12-21T03:44:23Z",
-    "size": 37773980,
-    "sha256": "b81c034fd473d7d09f58e1cd4a52f2d785dcb474ca6dfd0bd642ba1ef50dcef1",
-    "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.3-macos.dmg",
+    "size": 17615552,
+    "sha256": "cf9fcb94f5498dce8bdda121655ab81a0b76c74c7f087028ca3e016c325dcd56",
+    "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.3-macos-arm64.dmg",
     "notes": {
       "en": [
         "Markdown notes the agent writes, and Markdown files and spreadsheets you open, now show in the Browser tab. In 0.2 their page was blocked and the tab stayed empty.",
@@ -162,14 +203,15 @@
         "同じファイルを二度開いても、パスの書き方が違っても（/tmp と /private/tmp）、タブが二つにならなくなりました。",
         "返信内の表の列幅が最長の単語より狭くならなくなり、「Likelihood」のような見出しが途中で折り返されなくなりました。"
       ]
-    }
+    },
+    "x64": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.3-macos-x64.dmg"
   },
   {
     "version": "1.5.0-preview.0.2",
     "date": "2026-12-20T18:25:20Z",
-    "size": 37760788,
-    "sha256": "440eb49b801e7d594c2129c8f2e07537b61ce04671ef6478483913a208a5e5a7",
-    "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.2-macos.dmg",
+    "size": 17611507,
+    "sha256": "d2e6691340e07c3c7632078a6444678315bd9362b6de2e00472ecc647befacc2",
+    "dmg": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.2-macos-arm64.dmg",
     "notes": {
       "en": [
         "Side Chat (⌘J): ask a quick question beside a session. It knows the conversation but adds nothing to it; Open as Session keeps it.",
@@ -207,7 +249,8 @@
         "Apple シリコン版と Intel 版を個別に配布（サイズは約半分）。サイトがお使いの Mac に合う方を選びます。アップデーターは curl でダウンロードし、その場で Mieru を置き換えます。",
         "修正：サイドパネルがウィンドウからはみ出さなくなり、リンクに手のカーソルと下線が付き、Session ▸ Stop が動作し、新規セッションでは Rename が無効になり、サイドバーがウィンドウの角に揃いました。"
       ]
-    }
+    },
+    "x64": "https://dsh-native.ruzman.my.id/downloads/Mieru-1.5.0-preview.0.2-macos-x64.dmg"
   },
   {
     "version": "1.5.0-preview.0.1",

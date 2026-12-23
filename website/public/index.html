@@ -78,11 +78,12 @@
   const names = { "macos-arm64": "Apple silicon", "macos-x64": "Intel", "macos-universal": "Universal" };
   Promise.all([fetch("update.json", { cache: "no-cache" }).then(r => r.json()), chip()]).then(([{ latest }, mine]) => {
     const $ = id => document.getElementById(id);
-    const key = mine && latest.downloads["macos-" + mine] ? "macos-" + mine : "macos-universal";
+    const mineKey = mine && latest.downloads["macos-" + mine] ? "macos-" + mine : null;
+    const key = mineKey || (latest.downloads["macos-arm64"] ? "macos-arm64" : "macos-universal");
     $("download").href = latest.downloads[key];
     $("download").textContent = "Unduh versi " + latest.version + (key === "macos-universal" ? "" : " untuk " + names[key]);
     const size = latest.size && latest.size[key];
-    $("meta").textContent = [key === "macos-universal" ? "Apple silicon dan Intel" : "Dipilih untuk Mac ini (" + names[key] + ")",
+    $("meta").textContent = [key === "macos-universal" ? "Apple silicon dan Intel" : mineKey ? "Dipilih untuk Mac ini (" + names[key] + ")" : names[key],
       latest.minMacOS && "macOS " + latest.minMacOS + " atau lebih baru", size && Math.round(size / 1e6) + " MB"].filter(Boolean).join(", ");
     const others = Object.keys(names).filter(k => k !== key && latest.downloads[k]);
     if (others.length) {

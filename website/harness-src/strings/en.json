@@ -1,6 +1,6 @@
 {
   "title": "Mieru Harness for macOS",
-  "desc": "Mieru is a native Mac app for AI coding agents, made with Swift and an engine written in Rust. Sessions start in 0.03 seconds, an idle engine takes about 19 MB, and one universal app runs on macOS 10.15 Catalina and later, Intel and Apple silicon.",
+  "desc": "Mieru is a native Mac app for AI coding agents, made with Swift and an engine written in Rust. Sessions start in 0.03 seconds, an idle engine takes about 19 MB, and there is a download for Apple silicon and one for Intel, from macOS 10.15 Catalina on.",
   "nav_label": "Page sections",
   "lang_label": "Language",
   "nav_features": "Features",
@@ -9,7 +9,7 @@
   "get": "Download",
   "hero_label": "01 / Mieru Harness",
   "h1": "Light enough for any Mac.",
-  "lede": "<strong>Mieru</strong> is a native Mac app for AI coding agents, made with Swift and an engine written in Rust. Sessions start in 0.03 seconds, an idle engine takes about 19 MB, and one {dmg_mb} download runs on macOS 10.15 Catalina and later, on Intel and Apple silicon.",
+  "lede": "<strong>Mieru</strong> is a native Mac app for AI coding agents, made with Swift and an engine written in Rust. Sessions start in 0.03 seconds, an idle engine takes about 19 MB, and the Apple silicon download is {dmg_mb}. Intel Macs have their own, from macOS 10.15 Catalina on.",
   "btn_install": "How to install",
   "note": "<b>Download once, and you’re done.</b> Later versions install from inside the app with Check for Updates, after a SHA-256 and signature check.",
   "cap": "見える · mieru · to be seen",
@@ -78,7 +78,7 @@
     {
       "top": "Updates &amp; reports",
       "key": "↻",
-      "pre": "<b>A new Mieru is available</b>\n\nDownloading <b>███████████</b><i>░░░░</i>  75%\n<i>80 MB of {dmg_mb} · 14 s</i>\n                        <span class=\"k\"> Cancel </span>\n\n<i>Failed? </i><b>Report Bug</b><i> sends the log</i>",
+      "pre": "<b>A new Mieru is available</b>\n\nDownloading <b>███████████</b><i>░░░░</i>  75%\n<i>75% of {dmg_mb} · 14 s</i>\n                        <span class=\"k\"> Cancel </span>\n\n<i>Failed? </i><b>Report Bug</b><i> sends the log</i>",
       "h3": "Updates and Report Bug",
       "p": "Every stage of an update shows its progress and can be cancelled. Failures in the chat have a Report Bug button that never sends your conversation, user name or API keys.",
       "tags": "<span>SHA-256</span><span>codesign</span><span>Crash reports</span>"
@@ -90,7 +90,7 @@
   "steps_data": [
     [
       "Download the disk image",
-      "One file for Apple silicon and Intel, about <span data-size>{dmg_mb}</span>."
+      "A file for each chip: the Apple silicon one is about {dmg_mb}."
     ],
     [
       "Drag it to Applications",
@@ -126,7 +126,8 @@
   "download": "Download Mieru {v}",
   "version": "Version {v}",
   "min": "macOS {m} or later",
-  "universal": "Universal (Apple silicon and Intel)",
+  "universal": "Apple silicon and Intel",
+  "size_as": "{s} for Apple silicon",
   "released": "Released {d}",
   "locale": "en-US",
   "copy": "Copy",
@@ -145,7 +146,7 @@
     ],
     [
       "Intel and Apple silicon",
-      "One universal app and one {dmg_mb} disk image for both, with Ante running natively on each."
+      "A {dmg_mb} disk image for Apple silicon and a separate one for Intel, with Ante running natively on each."
     ],
     [
       "Nothing else to install",
@@ -186,7 +187,7 @@
   "ent_offer": [
     [
       "Fleet deployment",
-      "One universal DMG for Intel and Apple silicon, ready for MDM or a script."
+      "A DMG for Apple silicon and one for Intel, ready for MDM or a script."
     ],
     [
       "Older Macs",
@@ -265,14 +266,14 @@
       "{disk_gain}",
       "792 MB",
       "{app_mb}",
-      "1.4.1 is 258 MB and downloads another 534 MB of engine packages the first time it opens. 1.5 downloads nothing more."
+      "1.4.1 is 258 MB and downloads another 534 MB of engine packages the first time it opens. 1.5 downloads nothing more; the figure is the Apple silicon app."
     ],
     [
       "Download",
       "{dmg_gain}",
       "109 MB",
       "{dmg_mb}",
-      "The disk image, one file for Apple silicon and Intel."
+      "The Apple silicon disk image; Intel has its own. 1.4.1 shipped one file for both chips."
     ],
     [
       "A turn that runs a command",

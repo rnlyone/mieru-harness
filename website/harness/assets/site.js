@@ -38,7 +38,9 @@
 
   Promise.all([fetch(FEED, { cache: "no-cache" }).then(r => r.json()), chip()]).then(([{ latest: L }, mine]) => {
     const has = k => L.downloads && L.downloads[k];
-    const key = mine && has("macos-" + mine) ? "macos-" + mine : "macos-universal";
+    // Apple silicon when the chip is unknown; releases before 1.5.0 Preview 0.7 also had a universal file.
+    const mineKey = mine && has("macos-" + mine) ? "macos-" + mine : null;
+    const key = mineKey || (has("macos-arm64") ? "macos-arm64" : "macos-universal");
     const url = L.downloads[key], file = url.split("/").pop();
     const label = k => T["chip_" + k.replace("macos-", "")] || k;
     $$("[data-dmg]").forEach(a => a.href = url);
@@ -67,7 +69,7 @@
     if (size) $$("[data-size]").forEach(e => e.textContent = mb(size));
     const min = fill(T.min, { m: (L.minMacOS || "11").replace(/\.0$/, "") });
     $$("[data-min]").forEach(e => e.textContent = min);
-    $$("[data-meta]").forEach(e => e.textContent = [min, key === "macos-universal" ? T.universal : fill(T.chip_note, { chip: label(key) }), size && mb(size)].filter(Boolean).join(" · "));
+    $$("[data-meta]").forEach(e => e.textContent = [min, key === "macos-universal" ? T.universal : mineKey ? fill(T.chip_note, { chip: label(key) }) : label(key), size && mb(size)].filter(Boolean).join(" · "));
     // Notes come from the page's own release history; the feed's notes are Indonesian,
     // so a version the history does not know yet shows them only on the Indonesian page.
     const notes = T.notes[L.version] || (T.feedNotes && L.notes ? [L.notes.replace(/^Mieru [\d.]+:\s*/, "")] : null);

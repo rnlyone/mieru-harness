@@ -22,6 +22,9 @@ memakai nameserver Hostinger, jadi langkah di bawah memakai Hostinger.
 
 ## Setiap rilis
 
+Sejak 1.5.0 Preview 0.7 hanya DMG Apple silicon (`-arm64`) dan Intel (`-x64`) yang diterbitkan;
+tidak ada DMG universal. Di `releases.json`, `dmg`, `size` dan `sha256` milik Apple silicon, `x64` tautan Intel.
+
 1. Naikkan versi di `Info.plist`, lalu jalankan `./release.sh "Catatan rilis"`.
 2. Unggah isi `website/public` ke folder subdomain, termasuk `.htaccess` yang
    tersembunyi. Unggah `downloads/` lebih dulu dan `update.json` paling akhir,
