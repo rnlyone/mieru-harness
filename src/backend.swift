@@ -233,6 +233,8 @@ final class Backend {
             if let t = m.str("title"), !t.isEmpty { return t }
             if let f = m.str("first_user_message"), !f.isEmpty { return String(f.prefix(80)) }
         }
+        // Ante has no first message for a session that began with a skill. (The ids sort by time.)
+        if let t = (options[id]?["typed"] as? J)?.min(by: { $0.key < $1.key })?.value as? String { return String((UserText.content(t).first?.str("text") ?? "").prefix(80)) }
         return ""
     }
 
@@ -420,7 +422,7 @@ final class Backend {
             createSession(cwd: path, workspace: wid, options: opts, done)
         case "session/prompt":
             guard let h = needHost(req.str("sessionId")) else { return }
-            h.prompt(req.objs("content"), done)
+            h.prompt(req.objs("content"), skill: req.str("skill"), done)
         case "session/cancel":
             hosts[req.str("sessionId") ?? ""]?.cancel()
             ok([:] as J)
@@ -663,6 +665,7 @@ final class Backend {
         if let w = sessionWorkspace[parent] { sessionWorkspace[id] = w }
         let base = title(parent)
         if !base.isEmpty { titles[id] = "Fork of " + base }
+        if let t = options[parent]?["typed"] { options[id, default: [:]]["typed"] = t }   // a fork keeps its turns' ids
         save()
         emit("api-session/added", [summary(id)])
         workspacesChanged()
@@ -735,6 +738,9 @@ final class Backend {
 
     func noteSkills(_ list: [J]) { if !list.isEmpty { lastSkills = list } }
 
+    /// Skills turned off in Plugins.
+    static func offSkills() -> Set<String> { Set((AnteSettings.read()["exclude_skills"] as? [String]) ?? []) }
+
     func skills(for session: String?) -> [J] {
         var list = session.flatMap { hosts[$0]?.skills } ?? []
         if list.isEmpty { list = lastSkills }
@@ -762,7 +768,8 @@ final class Backend {
                 list.append(s)
             }
         }
-        return list
+        let off = Backend.offSkills()
+        return list.filter { !off.contains($0.str("name") ?? "") }
     }
 
     func commandList(_ session: String?) -> [J] {
@@ -1116,6 +1123,7 @@ final class SessionHost {
     private func applyHistory(_ entries: [LogEntry]) {
         hidingTurn = false
         let t = AnteTranslator()
+        t.typed = { [weak self] in self?.typed($0) }
         t.record = { [weak self] type, data, time in self?.append(type, data, time, broadcast: false) }
         t.onTodos = { [weak self] todos in self?.projections["todos"] = todos }
         for e in entries {
@@ -1192,7 +1200,10 @@ final class SessionHost {
 
     // -- the process --------------------------------------------------------------------------
 
+    private func typed(_ turn: String) -> String? { (backend.options[id]?["typed"] as? J)?.str(turn) }
+
     private func wire() {
+        translator.typed = { [weak self] in self?.typed($0) }
         translator.record = { [weak self] type, data, time in self?.append(type, data, time) }
         translator.stream = { [weak self] frame in self?.liveFrame(frame) }
         translator.onChange = { [weak self] in self?.infoChanged() }
@@ -1292,7 +1303,8 @@ final class SessionHost {
         SessionHost.ensureFileRules()
         var extra: [String: String] = [:]
         // Never start without the wrapper: commands would run with no sandbox at all.
-        guard let w = Sandbox.shell(sandbox, root: cwd, session: shellId) else {
+        // Planning changes nothing, and neither may the commands of a subagent it asks.
+        guard let w = Sandbox.shell(planMode ? Sandbox.readOnly : sandbox, root: cwd, session: shellId) else {
             throw APIError(code: "sandbox-unavailable", message: "Mieru could not set up the sandbox, so the session was not started.")
         }
         extra["ANTE_BASH"] = w
@@ -1313,7 +1325,7 @@ final class SessionHost {
 
     private var planTools: [String] { ["Read", "Glob", "Grep", "WebFetch", "WebSearch", "AskUser", "Agent", "TodoWrite"]
         // Planning may look at pages, not act on them.
-        + ["open", "read", "scroll", "wait", "screenshot", "tabs", "back"].map { "mcp__mieru__browser_" + $0 } }
+        + ["open", "read", "scroll", "wait", "screenshot", "tabs", "back"].map { "mcp__mieru__browser_" + $0 } + ["mcp__mieru__deck_preview"] }
 
     /// Ante's permission mode for this approval and sandbox. Ante's yolo skips every ask
     /// rule, so it is used only when nothing is to be checked: Always Allow with Full Access.
@@ -1360,18 +1372,49 @@ final class SessionHost {
     with their absolute paths at the end of your turn, so they appear as cards the user can open; Mieru shows \
     them in its side panel. Never open files in other apps yourself (no `open`, `xdg-open`, `osascript`, \
     `qlmanage` or launching Excel, Word, Numbers, Preview or a browser): that takes the user out of Mieru \
-    while you work. If you need to check a document you made, read it with a script instead. \
+    while you work. Never run a script that puts a window on the screen either, such as Swift or Python drawing a \
+    page to picture it. If you need to check a document you made, read it with a script instead. \
     For a presentation, unless the user asks for PowerPoint, write a Mieru deck: a file named `<title>.deck.json` \
     with your file tools, then present_files it. Mieru opens it in its slide editor, where the user edits, comments, \
-    presents and exports to PDF, PowerPoint and HTML; edit the same file for changes and it reloads. Format: \
+    presents and exports to PDF, PowerPoint and HTML; edit the same file for changes and it reloads. \
+    What follows is the whole format, and current: write the deck straight from it. Never study Mieru for it: do not \
+    open or grep deck.html, Mieru's app or source folder, or other decks to learn the format or what the renderer can do, \
+    even when a memory names such a file; that costs the user tokens and tells you nothing more. Read another deck only \
+    when the user asks to change it or to follow its look. Format: \
     {"schema":1,"title":"…","size":{"w":1600,"h":900},"theme":{"fonts":{"head":"Avenir Next","body":"System"},\
-    "colors":{"bg":"#FFFFFF","ink":"#14181F","accent":"#4F6BFF"}},"slides":[{"id":"s1","bg":"bg","skip":false,"notes":"what to say","elements":[…]}]}. \
-    Elements have id, x, y, w, h in px and type: text {role title|subtitle|body, text with "- " lines as bullets, \
-    style {size, weight bold|normal, color, align, valign, font, italic}}; shape {shape rect|roundedRect|oval|diamond|triangle|line|arrow, \
-    fill, stroke, strokeWidth, radius, text, style}; image {src relative to the deck, alt, fit contain|cover}; \
-    chart {chart bar|line|pie, rows [["Month","Sales"],["Jan",12]] or dataRef "sales.csv"}; table {rows}. Colors are theme names or hex. \
+    "colors":{"bg":"#FFFFFF","ink":"#14181F","accent":"#4F6BFF"}},"slides":[{"id":"s1","bg":"bg","skip":false,"transition":"none","notes":"what to say","elements":[…]}]}. \
+    Elements are drawn in order, the last on top, and have id, x, y, w, h in px, opacity if wanted, and type: \
+    text {role title|subtitle|body, text with "- " lines as bullets (two spaces before the dash for a sub-bullet), \
+    style {size (32), weight bold|normal|100-900, color, align left|center|right, valign top|middle|bottom, font, italic, underline, lineHeight (1.25), tracking}}; \
+    shape {shape rect|roundedRect|oval|diamond|triangle|line|arrow, fill (accent; "transparent" for none), stroke, strokeWidth, radius, \
+    text (centred, in the bg color unless styled), style}, where a line or arrow runs from the box's top left to its bottom right, \
+    "flip": true from bottom left to top right, h 0 for a level one, colored by stroke; \
+    image {src relative to the deck, alt, fit contain|cover, radius}; \
+    chart {chart bar|line|pie, rows [["Month","Sales"],["Jan",12]] or dataRef "sales.csv", style.size}, which takes its colors from \
+    accent, ink and bg and draws its own axes and legend; table {rows, the first being the header, fill (header, accent), style {size (24), color, align, font}}. \
+    Colors are theme names or hex; add names of your own to theme.colors. Nothing can be rotated and there are no gradients or shadows: \
+    save an SVG beside the deck for those. Fonts: System, Lexend, Helvetica Neue, Avenir Next, Georgia, Palatino, Times New Roman, Arial, Verdana, Futura, Menlo. \
     Keep text at 24 px or more, leave 80 px margins, check that nothing overlaps or overflows its box, and give every slide notes. \
+    The deck is the whole presentation: never make an HTML page beside it or instead of it, also when a skill, a \
+    memory or an older file does so, unless the user asks for HTML in this conversation. A skill about animation or \
+    design is advice for the deck. Write the deck yourself, not through a subagent, which cannot look at it. Look at \
+    its slides with mcp__mieru__deck_preview and fix what you see; never draw them with a browser or a script of your own. \
+    A deck stands still unless the user asks for animation, motion or slides that build up: "transition":"none" on every \
+    slide (left out, it fades) and no "anim", "delay", "click", "until", "by" or "morph" at all. A skill, a memory, an older deck or a \
+    wish for a good-looking deck is not such a request. When they do ask, move only what carries the point of a slide, a few \
+    elements at most, never every one, unless they want more. What there is for that: a slide's transition is \
+    fade|slide|zoom|push|wipe|morph|none (morph is PowerPoint's Morph: an element of the same type with the same "morph" name or id on the slide before \
+    moves, resizes and recolors into its new place, so repeat the elements and change them), and an element may have "anim": fade|rise|zoom|wipe|draw (lines run, bars grow)|count (its \
+    numbers run up). Animated elements come in one after another in the order listed; give the same "delay" (seconds) to \
+    those that belong together. An animated SVG saved beside the deck and used as an image src also plays. \
+    To build a slide up as the speaker talks, give an element "click": 1, 2, … (it appears on that press), "until": n \
+    (it goes on press n, so highlights can swap), or "by": "line" (bullets or table rows one press each). Inside any \
+    text or cell, **bold** and {accent|coloured words} work (a theme color name or #hex before the bar), and \
+    style.tracking spaces letters (px), as for a small all-caps label over a title. \
     To run something later or on a schedule, use mcp__mieru__schedule_create. \
+    Never search the whole home folder, its Library or the whole disk (Glob, Grep, find, grep -r, ls -R): macOS \
+    would ask the user for their music, photos and contacts. Mieru refuses such searches itself, which reads as \
+    "denied by user". Search a folder you can name, or find a file by name with `mdfind -name`. \
     To use the web as a person would (open a page, read it, click, fill in a form, follow a procedure the \
     user asked for), use the mcp__mieru__browser_* tools: they drive Mieru's Browser panel while the user \
     watches your cursor. Ask the user before anything that buys, pays, sends, posts, deletes or signs in, \
@@ -1528,19 +1571,22 @@ final class SessionHost {
         return s
     }
 
-    func prompt(_ content: [J], _ done: @escaping (Result<Any, APIError>) -> Void) {
+    /// `skill`: the message runs through this one.
+    func prompt(_ content: [J], skill: String? = nil, _ done: @escaping (Result<Any, APIError>) -> Void) {
         let text = compose(content)
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { done(.success([:] as J)); return }
         blank = false
         updatedAt = nowMs()
         // While Ante is starting, the first message waits for it; only a second one is queued.
         if running || approvals != nil || question != nil || starting {
-            queue.append(["itemId": "q_" + ULID.make(), "text": text, "content": [["type": "text", "text": text]]])
+            var q: J = ["itemId": "q_" + ULID.make(), "text": text, "content": [["type": "text", "text": text]]]
+            if let k = skill { q["skill"] = k }
+            queue.append(q)
             publishQueue()
             done(.success(["queued": true] as J))
             return
         }
-        run(text)
+        run(text, skill: skill)
         done(.success([:] as J))
     }
 
@@ -1550,11 +1596,25 @@ final class SessionHost {
     /// A message is on its way but its turn has not started: the process must not be replaced now.
     private var starting: Bool { inputWaiting || Date().timeIntervalSince(sentAt) < 3 }
     private var stopOnStart = false
-    private func run(_ text: String) {
+    private func run(_ text: String, skill: String? = nil) {
         inputWaiting = true
         stopOnStart = false
-        ensureEngine { [weak self] in self?.inputWaiting = false; self?.sentAt = Date(); self?.send(["UserInput": text]) }
+        ensureEngine { [weak self] in
+            guard let self = self else { return }
+            self.inputWaiting = false
+            self.sentAt = Date()
+            guard let k = skill else { self.send(["UserInput": text]); return }
+            // The skill's own name in front is not one of its arguments.
+            let plan = text.hasPrefix(UserText.planLine + "\n") ? UserText.planLine + "\n" : "", rest = text.dropFirst(plan.count)
+            let args = plan + (rest.hasPrefix("/" + k) ? rest.dropFirst(k.count + 1).drop { $0 == " " } : rest)
+            guard let op = self.send(["SlashCommand": ["name": k, "args": args] as J]) else { return }
+            // Ante logs the turn, whose id is this operation's, and not what was typed.
+            var all = self.backend.options[self.id]?["typed"] as? J ?? [:]
+            all[op] = text
+            self.backend.setOption(self.id, "typed", all)
+        }
     }
+    private func run(queued q: J) { run(q.str("text") ?? "", skill: q.str("skill")) }
 
     private func publishQueue() {
         set("inbox", ["next-turn": queue.map { q -> J in
@@ -1571,7 +1631,7 @@ final class SessionHost {
             queue[i]["text"] = t
         case "steer":
             let q = queue.remove(at: i)
-            if running { send(["Steer": q.str("text") ?? ""]) } else { run(q.str("text") ?? "") }
+            if running { send(["Steer": q.str("text") ?? ""]) } else { run(queued: q) }
         default: break
         }
         publishQueue()
@@ -1603,18 +1663,20 @@ final class SessionHost {
         if pendingModel { applyModel() }
         offered = false
         if let v = afterTurn { afterTurn = nil; applySandbox(v); notice("The sandbox is back to \(Sandbox.title(v)).", error: false) }
-        var next: String?
+        var next: J?
         if planMode && reason.str("kind") == "completed" && !translator.lastReply.isEmpty {
-            askPlanApproval(translator.lastReply)
+            if Presets.planNeedsApproval { askPlanApproval(translator.lastReply) }
+            // Not from inside the engine's own event: leaving plan mode stops that process.
+            else { DispatchQueue.main.async { [weak self] in self?.carryOutPlan() } }
         } else if !queue.isEmpty, reason.str("kind") == "completed" {
-            next = queue.removeFirst().str("text") ?? ""
+            next = queue.removeFirst()
             publishQueue()
         }
         // What waited for the turn's end (a preset, a plugin) is in place before the next message.
-        guard reloadPending else { if let t = next { run(t) } else { scheduleIdleStop() }; return }
+        guard reloadPending else { if let q = next { run(queued: q) } else { scheduleIdleStop() }; return }
         DispatchQueue.main.async { [weak self] in
             self?.reloadExtensions(added: [])
-            if let t = next { self?.run(t) }
+            if let q = next { self?.run(queued: q) }
         }
     }
 
@@ -1662,7 +1724,7 @@ final class SessionHost {
         let since = translator.turnStarted / 1000 - 2
         var seen = Set<String>()
         var files: [J] = []
-        for p in paths where !seen.contains(p) {
+        for p in paths where !seen.contains(p) && !AnteEngine.owns(p) {
             seen.insert(p)
             var isDir: ObjCBool = false
             guard FileManager.default.fileExists(atPath: p, isDirectory: &isDir), !isDir.boolValue,
@@ -1683,7 +1745,7 @@ final class SessionHost {
             var asked: [(String, J)] = []
             for t in tools {
                 let tid = t.str("id") ?? ""
-                if SessionHost.fileTools.contains(t.str("name") ?? "") { fileCalls.insert(tid) }
+                if SessionHost.fileTools.contains(t.str("name") ?? "") || t.str("name") == "Agent" { fileCalls.insert(tid) }
                 if let d = decide(t.str("name") ?? "", t.obj("args") ?? [:]) { approvals?.answers[tid] = d } else { asked.append((tid, t)) }
             }
             if asked.isEmpty, let last = tools.last?.str("id"), let d = approvals?.answers[last] {
@@ -1698,6 +1760,9 @@ final class SessionHost {
                 if SessionHost.fileTools.contains(raw), sandbox != Sandbox.full, let path = (t.obj("args") ?? [:]).str("file_path"),
                    !Sandbox.allows(sandbox, path: path, root: cwd) {
                     why = "This writes outside the workspace: \(path)"
+                }
+                if raw == "Agent", sandbox != Sandbox.full, !bounded(t.obj("args") ?? [:]) {
+                    why = "This agent comes from your own files or the project's, and can write anywhere without asking."
                 }
                 _ = backend.ask("approval/request", agent: id, request: ["toolName": name, "reason": why, "callId": tid,
                                                                         "sessionId": id]) { [weak self] v in
@@ -1724,15 +1789,75 @@ final class SessionHost {
         if SessionHost.fileTools.contains(tool) {
             let path = args.str("file_path") ?? ""
             if sandbox == Sandbox.readOnly { return "rejected" }
+            if MemoryPanel.holds(path, for: cwd) { return "allowed-once" }
             if Sandbox.allows(sandbox, path: path, root: cwd) { return access == Access.ask ? nil : "allowed-once" }
             // Outside the workspace: Always Allow never waits, so it is refused; otherwise you decide.
             return access == Access.full ? "rejected" : nil
         }
+        if tool == "Agent", sandbox != Sandbox.full {
+            if bounded(args) { return access == Access.ask ? nil : "allowed-once" }
+            return sandbox == Sandbox.readOnly || access == Access.full ? "rejected" : nil
+        }
+        if tool == "Agent" { return access == Access.ask ? nil : "allowed-once" }
+        if SessionHost.searchTools.contains(tool) { return SessionHost.searchesHome(tool, args, cwd: cwd) ? "rejected" : "allowed-once" }
         if access == Access.full { return "allowed-once" }
         // Auto Mode in a sandbox: commands can only write where the sandbox lets them, so they
         // go ahead; ones that reach past the folder (push, publish, remote shells) or wipe it still ask.
         if tool == "Bash", access == Access.auto, sandbox != Sandbox.full, !SessionHost.risky(args.str("command") ?? "") { return "allowed-once" }
         return nil
+    }
+
+    /// Ante asks nothing about what a subagent does, and no rule of its own holds one. So the
+    /// general one is Mieru's: without Write and Edit it writes through Bash, which the sandbox
+    /// holds. One defined anywhere else (a project can have its own "general") may have both.
+    private func bounded(_ args: J) -> Bool { SessionHost.bounded(args.str("subagent_type") ?? "", translator.extensions.objs("subagents")) }
+    static func bounded(_ type: String, _ known: [J]) -> Bool {
+        guard let a = known.first(where: { $0.str("name") == type }) else { return false }
+        return type == "explore" && a.str("scope") == "system" || type == "general" && a.str("scope") == "user" && a.str("description") == helperAbout
+    }
+    static let helperAbout = "Helper for a task of several steps: research, running commands, making and changing files in the working folder."
+    static let helper = """
+    ---
+    name: general
+    description: "\(helperAbout)"
+    tools: ["Bash", "Read", "WebFetch"]
+    ---
+    You are a helper agent working on one task for another agent, which sees only your final message.
+    You have no Write or Edit tool: make and change files with Bash (a quoted heredoc, or a short python3 script). \
+    Commands can write only inside the working folder and temporary folders; when one fails with \
+    'Operation not permitted', do not look for a way around it, say so in your report.
+    Never put a window on the user's screen: no `open`, and no script of your own that shows one to take a picture.
+    Do the whole task, check the result, and end with a short report: what you did, the absolute paths of the \
+    files you made or changed, and anything left undone.
+
+    """
+    private static func ensureHelper() {
+        let path = AnteEngine.home() + "/agents/general.md", old = try? String(contentsOfFile: path, encoding: .utf8)
+        // One the user wrote stays; Mieru then asks before it runs.
+        guard old != helper, old == nil ? !exists(path) : old!.contains(helperAbout) else { return }
+        try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        try? helper.write(toFile: path, atomically: true, encoding: .utf8)
+    }
+
+    static let searchTools: Set<String> = ["Glob", "Grep"]
+    /// A search through the whole home folder (or what holds it) walks into Music, Photos and
+    /// Contacts, and macOS then asks the user for them in Mieru's name.
+    /// ponytail: file tools only; a `find ~` in Bash is held back by the prompt alone.
+    static func searchesHome(_ tool: String, _ args: J, cwd: String) -> Bool {
+        var path = args.str("path") ?? ""
+        if tool == "Glob" {
+            let pattern = args.str("pattern") ?? ""
+            guard pattern.contains("**") else { return false }
+            let fixed = pattern.components(separatedBy: "/").prefix { !$0.contains { "*?[{".contains($0) } }.joined(separator: "/")
+            path = pattern.hasPrefix("/") ? "/" + fixed : pattern.hasPrefix("~") ? fixed : path + "/" + fixed
+            if (args.str("path") ?? "").isEmpty, !pattern.hasPrefix("/"), !pattern.hasPrefix("~") { path = fixed }
+        }
+        path = (path as NSString).expandingTildeInPath
+        if !path.hasPrefix("/") { path = cwd + "/" + path }
+        let dir = Sandbox.canonical((path as NSString).standardizingPath), home = Sandbox.canonical(NSHomeDirectory())
+        // The folder the user chose to work in is theirs to search.
+        if dir == Sandbox.canonical(cwd) { return false }
+        return dir == "/" || dir == home + "/Library" || (home + "/").hasPrefix(dir + "/")
     }
 
     static func risky(_ command: String) -> Bool {
@@ -1783,11 +1908,17 @@ final class SessionHost {
                                                                 "callId": "plan_" + ULID.make(), "sessionId": id]) { [weak self] v in
             guard let self = self else { return }
             if (v as? String) == "allowed-once" {
-                self.setPlanMode(false) { self.run("The plan is approved. Carry it out now.") }
+                self.carryOutPlan()
             } else {
                 self.set("plan", ["active": true] as J)
             }
         }
+    }
+
+    private func carryOutPlan() {
+        // Plan mode also answers plain questions: those must not be "carried out".
+        // The second line is for the agent only; the transcript shows the first.
+        setPlanMode(false) { self.run("Carry out the plan.\n" + UserText.context + " The plan is approved and plan mode is off: you have Write, Edit, Bash and your other tools again, so do the work yourself. Keep its steps as a TodoWrite list and update it as you go. If your last reply was not a plan, or it asked me something, do nothing and wait.") }
     }
 
     /// Plan mode limits Ante to reading tools; switching restarts the process (not mid-turn).
@@ -1795,6 +1926,8 @@ final class SessionHost {
         planMode = on
         set("plan", ["active": on] as J)
         if engine != nil && !running && !starting { engine?.stop(); engine = nil; ready = false }
+        // A process that stays reads its wrapper again for every command.
+        if engine != nil { Sandbox.shell(on ? Sandbox.readOnly : sandbox, root: cwd, session: shellId) }
         then?()
     }
 
@@ -1847,7 +1980,7 @@ final class SessionHost {
         sandbox = v
         set("permissions", ["currentValue": v] as J)
         guard engine != nil else { return }
-        if Sandbox.shell(v, root: cwd, session: shellId) == nil {
+        if Sandbox.shell(planMode ? Sandbox.readOnly : v, root: cwd, session: shellId) == nil {
             // The wrapper still holds the old sandbox: end the process rather than run under it.
             terminate()
             notice("Mieru could not change the sandbox, so the session was stopped.", error: true)
@@ -1888,14 +2021,17 @@ final class SessionHost {
 
     /// Ante asks before every Write and Edit (a rule in Mieru's own ANTE_HOME settings), so
     /// Mieru can hold file changes to the sandbox; it answers by itself where the sandbox allows.
+    /// And before a search, to refuse one through the whole home folder, and before a subagent.
     static func ensureFileRules() {
+        ensureHelper()
         let s = AnteSettings.read()
         let ask = (s.obj("permissions")?["ask"] as? [String]) ?? []
-        guard !ask.contains("Write") || !ask.contains("Edit") else { return }
+        let ours = fileTools.union(searchTools).union(["Agent"]).sorted()
+        guard !ours.allSatisfy(ask.contains) else { return }
         AnteSettings.update { s in
             var p = s.obj("permissions") ?? [:]
             var a = (p["ask"] as? [String]) ?? []
-            for t in ["Write", "Edit"] where !a.contains(t) { a.append(t) }
+            for t in ours where !a.contains(t) { a.append(t) }
             p["ask"] = a
             s["permissions"] = p
         }
@@ -2058,12 +2194,10 @@ final class SessionHost {
         case "":
             error("Type a command after the slash.")
         default:
-            guard skills.isEmpty || skills.contains(where: { $0.str("name") == name }) || backend.skills(for: id).contains(where: { $0.str("name") == name }) else {
+            guard !Backend.offSkills().contains(name), skills.isEmpty || skills.contains(where: { $0.str("name") == name }) || backend.skills(for: id).contains(where: { $0.str("name") == name }) else {
                 error("Unknown command /\(name)."); return
             }
-            blank = false
-            ensureEngine { [weak self] in self?.send(["SlashCommand": ["name": name, "args": rest] as J]) }
-            text("")
+            prompt([["type": "text", "text": trimmed]], skill: name, done)
         }
     }
 }

@@ -272,7 +272,8 @@ let soon;
 function changed() { edits++; if (!dirty) { dirty = true; post({ op: 'dirty', on: true }); } say('Edited'); clearTimeout(soon); soon = setTimeout(() => { relabel(); outline(); if (document.body.classList.contains('finding')) search(false); }, 250); state(); }
 const change = f => { before(); f(); relabel(); changed(); };
 let sent = 0;
-function save() { if (fixed || !dirty) return; all(); sent = edits; say('Saving…'); post({ op: 'save', blocks: dump(body()) }); }
+/// Answers only when no save message is coming: false when it cannot save, true when there is nothing to save.
+function save() { if (fixed) return false; if (!dirty) return true; all(); sent = edits; say('Saving…'); post({ op: 'save', blocks: dump(body()) }); }
 window.mieruFlush = save;
 window.mieruSaved = (ok, t) => { if (ok && sent === edits) { dirty = false; post({ op: 'dirty', on: false }); } say(ok ? 'Saved' : t); state(); };
 window.mieruSay = say;

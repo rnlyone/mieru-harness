@@ -14,8 +14,9 @@ final class ComposerText: NSTextView {
     var placeholder = "Describe what you want to build, / commands, @ files or sessions"
     /// While suggestions show, arrows and Return/Tab drive them.
     var suggestionKeys: ((UInt16) -> Bool)?
-    /// Up in an empty box brings back the last message sent in this session.
-    var recall: (() -> String?)?
+    /// Up in an empty box brings back earlier messages of this session, Down the later ones.
+    var recall: (() -> [String])?
+    private var recalled = 0   // how far back the box shows
     /// Esc, where there is something to cancel (editing a sent message).
     var onCancel: (() -> Void)?
 
@@ -41,16 +42,26 @@ final class ComposerText: NSTextView {
         return min(most, max(24, lm.usedRect(for: tc).height + 10))
     }
 
+    private func step(back: Bool, _ flags: NSEvent.ModifierFlags) -> Bool {
+        guard !hasMarkedText(), flags.intersection([.shift, .command, .option, .control]).isEmpty, let past = recall?() else { return false }
+        // Still showing a message as recalled, with the cursor on its first (Up) or last (Down) line.
+        let text = string as NSString, at = selectedRange().location
+        let shown = recalled > 0 && recalled <= past.count && string == past[past.count - recalled]
+            && !(back ? text.substring(to: at) : text.substring(from: at)).contains("\n")
+        guard shown || back && string.isEmpty else { return false }
+        let next = shown ? recalled + (back ? 1 : -1) : 1
+        guard next <= past.count else { return false }
+        recalled = next
+        string = next == 0 ? "" : past[past.count - next]
+        didChangeText()
+        setSelectedRange(NSRange(location: (string as NSString).length, length: 0))
+        return true
+    }
+
     override func keyDown(with e: NSEvent) {
         if e.keyCode == 53, !hasMarkedText(), let cancel = onCancel { cancel(); return }
+        if e.keyCode == 126 || e.keyCode == 125, step(back: e.keyCode == 126, e.modifierFlags) { return }
         if !hasMarkedText(), let handle = suggestionKeys, [125, 126, 36, 48, 53].contains(e.keyCode), handle(e.keyCode) { return }
-        if e.keyCode == 126, string.isEmpty, !hasMarkedText(), e.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
-           let last = recall?(), !last.isEmpty {
-            string = last
-            didChangeText()
-            setSelectedRange(NSRange(location: (last as NSString).length, length: 0))
-            return
-        }
         if e.keyCode == 36, !e.modifierFlags.contains(.shift), !e.modifierFlags.contains(.option), !hasMarkedText() { onSend?() } else { super.keyDown(with: e) }
     }
     override func didChangeText() { super.didChangeText(); needsDisplay = true; onChange?() }
@@ -106,7 +117,7 @@ final class ComposerView: NSView {
     let queueStack = vstack([], spacing: 6)
 
     /// Attachments waiting to be sent.
-    struct Attachment { let name: String; let image: Data?; let mediaType: String; var receipt: String?; var uploading: Bool }
+    struct Attachment { let id = UUID(); let name: String; let image: Data?; let mediaType: String; var receipt: String?; var uploading: Bool }
     private(set) var attachments: [Attachment] = []
 
     var running = false { didSet { if oldValue != running { refreshSend() } } }
@@ -323,10 +334,11 @@ final class ComposerView: NSView {
         let images = ["png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"]
         if let type = images[ext], let data = try? Data(contentsOf: url) { attachImage(data, name: url.lastPathComponent, type: type); return }
         attachments.append(Attachment(name: url.lastPathComponent, image: nil, mediaType: "", receipt: nil, uploading: true))
-        let index = attachments.count - 1
+        let id = attachments[attachments.count - 1].id
         refreshChips()
         onUpload?(url) { [weak self] receipt in
-            guard let self = self, index < self.attachments.count else { return }
+            // By id: the list may have changed while this file was uploading.
+            guard let self = self, let index = self.attachments.firstIndex(where: { $0.id == id }) else { return }
             if let r = receipt { self.attachments[index].receipt = r; self.attachments[index].uploading = false }
             else { self.attachments.remove(at: index) }
             self.refreshChips()
@@ -350,8 +362,8 @@ final class ComposerView: NSView {
             let name = makeLabel(a.uploading ? a.name + " (uploading…)" : a.name, size: 11.5)
             name.widthAnchor.constraint(lessThanOrEqualToConstant: 180).isActive = true
             let remove = ActionButton("", symbol: "xmark", size: 9) { [weak self] in
-                guard let self = self, i < self.attachments.count else { return }
-                self.attachments.remove(at: i)
+                guard let self = self else { return }
+                self.attachments.removeAll { $0.id == a.id }
                 self.refreshChips()
             }
             remove.toolTip = "Remove \(a.name)"

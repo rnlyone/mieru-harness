@@ -476,7 +476,8 @@ function payload() {
   }) };
 }
 function csv(comma) { const s = sheet(), u = used(s), wide1 = Math.max(0, u[1], ...s.rows.map(w => w && w.w || 0)), out = []; for (let r = 0; r < Math.max(u[0], CSV ? s.rows.length : 0); r++) { const w = s.rows[r], l = []; for (let c = 0; c < wide1; c++) { const x = w && w.c[c]; l.push(!x || x.v == null ? '' : x.raw != null ? x.raw : typeof x.v === 'number' ? (looks[x.s].nf ? shown(x.v, looks[x.s].nf) : comma ? String(x.v).replace('.', ',') : String(x.v)) : typeof x.v === 'boolean' ? String(x.v).toUpperCase() : x.v); } if (w && w.w != null && CSV) while (l.length > w.w && l[l.length - 1] === '') l.pop(); out.push(l); } while (out.length && !CSV && out[out.length - 1].every(t => t === '')) out.pop(); return out; }
-function save() { if (fixed || ed && !commit() || S === saved) return; sent = S; say('Saving…'); post(CSV ? { op: 'save', rows: csv(BOOT.csv.comma) } : { op: 'save', book: payload() }); }
+/// Answers only when no save message is coming: false when it cannot save now, true when there is nothing to save.
+function save() { if (fixed || ed && !commit()) return false; if (S === saved) return true; sent = S; say('Saving…'); post(CSV ? { op: 'save', rows: csv(BOOT.csv.comma) } : { op: 'save', book: payload() }); }
 window.mieruFlush = save;
 window.mieruSaved = (ok, t) => { if (ok) { saved = sent; for (const s of [S]) state(); } say(ok ? 'Saved' : t); }; window.mieruSay = say;
 let told2 = false;

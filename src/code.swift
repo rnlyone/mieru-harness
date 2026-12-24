@@ -224,8 +224,8 @@ final class CodeBlockView: NSView {
         } else {
             body = Highlighter.highlight(code, language: language ?? "", size: size)
         }
-        let text = selectable(body)
-        text.textColor = CodeTheme.plain
+        let text = selectableText(body)
+        (text as? NSTextField)?.textColor = CodeTheme.plain     // a long one has its colours in the text
 
         if header {
             let bar = NSView()
@@ -240,6 +240,8 @@ final class CodeBlockView: NSView {
             copy.target = self
             copy.action = #selector(copyCode(_:))
             copy.toolTip = "Copy code"
+            // Wide enough for "Copied" too: a message is held in frames once it is laid out.
+            copy.widthAnchor.constraint(greaterThanOrEqualToConstant: copy.intrinsicContentSize.width + 12).isActive = true
             var tools: [NSView] = [label, NSView()]
             let lang = (language ?? "").lowercased()
             if CodeBlockView.shells.contains(lang), CodeBlockView.runner != nil, !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -286,6 +288,13 @@ final class CodeBlockView: NSView {
     /// Starts the snippet in a terminal and shows its live output under the code.
     private func startRun() {
         guard run == nil || run?.finished == true, let runner = CodeBlockView.runner else { return }
+        // In a message held in frames there is no room for the output: it lays itself out from now on.
+        if runArea.translatesAutoresizingMaskIntoConstraints {
+            var v: NSView? = superview
+            while let u = v, !(u is RowView) { v = u.superview }
+            if let b = (v as? RowView)?.loosen(for: self) { b.startRun() }
+            return
+        }
         runArea.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let r = SnippetRun(command: code.trimmingCharacters(in: .whitespacesAndNewlines))
         run = r

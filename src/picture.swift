@@ -182,8 +182,11 @@ final class PictureView: NSView {
         default: super.keyDown(with: e)
         }
     }
-    override func mouseDown(with e: NSEvent) { dragged = false; window?.makeFirstResponder(self) }
+    private var pressed = NSPoint.zero
+    override func mouseDown(with e: NSEvent) { dragged = false; pressed = e.locationInWindow; window?.makeFirstResponder(self) }
     override func mouseDragged(with e: NSEvent) {
+        // A click often moves a point or two: that is not a drag.
+        guard dragged || hypot(e.locationInWindow.x - pressed.x, e.locationInWindow.y - pressed.y) > 4 else { return }
         dragged = true
         let c = scroll.contentView
         var b = c.bounds

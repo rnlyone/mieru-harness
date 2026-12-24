@@ -84,38 +84,38 @@ final class MieruLoader: NSView {
         NSAppearance.current = saved
     }
 
+    /// Set once and left alone: added again at every layout, the loop stuttered.
     private func animate() {
-        for l in [arc, eye, dot] { l.removeAllAnimations() }
-        guard window != nil, !reduceMotion else { return }
-        let phase = CACurrentMediaTime().truncatingRemainder(dividingBy: period)
-        func loop(_ a: CAAnimation) -> CAAnimation {
-            a.duration = period
-            a.repeatCount = .infinity
-            a.timeOffset = phase
-            a.isRemovedOnCompletion = false
-            return a
+        guard window != nil, !reduceMotion else { return [arc, eye, dot].forEach { $0.removeAllAnimations() } }
+        guard arc.animation(forKey: "loop") == nil else { return }
+        // Each ends as it begins, so the loop has no seam, and eases between its values.
+        func loop(_ l: CALayer, _ parts: [(path: String, values: [Double], times: [NSNumber])]) {
+            let g = CAAnimationGroup()
+            g.animations = parts.map { p in
+                let a = CAKeyframeAnimation(keyPath: p.path)
+                a.values = p.values
+                a.keyTimes = p.times
+                a.timingFunctions = p.values.dropFirst().map { _ in CAMediaTimingFunction(name: .easeInEaseOut) }
+                a.duration = period
+                return a
+            }
+            l.add(clocked(g, period), forKey: "loop")
         }
-        // The arc draws itself in, then lets go from its start.
-        let end = CAKeyframeAnimation(keyPath: "strokeEnd")
-        end.values = [0, 1, 1, 1]
-        end.keyTimes = [0, 0.45, 0.8, 1]
-        let start = CAKeyframeAnimation(keyPath: "strokeStart")
-        start.values = [0, 0, 0.999, 0]
-        start.keyTimes = [0, 0.45, 0.8, 1]
-        let g = CAAnimationGroup()
-        g.animations = [end, start]
-        g.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        arc.add(loop(g), forKey: "draw")
+        // The arc draws itself in, then lets go from its start, and is out of sight as it starts over.
+        loop(arc, [("strokeEnd", [0, 1, 1], [0, 0.45, 1]), ("strokeStart", [0, 0, 1], [0, 0.55, 1]), ("opacity", [0, 1, 1, 0], [0, 0.08, 0.92, 1])])
         // The eye breathes, the dot answers half a beat later.
-        let breathe = CAKeyframeAnimation(keyPath: "opacity")
-        breathe.values = [1, 0.55, 1]
-        breathe.keyTimes = [0, 0.5, 1]
-        eye.add(loop(breathe), forKey: "breathe")
-        let pop = CAKeyframeAnimation(keyPath: "transform.scale")
-        pop.values = [1, 1, 1.45, 1]
-        pop.keyTimes = [0, 0.4, 0.6, 0.8]
-        dot.add(loop(pop), forKey: "pop")
+        loop(eye, [("opacity", [1, 0.55, 1], [0, 0.5, 1])])
+        loop(dot, [("transform.scale", [1, 1, 1.45, 1, 1], [0, 0.4, 0.6, 0.8, 1])])
     }
+}
+
+/// An endless loop in step with the clock, whenever it is added.
+private func clocked(_ a: CAAnimation, _ period: CFTimeInterval) -> CAAnimation {
+    a.duration = period
+    a.repeatCount = .infinity
+    a.beginTime = (CACurrentMediaTime() / period).rounded(.down) * period
+    a.isRemovedOnCompletion = false
+    return a
 }
 
 /// A row header for a group of steps: loader, title (with a sheen while live), the
@@ -206,23 +206,21 @@ final class StepHeader: NSView {
     }
 
     private func animateSheen() {
-        sheen.removeAllAnimations()
-        guard window != nil, !reduceMotion else { return }
+        guard window != nil, !reduceMotion else { return sheen.removeAllAnimations() }
+        guard sheen.animation(forKey: "sheen") == nil else { return }
         let a = CABasicAnimation(keyPath: "locations")
         a.fromValue = [-0.4, -0.2, 0.0]
         a.toValue = [1.0, 1.2, 1.4]
-        a.duration = StepHeader.sheenPeriod
-        a.repeatCount = .infinity
-        a.timeOffset = CACurrentMediaTime().truncatingRemainder(dividingBy: StepHeader.sheenPeriod)
-        sheen.add(a, forKey: "sheen")
+        sheen.add(clocked(a, StepHeader.sheenPeriod), forKey: "sheen")
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         timer?.invalidate()
         timer = nil
-        guard live, window != nil else { return }
+        guard live else { return }
         animateSheen()
+        guard window != nil else { return }
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common)
         timer = t

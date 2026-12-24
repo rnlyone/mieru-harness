@@ -56,7 +56,7 @@ enum ScheduleStore {
             let days = Set((e["weekdays"] as? [Int]) ?? [])
             var d = cal.date(bySettingHour: parts.first ?? 9, minute: parts.count > 1 ? parts[1] : 0, second: 0, of: after) ?? after
             for _ in 0..<15 {
-                if d > after, e.str("kind") == "daily" || days.isEmpty || days.contains(cal.component(.weekday, from: d) - 1) { return d }
+                if d > after, e.str("kind") == "daily" || days.contains(cal.component(.weekday, from: d) - 1) { return d }
                 d = cal.date(byAdding: .day, value: 1, to: d) ?? d.addingTimeInterval(86400)
             }
             return nil
@@ -78,7 +78,10 @@ enum ScheduleStore {
         case "daily", "weekly":
             guard let t = time, t.split(separator: ":").count == 2 else { return (nil, "Give `time` as HH:MM.") }
             e["kind"] = kind; e["time"] = t
-            if kind == "weekly" { e["weekdays"] = weekdays ?? [] }
+            if kind == "weekly" {
+                guard let w = weekdays, !w.isEmpty, w.allSatisfy((0...6).contains) else { return (nil, "Give `weekdays` as numbers from 0 (Sunday) to 6 (Saturday).") }
+                e["weekdays"] = w
+            }
         default:
             return (nil, "`kind` is once, every, daily or weekly.")
         }
@@ -187,7 +190,7 @@ enum MieruMCP {
             "at": ["type": "string", "description": "For once: local date and time, e.g. 2026-12-20T09:00"],
             "minutes": ["type": "number", "description": "For every: the interval in minutes"],
             "time": ["type": "string", "description": "For daily and weekly: HH:MM"],
-            "weekdays": ["type": "array", "items": ["type": "integer"], "description": "For weekly: days, 0 = Sunday … 6 = Saturday"]] as J] as J],
+            "weekdays": ["type": "array", "items": ["type": "integer"], "description": "Required for weekly: days, 0 = Sunday … 6 = Saturday"]] as J] as J],
         ["name": "schedule_list", "description": "List the scheduled tasks of this session.",
          "inputSchema": ["type": "object", "properties": [:] as J] as J],
         ["name": "schedule_delete", "description": "Delete a scheduled task by its id.",
@@ -239,7 +242,7 @@ enum MieruMCP {
                         found = list.count < n
                     }
                     reply(id, text(found ? "Deleted." : "No task with that id in this session.", error: !found))
-                case let n? where n.hasPrefix("browser_"):
+                case let n? where n.hasPrefix("browser_") || n == "deck_preview":
                     let (t, bad) = BrowserAgentSocket.call(n, a, session: session)
                     reply(id, text(t, error: bad))
                 default:

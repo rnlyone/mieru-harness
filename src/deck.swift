@@ -110,8 +110,10 @@ final class DeckBridge: NSObject, WKScriptMessageHandler {
     private var pages: [Page] = []
     private var timer: Timer?
     private let disk = DispatchQueue(label: "mieru.deck", qos: .userInitiated)
-    private var notes: NSWindow?
-    private weak var presenting: WKWebView?
+    /// A running presentation: the slides, the notes, the editor it came from, and what to undo at its end.
+    private weak var presenting: WKWebView?, speaker: WKWebView?, editor: WKWebView?
+    private var closers: [() -> Void] = []
+    private var slide = 0
 
     private func modified(_ f: URL) -> Date? { (try? FileManager.default.attributesOfItem(atPath: f.path))?[.modificationDate] as? Date }
 
@@ -149,12 +151,25 @@ final class DeckBridge: NSObject, WKScriptMessageHandler {
                 web.evaluateJavaScript("mieruAsset(\(jsonString(id)), \(jsonString(folder + "/" + u.lastPathComponent)))")
             } catch { say(web, "The picture could not be saved: \(error.localizedDescription)") }
         case "adopt": adopt(m.obj("deck") ?? [:], from: file, web)
-        case "notes": openNotes(m.obj("deck") ?? [:], file, at: m.int("i") ?? 0, web)
-        case "at": notes?.contentView.flatMap { $0 as? WKWebView }?.evaluateJavaScript("mieruAt(\(m.int("i") ?? 0))")
+        case "present":
+            let deck = m.obj("deck") ?? [:], i = m.int("i") ?? 0, notes = m.bool("notes")
+            if m.str("place") != "menu" { present(.full, deck, file, at: i, notes: notes, from: web); return }
+            let menu = NSMenu()
+            for (title, icon, place, notes) in DeckBridge.places(screens: NSScreen.screens.count) {
+                menu.addItem(ClosureMenuItem(title, symbol: icon) { [weak self, weak web] in
+                    guard let self = self, let w = web else { return }
+                    self.present(place, deck, file, at: i, notes: notes, from: w)
+                })
+            }
+            // Under the button it belongs to, its right edges together: the button is at the window's edge.
+            menu.popUp(positioning: nil, at: NSPoint(x: max(0, (m.num("x") ?? 0) - menu.size.width), y: (m.num("y") ?? 0) + 4), in: web)
+        case "at": slide = m.int("i") ?? 0; speaker?.evaluateJavaScript("mieruAt(\(slide), \(m.int("step") ?? 0))")
         case "go":
-            presenting?.evaluateJavaScript("mieruAt(\(m.int("i") ?? 0))")
-            web.evaluateJavaScript("mieruAt(\(m.int("i") ?? 0))")
-        case "ended": notes?.close(); notes = nil
+            slide = m.int("i") ?? 0
+            let at = "mieruAt(\(slide), \(m.int("step") ?? 0))"
+            presenting?.evaluateJavaScript(at)
+            web.evaluateJavaScript(at)
+        case "ended": endPresenting()
         case "export": export(m.str("kind") ?? "", m.obj("deck") ?? [:], file, slide: m.int("i") ?? 0, web)
         default: break
         }
@@ -220,29 +235,126 @@ final class DeckBridge: NSObject, WKScriptMessageHandler {
         do { try jsonText(deck).write(to: out, atomically: true, encoding: .utf8); DocView.onOpen?(out) } catch { say(web, "Not saved: \(error.localizedDescription)") }
     }
 
-    // -- presenting with notes ---------------------------------------------------------------
+    // -- presenting --------------------------------------------------------------------------
 
-    private func openNotes(_ deck: J, _ file: URL, at i: Int, _ web: WKWebView) {
-        notes?.close()
-        presenting = web
+    enum Place { case here, window, screen, full }
+    /// The Present button itself plays in the side panel; these are the places its arrow offers.
+    static func places(screens: Int) -> [(String, String, Place, notes: Bool)] {
+        var out: [(String, String, Place, notes: Bool)] = [("Present in This Window", "macwindow", .here, false), ("Present in Another Window", "macwindow.on.rectangle", .window, false)]
+        if screens > 1 { out.append(("Present on Another Screen", "display.2", .screen, false)) }
+        return out + [("Fullscreen", "arrow.up.left.and.arrow.down.right", .full, false), ("Fullscreen with Notes", "note.text", .full, true)]
+    }
+
+    /// No title bar and above the menu bar; Esc works even if its page does not answer.
+    private final class StageWindow: NSWindow {
+        override var canBecomeKey: Bool { true }
+        override func cancelOperation(_ sender: Any?) { DeckBridge.shared.endPresenting() }
+    }
+
+    /// For checks: no window comes to the front.
+    private let quiet = ProcessInfo.processInfo.environment["MIERU_BACKGROUND"] != nil
+
+    private func page(_ mode: String, _ deck: J, _ file: URL, at i: Int) -> WKWebView? {
         let r = Deck.resolved(deck, file: file, inline: false)
-        guard case .success(let html) = Deck.page(r.deck, file: file, mode: "notes", extra: ["i": i, "data": r.data]), let page = LocalViewer.write(html, for: file) else { return }
+        guard case .success(let html) = Deck.page(r.deck, file: file, mode: mode, extra: ["i": i, "data": r.data, "presenting": true]), let page = LocalViewer.write(html, for: file) else { return nil }
         let config = WKWebViewConfiguration()
         config.userContentController.add(self, name: "mieruDeck")
         let w = WKWebView(frame: NSRect(x: 0, y: 0, width: 960, height: 640), configuration: config)
+        w.setValue(false, forKey: "drawsBackground")
         w.loadFileURL(page, allowingReadAccessTo: URL(fileURLWithPath: "/"))
-        let win = NSWindow(contentRect: w.frame, styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
-        win.title = "Speaker Notes"
+        return w
+    }
+
+    /// Lays a page over everything in one of Mieru's windows.
+    private func cover(_ w: WKWebView, _ window: NSWindow) {
+        guard let content = window.contentView else { return }
+        w.frame = content.bounds
+        w.autoresizingMask = [.width, .height]
+        content.addSubview(w)
+        window.makeFirstResponder(w)
+        closers.append { [weak window] in
+            w.removeFromSuperview()
+            window?.makeFirstResponder(nil)
+        }
+    }
+
+    private func open(_ w: WKWebView, title: String, _ frame: NSRect, bare: Bool) -> NSWindow {
+        let win = bare ? StageWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            : NSWindow(contentRect: frame, styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        win.title = title
         win.isReleasedWhenClosed = false
+        win.backgroundColor = bare ? .black : .windowBackgroundColor
+        w.frame = NSRect(origin: .zero, size: frame.size)
         win.contentView = w
-        // On the screen the slides are not on, when there is one.
-        let other = NSScreen.screens.first { $0 != web.window?.screen } ?? NSScreen.main
-        if let v = other?.visibleFrame { win.setFrameOrigin(NSPoint(x: v.midX - 480, y: v.midY - 320)) }
+        closers.append { win.orderOut(nil); win.contentView = nil }
+        return win
+    }
+
+    func present(_ place: Place, _ deck: J, _ file: URL, at i: Int, notes: Bool, from web: WKWebView) {
+        endPresenting()
+        guard let main = web.window, let here = main.screen ?? NSScreen.main, let slides = page("show", deck, file, at: i) else { return say(web, "The slides could not be shown.") }
+        presenting = slides
+        editor = web
+        slide = i
+        let other = NSScreen.screens.first { $0 != here }
+        switch place {
+        case .here: cover(slides, main)
+        case .window:
+            let ratio = CGFloat((deck.obj("size")?.num("h") ?? 720) / max(1, deck.obj("size")?.num("w") ?? 1280))
+            let v = here.visibleFrame, width = min(960, v.width - 80)
+            let win = open(slides, title: Deck.name(file) + " — Slides", NSRect(x: v.midX - width / 2, y: v.midY - width * ratio / 2, width: width, height: width * ratio), bare: false)
+            win.collectionBehavior = [.fullScreenPrimary]
+            let watch = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: win, queue: .main) { [weak self] _ in self?.endPresenting() }
+            closers.append { NotificationCenter.default.removeObserver(watch) }
+            if !quiet { win.makeKeyAndOrderFront(nil) }
+            win.makeFirstResponder(slides)
+        case .screen, .full:
+            let screen = place == .screen ? other ?? here : here
+            let win = open(slides, title: "Slides", screen.frame, bare: true)
+            win.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
+            if place == .full {
+                // Full screen on the one screen: switching to another app must get past it.
+                win.hidesOnDeactivate = true
+                if !quiet { win.makeKeyAndOrderFront(nil) }
+                win.makeFirstResponder(slides)
+                if notes { floatingNotes(deck, file, at: i, away: screen) }
+            } else {
+                if !quiet { win.orderFront(nil) }
+                // The speaker's notes take over Mieru's own window, which also takes the keys.
+                if let n = page("notes", deck, file, at: i) { speaker = n; cover(n, main); if !quiet { main.makeKeyAndOrderFront(nil) } }
+                // The other screen unplugged: nothing is left to present on.
+                let watch = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+                    if NSScreen.screens.count < 2 { self?.endPresenting() }
+                }
+                closers.append { NotificationCenter.default.removeObserver(watch) }
+            }
+        }
+    }
+
+    private func floatingNotes(_ deck: J, _ file: URL, at i: Int, away screen: NSScreen) {
+        guard let w = page("notes", deck, file, at: i) else { return }
+        speaker = w
+        let other = NSScreen.screens.first { $0 != screen } ?? screen
+        let v = other.visibleFrame
+        let win = open(w, title: "Speaker Notes", NSRect(x: v.midX - 480, y: v.midY - 320, width: 960, height: 640), bare: false)
         // A full-screen space of its own would hide it on a Mac with one screen.
         win.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
-        win.level = .floating
-        win.makeKeyAndOrderFront(nil)
-        notes = win
+        // Above the slides.
+        win.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 2)
+        win.hidesOnDeactivate = true
+        if !quiet { win.orderFront(nil) }
+    }
+
+    func endPresenting() {
+        guard !closers.isEmpty else { return }
+        let undo = closers
+        closers = []
+        presenting = nil
+        speaker = nil
+        undo.forEach { $0() }
+        // The editor shows the slide the talk stopped on.
+        editor?.evaluateJavaScript("mieruEnded(\(slide))")
+        if let w = editor, !quiet { w.window?.makeKeyAndOrderFront(nil); w.window?.makeFirstResponder(w) }
     }
 
     // -- exporting ---------------------------------------------------------------------------

@@ -17,6 +17,7 @@ button:hover{background:var(--line)}button:disabled{opacity:.4;cursor:default}bu
 #bar .gap{flex:1}#bar .sep{width:1px;height:18px;background:var(--line);margin:0 4px;flex:none}
 #say{color:var(--soft);padding:0 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .go{background:var(--sel);color:#fff}.go:hover{background:var(--sel);filter:brightness(1.1)}
+.split{display:inline-flex}.split .go:first-child{border-radius:6px 0 0 6px}.split .go:last-child{border-radius:0 6px 6px 0;padding:4px 7px;border-left-color:rgba(255,255,255,.35)}
 #thumbs{grid-area:thumbs;overflow:auto;padding:10px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:10px}
 .thumb{position:relative;flex:none;border-radius:6px;overflow:hidden;box-shadow:0 0 0 1px var(--line);cursor:pointer;background:#fff}
 .thumb.now{box-shadow:0 0 0 2.5px var(--sel)}.thumb.skip>.slide{opacity:.3}
@@ -36,7 +37,7 @@ button:hover{background:var(--line)}button:disabled{opacity:.4;cursor:default}bu
 .el td{border:1.5px solid;padding:.35em .6em;vertical-align:middle;overflow-wrap:break-word}
 .el td:focus{outline:4px solid var(--sel);outline-offset:-4px}
 #ring{position:absolute;pointer-events:none}
-.ring{position:absolute;border:1.5px solid var(--sel)}
+.ring{position:absolute;border:1.5px solid var(--sel)}.when{position:absolute;transform:translateY(-100%);padding:0 6px;border-radius:8px;background:var(--sel);color:#fff;font:600 10px/16px -apple-system;white-space:nowrap}
 .ring.locked{border-style:dashed}
 .h{position:absolute;width:10px;height:10px;margin:-5px;border-radius:3px;background:#fff;border:1.5px solid var(--sel);pointer-events:auto}
 #float{position:absolute;display:flex;gap:1px;align-items:center;padding:3px;border-radius:9px;background:var(--bg);box-shadow:0 0 0 1px var(--line),0 5px 18px rgba(0,0,0,.22);z-index:5}
@@ -62,12 +63,12 @@ body.fixed .edit{display:none}
  #thumbs{flex-direction:row;border:0;border-top:1px solid var(--line);padding:8px}body.grid #thumbs{grid-area:2/1/6/2}
  #props{border:0;border-top:1px solid var(--line);max-height:148px;padding:6px 12px;columns:2;column-gap:22px}#props label,#props .row{break-inside:avoid}#props h2{margin:4px 0}}
 #show{position:fixed;inset:0;z-index:50;background:#000;cursor:none;display:none}#show.live{display:block}
+#show .x{position:absolute;right:12px;top:12px;width:30px;height:30px;padding:0;border-radius:15px;background:rgba(0,0,0,.55);color:#fff;opacity:.75;cursor:pointer}#show .x:hover{opacity:1}#show.panel{cursor:default}
 #show .n{position:absolute;right:16px;bottom:12px;color:#fff;mix-blend-mode:difference;opacity:.55;font-size:13px}
-.speaker{height:100%;display:grid;grid-template:auto minmax(0,1fr) auto/3fr 2fr;gap:16px;padding:18px;background:#111419;color:#eef1f5}
+.speaker{height:100%;display:grid;grid-template:auto minmax(0,1fr) auto/3fr 2fr;gap:16px;padding:34px 18px 18px;background:#111419;color:#eef1f5}
 .speaker .now,.speaker .next{position:relative;background:#000;border-radius:8px;overflow:hidden}
 .speaker .text{grid-column:1/3;overflow:auto;font-size:21px;line-height:1.5;white-space:pre-wrap}
 .speaker .foot{grid-column:1/3;display:flex;align-items:center;gap:14px;font-variant-numeric:tabular-nums;font-size:17px}
-@media (prefers-reduced-motion:no-preference){#show .slide{animation:in .22s ease-out}@keyframes in{from{opacity:0}}}
 </style></head><body>
 <script>
 const BOOT = /*BOOT*/null;
@@ -85,7 +86,7 @@ function tidy(d) {
   d.theme = d.theme || {}; d.theme.fonts = { head: 'System', body: 'System', ...d.theme.fonts };
   d.theme.colors = { bg: '#FFFFFF', ink: '#14181F', accent: '#4F6BFF', ...d.theme.colors };
   d.slides = Array.isArray(d.slides) && d.slides.length ? d.slides : [{ layout: 'blank', elements: [] }];
-  const ids = new Set(), one = (o, p) => { if (!o.id || ids.has(o.id)) o.id = uid(p); ids.add(o.id); };
+  const ids = new Set(), one = (o, p) => { if (!o.id || ids.has(o.id)) { if (o.id && p === 'e') o.morph = o.morph || o.id; o.id = uid(p); } ids.add(o.id); };
   for (const s of d.slides) { one(s, 's'); s.elements = (Array.isArray(s.elements) ? s.elements : []).filter(e => e && e.type);
     for (const e of s.elements) { one(e, 'e'); e.x = +e.x || 0; e.y = +e.y || 0; e.w = Math.max(1, +e.w || 400); e.h = Math.max(1, +e.h || (e.shape === 'line' || e.shape === 'arrow' ? 1 : 200)); } }
   return d;
@@ -95,7 +96,7 @@ const font = (f, role) => { f = f || (/title|head|section/.test(role || '') ? de
 const place = s => /^(data:|https?:)/.test(s) ? s : 'file://' + ((s[0] === '/' ? '' : BOOT.dir + '/') + s).split('/').map(encodeURIComponent).join('/');
 /// WebKit keeps one clock for each picture address, so an animated SVG shown again stays at its
 /// end. A slide that comes on stage asks for its SVGs under a new address: they start over.
-let turn = 0, turns = 0, onStage;
+let turn = 0, turns = 0, onStage, came;
 const source = s => { const u = place(s); return !turn || /^https?:/.test(u) || !/\.svg$|^data:image\/svg/i.test(u) ? u : u.startsWith('data:') ? u.replace('svg+xml', 'svg+xml;turn=' + turn) : u + '?turn=' + turn; };
 /// Draws with the SVGs starting over, or with those already running.
 const staged = (again, f) => { turn = again ? ++turns : turns; const v = f(); turn = 0; return v; };
@@ -103,13 +104,23 @@ const staged = (again, f) => { turn = again ? ++turns : turns; const v = f(); tu
 // -- drawing -------------------------------------------------------------------------------
 const NS = 'http://www.w3.org/2000/svg';
 const svg = (tag, a = {}, ...kids) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); e.append(...kids); return e; };
+/// Adds `text` to `into`, `**bold**` and `{accent|coloured}` shown as such; anything else stays as written.
+function rich(into, text) {
+  const re = /\*\*(.+?)\*\*|\{(#[0-9a-fA-F]{3,8}|\w+)\|([^{}]*)\}/g; let from = 0, m;
+  while ((m = re.exec(text))) {
+    if (m[2] && m[2][0] !== '#' && !deck.theme.colors[m[2]]) { re.lastIndex = m.index + 1; continue; }
+    into.append(text.slice(from, m.index)); const e = make(m[1] ? 'b' : 'span'); if (m[2]) e.style.color = color(m[2]);
+    into.append(rich(e, m[1] || m[3])); from = re.lastIndex = m.index + m[0].length;
+  }
+  into.append(text.slice(from)); return into;
+}
 function words(el, into = make('div', { className: 't' })) {
   const s = el.style || {}, shape = el.type === 'shape', c = into.style;
   Object.assign(c, { fontFamily: font(s.font, el.role), fontSize: (s.size || 32) + 'px', fontWeight: s.weight === 'bold' ? 700 : s.weight || 400, fontStyle: s.italic ? 'italic' : '',
-    textDecoration: s.underline ? 'underline' : '', color: color(s.color || (shape ? 'bg' : 'ink')), textAlign: s.align || (shape ? 'center' : 'left'), lineHeight: s.lineHeight || 1.25,
+    textDecoration: s.underline ? 'underline' : '', letterSpacing: s.tracking ? s.tracking + 'px' : '', color: color(s.color || (shape ? 'bg' : 'ink')), textAlign: s.align || (shape ? 'center' : 'left'), lineHeight: s.lineHeight || 1.25,
     justifyContent: { middle: 'center', bottom: 'flex-end' }[s.valign || (shape ? 'middle' : 'top')] || 'flex-start', padding: shape ? '12px 18px' : 0 });
   into.replaceChildren(...String(el.text || '').split('\n').map(l => { const m = l.match(/^(\s*)[-•] (.*)/);
-    return m ? make('div', { className: 'li', style: 'margin-left:' + m[1].length / 2 * 1.1 + 'em' }, make('span', { textContent: m[2] })) : make('div', { textContent: l || '\u200b' }); }));
+    return m ? make('div', { className: 'li', style: 'margin-left:' + m[1].length / 2 * 1.1 + 'em' }, rich(make('span'), m[2])) : rich(make('div'), l || '\u200b'); }));
   return into;
 }
 /// `p` percent of color a over b. (CSS color-mix needs a newer WebKit than macOS 10.15 has.)
@@ -149,7 +160,7 @@ function draw(el) {
   else if (el.type === 'image') { const i = make('img', { alt: el.alt || '', draggable: false, src: el.src ? source(el.src) : '' }); i.style.objectFit = el.fit || 'contain'; i.style.borderRadius = (el.radius || 0) + 'px'; e.append(i); }
   else if (el.type === 'chart') e.append(chart(el));
   else if (el.type === 'table') { const s = el.style || {}, t = make('table');
-    (el.rows || []).forEach((r, y) => t.append(make('tr', {}, ...r.map((c, x) => { const d = make('td', { textContent: c ?? '' }); d.dataset.at = y + ',' + x; Object.assign(d.style, { fontWeight: y ? 400 : 700, borderColor: `rgba(${rgb('ink')},.22)`, background: y ? '' : color(el.fill || 'accent'), color: y ? '' : color('bg'), textAlign: s.align || '' }); return d; }))));
+    (el.rows || []).forEach((r, y) => t.append(make('tr', {}, ...r.map((c, x) => { const d = rich(make('td'), String(c ?? '')); d.dataset.at = y + ',' + x; Object.assign(d.style, { fontWeight: y ? 400 : 700, borderColor: `rgba(${rgb('ink')},.22)`, background: y ? '' : color(el.fill || 'accent'), color: y ? '' : color('bg'), textAlign: s.align || '' }); return d; }))));
     Object.assign(t.style, { fontFamily: font(s.font), fontSize: (s.size || 24) + 'px', color: color(s.color || 'ink') }); e.append(t); }
   else if (el.type === 'shape') {
     const k = el.shape || 'rect', line = k === 'line' || k === 'arrow', fill = color(el.fill ?? 'accent'), st = color(el.stroke), sw = el.strokeWidth ?? (line ? 4 : st ? 2 : 0);
@@ -168,25 +179,172 @@ function slideView(s, scale, into = make('div', { className: 'slide' })) {
 }
 const shown = () => deck.slides.map((s, i) => i).filter(i => !deck.slides[i].skip);
 /// A slide as large as `box` allows, centred.
-function fitted(i, box) { const k = Math.min(box.clientWidth / deck.size.w, box.clientHeight / deck.size.h), v = slideView(deck.slides[i], k); v.style.left = (box.clientWidth - deck.size.w * k) / 2 + 'px'; v.style.top = (box.clientHeight - deck.size.h * k) / 2 + 'px'; return v; }
+function seat(v, box) { const k = Math.min(box.clientWidth / deck.size.w, box.clientHeight / deck.size.h); Object.assign(v.style, { transform: `scale(${k})`, left: (box.clientWidth - deck.size.w * k) / 2 + 'px', top: (box.clientHeight - deck.size.h * k) / 2 + 'px' }); return v; }
+function fitted(i, box) { return seat(slideView(deck.slides[i], 1), box); }
+
+// -- animation, while presenting (and once in the editor when one is picked) ----------------
+const ANIMS = [['', 'None'], ['fade', 'Fade in'], ['rise', 'Rise'], ['zoom', 'Grow'], ['wipe', 'Wipe'], ['draw', 'Draw'], ['count', 'Count up']];
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+/// Numbers in the element run up to what they say, written the way they are written.
+function countUp(node, delay) {
+  const walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT), texts = [];
+  while (walk.nextNode()) if (/\d/.test(walk.currentNode.data)) texts.push(walk.currentNode);
+  for (const t of texts) {
+    const full = t.data, part = p => full.replace(/\d+([.,]\d+)*/g, n => { const d = n.match(/[.,](\d{1,2})$/), whole = d ? n.slice(0, -d[0].length) : n, group = (whole.match(/[.,]/) || [''])[0];
+      const [a, b] = (+(whole.replace(/[.,]/g, '') + (d ? '.' + d[1] : '')) * p).toFixed(d ? d[1].length : 0).split('.'); return (group ? a.replace(/\B(?=(\d{3})+$)/g, group) : a) + (b ? d[0][0] + b : ''); });
+    const from = performance.now() + delay, tick = now => { const p = Math.max(0, Math.min(1, (now - from) / 900)); t.data = p < 1 ? part(1 - (1 - p) ** 3) : full; if (p < 1 && t.isConnected) requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  }
+}
+/// Plays one element in. `draw` runs lines along and grows bars; with neither, it wipes.
+function enter(node, kind, delay) {
+  const to = node.style.opacity || 1, run = (n, frames, ms = 550, wait = delay) => n.animate(frames, { duration: ms, delay: wait, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards' });
+  if (kind === 'draw') {
+    const lines = node.querySelectorAll('polyline, line'), bars = node.querySelectorAll('rect'), dots = node.querySelectorAll('circle, polygon');
+    if (lines.length || bars.length) {
+      run(node, [{ opacity: 0 }, { opacity: to }], 200);
+      for (const l of lines) { const n = l.getTotalLength ? l.getTotalLength() : 0; if (n) run(l, [{ strokeDasharray: n, strokeDashoffset: n }, { strokeDasharray: n, strokeDashoffset: 0 }], 900); }
+      // ponytail: a bar below zero grows from its own foot, not from the axis
+      bars.forEach((b, i) => { b.style.transformBox = 'fill-box'; b.style.transformOrigin = '50% 100%'; run(b, [{ transform: 'scaleY(0)' }, { transform: 'scaleY(1)' }], 600, delay + i * 60); });
+      for (const d of dots) run(d, [{ opacity: 0 }, { opacity: 1 }], 250, delay + 800);
+      return;
+    }
+    kind = 'wipe';
+  }
+  const from = { rise: { opacity: 0, transform: 'translateY(48px)' }, zoom: { opacity: 0, transform: 'scale(.82)' }, wipe: { clipPath: 'inset(0 100% 0 0)' } }[kind] || { opacity: 0 };
+  run(node, [from, { opacity: to, transform: 'none', ...(from.clipPath && { clipPath: 'inset(0 0 0 0)' }) }]);
+  if (kind === 'count') countUp(node, delay);
+}
+/// What is the same thing on two slides: by its `morph` name or id, else by what it says or shows.
+function pairs(a, b) {
+  const left = [...a], out = new Map(), name = e => e.morph || e.id, held = e => e.text || e.src || e.dataRef || (e.rows && JSON.stringify(e.rows));
+  const take = (e, same) => { const i = left.findIndex(o => o.type === e.type && same(o)); if (i >= 0) out.set(e, ...left.splice(i, 1)); };
+  b.forEach(e => take(e, o => name(o) === name(e)));
+  b.filter(e => !out.has(e) && held(e)).forEach(e => take(e, o => held(o) === held(e)));
+  return out;
+}
+/// PowerPoint's Morph: what both slides have moves, grows and recolours into place; the rest
+/// fades. Returns the ids that moved, which have no entrance of their own.
+function morph(view, from, to) {
+  const ms = 700, run = (n, frames, more) => n.animate(frames, { duration: ms, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'backwards', ...more });
+  const match = pairs(from.elements, to.elements), left = new Set(from.elements), moved = new Set(), ghosts = [];
+  const node = id => view.querySelector(`[data-id="${CSS.escape(id)}"]`), box = ['left', 'top', 'width', 'height', 'opacity'];
+  const tween = (a, b, keys) => { const k = keys.filter(k => a.style[k] && b.style[k] && a.style[k] !== b.style[k]); if (k.length) run(b, [a, b].map(n => Object.fromEntries(k.map(x => [x, n.style[x]])))); };
+  const drawn = e => { const n = draw(e); n.removeAttribute('data-id'); n.style.opacity = n.style.opacity || '1'; return n; };
+  const ghost = (e, frames, more) => { const g = drawn(e), a = run(g, frames(g), { fill: 'both', ...more }); a.onfinish = () => g.remove(); ghosts.push(g); };
+  // what an element shows that cannot turn into something else bit by bit: it crossfades
+  const look = e => JSON.stringify([e.shape, e.text, e.src, e.chart, e.dataRef, e.rows, e.flip, /line|arrow|diamond|triangle/.test(e.shape || '') && [e.fill, e.stroke]]);
+  for (const e of to.elements) {
+    const o = match.get(e), n = node(e.id); if (!n) continue;
+    if (!o) { if ((!e.anim || e.anim === 'none') && !e.click) run(n, [{ opacity: 0 }, { opacity: n.style.opacity || 1 }], { delay: ms * .45, duration: ms * .55 }); continue; }
+    left.delete(o); moved.add(e.id);
+    const old = drawn(o), end = n.style.opacity || '1'; n.style.opacity = end;
+    tween(old, n, [...box, 'backgroundColor', 'borderColor', 'borderWidth', 'borderRadius']);
+    const a = old.querySelector('.t'), b = n.querySelector('.t'); if (a && b) tween(a, b, ['color', 'fontSize']);
+    if (look(o) !== look(e)) {
+      ghost(o, g => [Object.fromEntries(box.map(k => [k, g.style[k]])), { ...Object.fromEntries(box.map(k => [k, n.style[k]])), opacity: 0 }]);
+      run(n, [{ opacity: 0 }, { opacity: end }]);
+    }
+  }
+  for (const o of left) ghost(o, g => [{ opacity: g.style.opacity }, { opacity: 0 }], { duration: ms * .5 });
+  view.prepend(...ghosts);
+  if (color(from.bg || 'bg') !== color(to.bg || 'bg')) run(view, [{ backgroundColor: color(from.bg || 'bg') }, { backgroundColor: color(to.bg || 'bg') }]);
+  return moved;
+}
+// An element can wait for a click (`click`), go away on one (`until`), or give its lines or
+// table rows one click each (`by: 'line'`); indented and empty lines come with the one above.
+function lineClicks(e) {
+  let n = (+e.click || 1) - 1;
+  return e.type === 'table' ? (e.rows || []).slice(1).map(() => ++n) : String(e.text || '').split('\n').map((l, i) => i && /^\s|^$/.test(l) ? Math.max(n, +e.click || 1) : ++n);
+}
+const clicks = s => Math.max(0, ...s.elements.map(e => Math.max(+e.until || 0, e.by === 'line' ? Math.max(0, ...lineClicks(e)) : +e.click || 0)));
+/// Whether an element is on the slide after `k` clicks.
+const on = (e, k) => !(e.by !== 'line' && e.click && k < e.click) && !(e.until && k >= e.until);
+/// Shows the slide as it is after `k` clicks; `moving` plays what click `k` brings and takes.
+function apply(view, s, k, moving) {
+  const play = moving && view.animate && !still();
+  for (const e of s.elements) {
+    const node = view.querySelector(`[data-id="${CSS.escape(e.id)}"]`); if (!node) continue;
+    const kind = e.anim && e.anim !== 'none' ? e.anim : 'fade', wait = Math.max(0, +e.delay || 0) * 1000, gone = e.until && k >= e.until;
+    const set = (n, here, comes, leaves) => {
+      n.style.visibility = here ? '' : 'hidden';
+      if (play && here && comes) enter(n, kind, wait);
+      if (play && leaves) n.animate([{ opacity: n.style.opacity || 1, visibility: 'visible' }, { opacity: 0, visibility: 'visible' }], { duration: 350 });
+    };
+    set(node, on(e, k), e.by !== 'line' && k === e.click, k === e.until);
+    if (e.by === 'line') { const at = lineClicks(e); node.querySelectorAll(e.type === 'table' ? 'tr + tr' : '.t > div').forEach((n, i) => set(n, !gone && k >= at[i], k === at[i], false)); }
+  }
+}
+/// The place one press away from slide `i` after `k` clicks: the next click, else the next slide.
+function beside(i, k, d) {
+  if (d > 0 ? k < clicks(deck.slides[i]) : k > 0) return [i, k + d];
+  const list = shown(), j = list[list.indexOf(i) + d];
+  return j == null ? [i, k] : [j, d > 0 ? 0 : clicks(deck.slides[j])];
+}
+/// A slide coming on stage, `was` being the one shown until now, `wasStep` clicks into it.
+function arrive(view, was, s, wasStep = was && clicks(was)) {
+  if (!view.animate || still()) return;
+  // going back over a morph undoes it
+  const back = was && deck.slides.indexOf(was) > deck.slides.indexOf(s), kind = back && was.transition === 'morph' ? 'morph' : s.transition;
+  if (kind === 'morph' && was) return play(view, s, morph(view, { ...was, elements: was.elements.filter(e => on(e, wasStep)) }, s));
+  if ((kind === 'push' || kind === 'wipe') && was && view.parentNode === stage) swap(view, was, wasStep, kind, back ? -1 : 1); else turnIn(view, s);
+  play(view, s);
+}
+/// Push and Wipe need the slide that leaves to stay while the new one comes.
+function swap(view, was, wasStep, kind, d) {
+  const old = fitted(deck.slides.indexOf(was), stage), how = { duration: 500, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'both' }, w = stage.clientWidth * d;
+  apply(old, was, wasStep, false); old.classList.add('leaving'); view.before(old);
+  if (kind === 'push') old.animate([{ marginLeft: '0px' }, { marginLeft: -w + 'px' }], how);
+  const a = view.animate(kind === 'push' ? [{ marginLeft: w + 'px' }, { marginLeft: '0px' }] : [{ clipPath: d > 0 ? 'inset(0 100% 0 0)' : 'inset(0 0 0 100%)' }, { clipPath: 'inset(0 0 0 0)' }], how);
+  a.onfinish = () => { old.remove(); a.cancel(); };
+}
+/// The elements of a slide that have an animation come in one after another, in their order;
+/// `delay` (seconds) sets an element's own moment, so that several can come together.
+function play(view, s, moved) {
+  if (!view || !view.animate || still()) return;
+  let n = 0;
+  for (const e of s.elements) if (e.anim && e.anim !== 'none' && !e.click && e.by !== 'line' && !(moved && moved.has(e.id))) { const node = view.querySelector(`[data-id="${CSS.escape(e.id)}"]`); if (node) enter(node, e.anim, e.delay != null ? Math.max(0, +e.delay || 0) * 1000 : 250 + 180 * n++); }
+}
+/// The slide itself coming on.
+function turnIn(view, s) {
+  const kind = s.transition || 'fade'; if (kind === 'none' || !view.animate || still()) return;
+  const t = view.style.transform, from = { slide: { opacity: 0, marginLeft: '8%' }, zoom: { opacity: 0, transform: t + ' translate(4%, 4%) scale(.92)' } }[kind] || { opacity: 0 };
+  view.animate([from, { opacity: 1, marginLeft: '0', transform: t }], { duration: kind === 'fade' ? 220 : 380, easing: 'ease-out' });
+}
 
 // -- presenting ----------------------------------------------------------------------------
 const stage = make('div', { id: 'show', role: 'dialog', 'aria-label': 'Presentation' });
 let live = false;
-function show(i, tell = true) {
+let step = 0;
+const counter = make('div', { className: 'n' });
+/// In the panel the pointer stays, and a button ends it as Esc does.
+const leave = make('button', { className: 'x', textContent: '✕', title: 'Stop presenting (Esc)', 'aria-label': 'Stop presenting', onclick: e => { e.stopPropagation(); stop(); } });
+/// Puts slide `i` up as it is after `k` clicks.
+function show(i, tell = true, k = 0) {
   const list = shown(); if (!list.length) return;
-  at = list.includes(i) ? i : list.find(k => k > i) ?? list[list.length - 1];
-  onStage = null; stage.replaceChildren(staged(true, () => fitted(at, stage)), make('div', { className: 'n', textContent: list.indexOf(at) + 1 + ' / ' + list.length }));
+  at = list.includes(i) ? i : list.find(x => x > i) ?? list[list.length - 1];
+  const s = deck.slides[at], was = deck.slides.find(x => x.id === came), old = $('.slide:not(.leaving)', stage), wasStep = step;
+  step = Math.max(0, Math.min(+k || 0, clicks(s)));
+  counter.textContent = list.indexOf(at) + 1 + ' / ' + list.length;
   stage.setAttribute('aria-label', `Slide ${list.indexOf(at) + 1} of ${list.length}`);
-  if (tell) post({ op: 'at', i: at });
+  if (came === s.id && old && step !== wasStep) apply(old, s, step, step === wasStep + 1);   // another click on the same slide
+  else {
+    const v = staged(true, () => fitted(at, stage)); onStage = null;
+    stage.replaceChildren(v, counter, ...(BOOT.mode === 'edit' ? [leave] : [])); apply(v, s, step, false);
+    if (came !== s.id) { came = s.id; arrive(v, was, s, wasStep); }   // redrawn in place: already arrived
+  }
+  if (tell) post({ op: 'at', i: at, step });
 }
-function move(d) { const list = shown(), k = list.indexOf(at); show(list[Math.max(0, Math.min(list.length - 1, k + d))]); }
-function present(notes) {
-  commitText(); live = true; stage.classList.add('live'); (document.activeElement || document.body).blur();
-  const full = document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen; try { full?.call(document.documentElement)?.catch?.(() => {}); } catch (e) {}
-  show(at); if (notes) post({ op: 'notes', deck, i: at });
+function move(d) { const [i, k] = beside(at, step, d); if (i !== at || k !== step) show(i, true, k); }
+/// The same place again, from a deck or data that changed under it.
+function redraw() { stage.replaceChildren(); show(at, false, step); }
+function start() { live = true; came = null; step = 0; stage.classList.add('live'); stage.classList.toggle('panel', BOOT.mode === 'edit'); stage.replaceChildren(); show(at); }
+/// Mieru puts the slides up: place is 'full', or 'menu' to ask where, under the button at `box`.
+function present(notes, place = 'full', box = {}) { commitText(); (document.activeElement || document.body).blur(); post({ op: 'present', place, notes: !!notes, deck, i: at, x: box.right, y: box.bottom }); }
+function stop() {
+  if (!live) return; if (BOOT.presenting) return post({ op: 'ended' }); if (BOOT.mode === 'show') return;
+  live = false; stage.classList.remove('live'); refresh();
 }
-function stop() { if (!live || BOOT.mode === 'show') return; live = false; stage.classList.remove('live'); if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document); post({ op: 'ended' }); refresh(); }
 function presentKey(e) {
   const k = e.key;
   if (['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'].includes(k)) move(1);
@@ -198,9 +356,6 @@ function presentKey(e) {
   e.preventDefault();
 }
 stage.onclick = e => move(e.clientX < innerWidth * .3 ? -1 : 1);
-let wasFull = false;
-for (const n of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(n, () => { const on = !!(document.fullscreenElement || document.webkitFullscreenElement); if (wasFull && !on) stop(); wasFull = on; });
-
 // -- editing -------------------------------------------------------------------------------
 const undo = [], redo = []; let saved = '', timer, zoom = 0;
 const now = () => deck.slides[at], pick = () => now().elements.filter(e => sel.includes(e.id));
@@ -230,7 +385,7 @@ function add(el) {
 }
 const TOOLS = { t: () => add({ type: 'text', text: '', w: 700, h: 70, style: { size: 40, color: 'ink' } }), r: () => add({ type: 'shape', shape: 'rect', fill: 'accent' }), R: () => add({ type: 'shape', shape: 'roundedRect', fill: 'accent', radius: 24 }),
   o: () => add({ type: 'shape', shape: 'oval', fill: 'accent', w: 260, h: 260 }), d: () => add({ type: 'shape', shape: 'diamond', fill: 'accent', w: 260, h: 260 }), l: () => add({ type: 'shape', shape: 'line', stroke: 'ink', w: 500, h: 1 }), L: () => add({ type: 'shape', shape: 'arrow', stroke: 'ink', w: 500, h: 1 }) };
-const dup = () => { if (!sel.length) return change(() => { const c = clone(now()); c.id = uid('s'); c.elements.forEach(e => e.id = uid('e')); deck.slides.splice(++at, 0, c); }); change(() => { const c = pick().map(e => ({ ...clone(e), id: uid('e'), x: e.x + 24, y: e.y + 24, locked: false })); now().elements.push(...c); sel = c.map(e => e.id); }); };
+const dup = () => { if (!sel.length) return change(() => { const c = clone(now()); c.id = uid('s'); c.elements.forEach(e => { e.morph = e.morph || e.id; e.id = uid('e'); }); deck.slides.splice(++at, 0, c); }); change(() => { const c = pick().map(e => ({ ...clone(e), id: uid('e'), x: e.x + 24, y: e.y + 24, locked: false })); now().elements.push(...c); sel = c.map(e => e.id); }); };
 const drop = () => { if (sel.length) change(() => { now().elements = now().elements.filter(e => !sel.includes(e.id)); sel = []; }); };
 const dropSlide = (i = at) => deck.slides.length > 1 ? change(() => { deck.slides.splice(i, 1); at = Math.min(at, deck.slides.length - 1); sel = []; }) : say('A deck keeps at least one slide.');
 const shift = (i, to) => { if (to < 0 || to >= deck.slides.length || i === to) return; change(() => { const [s] = deck.slides.splice(i, 1); deck.slides.splice(to, 0, s); at = to; }); };
@@ -241,14 +396,15 @@ const put = (k, v) => change(() => pick().forEach(e => { v === undefined ? delet
 function edit(id) {
   const el = now().elements.find(e => e.id === id), box = $(`#stage [data-id="${id}"]`); if (!el || !box || BOOT.fixed) return;
   sel = [id];
-  if (el.type === 'table') { box.querySelectorAll('td').forEach(d => d.contentEditable = 'plaintext-only'); editing = { el, box, table: true }; const c = $('td', box); c.focus(); marks(); return; }
+  if (el.type === 'table') { box.querySelectorAll('td').forEach(d => { const [y, x] = d.dataset.at.split(','); d.textContent = el.rows[y][x] ?? ''; d.contentEditable = 'plaintext-only'; }); editing = { el, box, table: true, slide: now().id, was: JSON.stringify(el) }; const c = $('td', box); c.focus(); marks(); return; }
   if (el.type !== 'text' && !(el.type === 'shape' && !/line|arrow/.test(el.shape))) return;
   let t = $('.t', box); if (!t) { t = words(el); t.style.position = 'absolute'; t.style.inset = 0; box.append(t); }
-  t.textContent = el.text || ''; t.contentEditable = 'plaintext-only'; editing = { el, box, t }; t.focus(); getSelection().selectAllChildren(t); marks();
+  t.textContent = el.text || ''; t.contentEditable = 'plaintext-only'; editing = { el, box, t, slide: now().id, was: JSON.stringify(el) }; t.focus(); getSelection().selectAllChildren(t); marks();
 }
 function commitText() {
-  if (!editing) return; const { el, box, t, table } = editing; editing = null;
+  if (!editing) return; const { el, box, t, table, slide, was } = editing; editing = null;
   change(() => { if (table) el.rows = el.rows.map((r, y) => r.map((c, x) => { const v = $(`[data-at="${y},${x}"]`, box).textContent; return typeof c === 'number' && v.trim() !== '' && !isNaN(v) ? +v : v; })); else { el.text = t.innerText.replace(/\u200b/g, '').replace(/\n$/, ''); if (!el.text && el.type === 'text' && !el.role) now().elements = now().elements.filter(e => e !== el); } });
+  rebase(slide, [[el, was]]);
 }
 
 // -- the editor's parts --------------------------------------------------------------------
@@ -269,6 +425,7 @@ function marks() {
   const place = (e, s) => Object.assign(s.style, { left: e.x * scale + 'px', top: e.y * scale + 'px', width: e.w * scale + 'px', height: e.h * scale + 'px' });
   for (const e of pick()) { const b = make('div', { className: 'ring' + (e.locked ? ' locked' : '') }); place(e, b); r.append(b);
     if (sel.length === 1 && !e.locked && !editing && !BOOT.fixed) for (const [x, y, c] of [[0, 0, 'nwse'], [.5, 0, 'ns'], [1, 0, 'nesw'], [1, .5, 'ew'], [1, 1, 'nwse'], [.5, 1, 'ns'], [0, 1, 'nesw'], [0, .5, 'ew']]) { const h = make('div', { className: 'h', style: `left:${x * 100}%;top:${y * 100}%;cursor:${c}-resize` }); h.dataset.h = x + ',' + y; b.append(h); } }
+  for (const e of now().elements) if (e.click || e.until || e.by === 'line') r.append(make('span', { className: 'when', title: 'Clicks: comes on' + (e.until ? ', leaves' : ''), textContent: (e.by === 'line' ? '≡ ' : '') + (e.click || (e.by === 'line' ? 1 : '')) + (e.until ? ' – ' + e.until : ''), style: `left:${e.x * scale}px;top:${e.y * scale}px` }));
   (deck.comments || []).forEach((c, i) => { if (c.slide !== now().id) return; const e = now().elements.find(x => x.id === c.element) || { x: 8, y: 8, w: 0 }; r.append(make('button', { className: 'pin' + (c.done ? ' done' : ''), textContent: i + 1, title: c.text, style: `left:${(e.x + e.w) * scale}px;top:${e.y * scale}px`, onclick: v => thread(c, v) })); });
   if (sel.length && !held && !BOOT.fixed) floating();
 }
@@ -309,19 +466,23 @@ function props() {
   const col = (v, f) => make('input', { type: 'color', value: hex(color(v)), oninput: x => f(x.target.value), onchange: () => change.key = null }), menu = (v, l, f) => { const s = make('select', { onchange: x => { f(x.target.value); change.key = null; } }, ...(l.some(o => (o[0] ?? o) === v || o === v) ? l : [v, ...l]).map(o => Array.isArray(o) ? make('option', { value: o[0], textContent: o[1] }) : make('option', { value: o, textContent: o }))); s.value = v; return s; };
   const btn = (t, f, on) => make('button', { textContent: t, onclick: f, className: on ? 'on' : '' }), k = [];
   if (BOOT.fixed) { P.replaceChildren(make('h2', { textContent: 'PowerPoint file' }), make('div', { style: 'color:var(--soft);margin-bottom:8px', textContent: 'Shown converted for reading. Make a Mieru deck of it to edit it here.' }), make('button', { className: 'go', textContent: 'Edit as deck', onclick: () => post({ op: 'adopt', deck }) })); return; }
+  const when = (key, none) => make('input', { type: 'number', min: 0, value: e[key] || '', placeholder: none, onchange: x => { put(key, +x.target.value > 0 ? Math.round(+x.target.value) : undefined); change.key = null; } });
   if (!e) {
     const T = deck.theme; k.push(make('h2', { textContent: 'Slide' }), row('Background', col(now().bg || 'bg', v => change(() => now().bg = v, 'bg'))), row('Skip when presenting', make('input', { type: 'checkbox', checked: !!now().skip, onchange: x => change(() => now().skip = x.target.checked) })),
+      row('Transition', menu(now().transition || 'fade', [['fade', 'Fade'], ['slide', 'Slide'], ['zoom', 'Zoom'], ['push', 'Push'], ['wipe', 'Wipe'], ['morph', 'Morph'], ['none', 'None']], v => { change(() => now().transition = v === 'fade' ? undefined : v); arrive($('#stage'), deck.slides[at - 1], now()); })),
       make('h2', { textContent: 'Theme' }), row('Background', col('bg', v => change(() => T.colors.bg = v, 'tbg'))), row('Text', col('ink', v => change(() => T.colors.ink = v, 'tink'))), row('Accent', col('accent', v => change(() => T.colors.accent = v, 'tacc'))),
       row('Heading font', menu(T.fonts.head, FONTS, v => change(() => T.fonts.head = v))), row('Body font', menu(T.fonts.body, FONTS, v => change(() => T.fonts.body = v))));
   } else {
     const s = e.style || {}, line = /line|arrow/.test(e.shape || '');
-    if (e.type !== 'image' && e.type !== 'chart' && !line) k.push(make('h2', { textContent: 'Text' }), row('Font', menu(s.font || 'Theme', ['Theme', ...FONTS], v => style('font', v === 'Theme' ? undefined : v))), row('Size', num(s.size || (e.type === 'table' ? 24 : 32), v => style('size', Math.max(6, v)), 6)), row('Color', col(s.color || (e.type === 'shape' ? 'bg' : 'ink'), v => style('color', v))),
+    if (e.type !== 'image' && e.type !== 'chart' && !line) k.push(make('h2', { textContent: 'Text' }), row('Font', menu(s.font || 'Theme', ['Theme', ...FONTS], v => style('font', v === 'Theme' ? undefined : v))), row('Size', num(s.size || (e.type === 'table' ? 24 : 32), v => style('size', Math.max(6, v)), 6)), row('Color', col(s.color || (e.type === 'shape' ? 'bg' : 'ink'), v => style('color', v))), row('Letter spacing', num(s.tracking || 0, v => style('tracking', v || undefined))),
       row('Align', menu(s.align || (e.type === 'shape' ? 'center' : 'left'), [['left', 'Left'], ['center', 'Center'], ['right', 'Right'], ['justify', 'Justified']], v => style('align', v))), row('Vertical', menu(s.valign || (e.type === 'shape' ? 'middle' : 'top'), [['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']], v => style('valign', v))));
     if (e.type === 'shape' || e.type === 'table') { k.push(make('h2', { textContent: line ? 'Line' : 'Shape' })); if (!line) k.push(row('Fill', col(e.fill || 'accent', v => put('fill', v)))); if (e.type === 'shape') k.push(row(line ? 'Color' : 'Border', col(e.stroke || 'ink', v => put('stroke', v))), row(line ? 'Width' : 'Border width', num(e.strokeWidth ?? (line ? 4 : 0), v => { put('strokeWidth', v); if (!e.stroke) put('stroke', 'ink'); }, 0))); }
     if (e.type === 'image' || /ect/.test(e.shape || '')) k.push(row('Corner radius', num(e.radius ?? (e.shape === 'roundedRect' ? 24 : 0), v => put('radius', v), 0)));
     if (e.type === 'image') k.push(row('Fit', menu(e.fit || 'contain', [['contain', 'Whole picture'], ['cover', 'Fill the box']], v => put('fit', v))), row('Description', make('input', { type: 'text', value: e.alt || '', onchange: x => put('alt', x.target.value) })), btn('Replace picture…', () => choose(e)));
     if (e.type === 'chart') k.push(make('h2', { textContent: 'Chart' }), row('Kind', menu(e.chart || 'bar', [['bar', 'Bars'], ['line', 'Lines'], ['pie', 'Pie']], v => put('chart', v))), row('Data file', make('input', { type: 'text', value: e.dataRef || '', placeholder: 'data.csv', onchange: x => put('dataRef', x.target.value || undefined) })), btn(e.dataRef ? 'Reload data' : 'Edit data…', v => e.dataRef ? post({ op: 'data', ref: e.dataRef }) : rowsBox(e, v)));
     if (e.type === 'table') k.push(make('div', { className: 'row' }, btn('+ Row', () => change(() => e.rows.push(e.rows[0].map(() => '')))), btn('− Row', () => change(() => e.rows.length > 1 && e.rows.pop())), btn('+ Column', () => change(() => e.rows.forEach(r => r.push('')))), btn('− Column', () => change(() => e.rows[0].length > 1 && e.rows.forEach(r => r.pop())))));
+    k.push(make('h2', { textContent: 'Animation' }), row('While presenting', menu(e.anim || '', ANIMS, v => { put('anim', v || undefined); play($('#stage'), now()); })), row('On click', when('click', 'with slide')), row('Leaves on click', when('until', 'stays')));
+    if (e.type === 'text' || e.type === 'table' || e.text) k.push(row('One line per click', make('input', { type: 'checkbox', checked: e.by === 'line', onchange: x => { put('by', x.target.checked ? 'line' : undefined); change.key = null; } })));
     k.push(make('h2', { textContent: 'Position' }), ...['x', 'y', 'w', 'h'].map((q, i) => row(['Left', 'Top', 'Width', 'Height'][i], num(e[q], v => change(() => e[q] = i > 1 ? Math.max(1, v) : v)))), row('Lock position', make('input', { type: 'checkbox', checked: !!e.locked, onchange: x => { put('locked', x.target.checked); change.key = null; props(); } })), make('div', { className: 'row' }, btn('To front', () => order(true)), btn('To back', () => order(false))));
   }
   P.replaceChildren(...k);
@@ -356,7 +517,8 @@ function build() {
       b('Insert', 'Charts and tables', v => pop(v, ...items(...[['Bar chart', 'bar'], ['Line chart', 'line'], ['Pie chart', 'pie']].map(c => [c[0], () => add({ type: 'chart', chart: c[1], w: 800, h: 460, rows: [['Month', 'Value'], ['Jan', 12], ['Feb', 19], ['Mar', 15], ['Apr', 24]] })]), ['Table', () => add({ type: 'table', w: 900, h: 320, rows: [['Item', 'Value'], ['', ''], ['', '']] })]))),
       make('span', { className: 'sep edit' }), Object.assign(b('↺', 'Undo (⌘Z)', () => travel(undo, redo)), { id: 'undo' }), Object.assign(b('↻', 'Redo (⇧⌘Z)', () => travel(redo, undo)), { id: 'redo' }), b('Comment', 'Click something on the slide to comment on it', () => { document.body.classList.toggle('comment'); say(document.body.classList.contains('comment') ? 'Click what should change.' : ''); }, ''),
       make('span', { id: 'say', role: 'status' }), make('span', { className: 'gap' }), b('−', 'Zoom out (⌘−)', () => zoomBy(.8), ''), b('Fit', 'Fit the slide (⌘0)', () => zoomBy(0), ''), b('+', 'Zoom in (⌘+)', () => zoomBy(1.25), ''), b('All', 'See all slides', () => { document.body.classList.toggle('grid'); thumbs(); }, ''),
-      b('Export', 'Save a copy in another format', v => pop(v, ...items(['PDF', () => exportAs('pdf')], ['PowerPoint', () => exportAs('pptx')], ['PowerPoint, basic fonts', () => exportAs('pptx-basic')], ['Web page (HTML)', () => exportAs('html')], ['This slide as PNG', () => exportAs('png')], null, ['Duplicate deck', () => exportAs('copy')])), ''), b('Present', 'Present full screen; with notes: hold ⌥', v => present(v.altKey), 'go'), b('Notes view', 'Present with a second window for your notes', () => present(true), '')),
+      b('Export', 'Save a copy in another format', v => pop(v, ...items(['PDF', () => exportAs('pdf')], ['PowerPoint', () => exportAs('pptx')], ['PowerPoint, basic fonts', () => exportAs('pptx-basic')], ['Web page (HTML)', () => exportAs('html')], ['This slide as PNG', () => exportAs('png')], null, ['Duplicate deck', () => exportAs('copy')])), ''), make('span', { className: 'split' }, b('Present', 'Present here in the panel (⌘↩ for full screen)', () => { commitText(); document.activeElement.blur(); start(); }, 'go'),
+        make('button', { className: 'go', textContent: '▾', title: 'Other ways to present', 'aria-label': 'Other ways to present', 'aria-haspopup': 'menu', onclick: v => present(false, 'menu', v.currentTarget.parentNode.getBoundingClientRect()) }))),
     make('div', { id: 'thumbs', role: 'listbox', 'aria-label': 'All slides' }), make('div', { id: 'desk', tabIndex: -1, role: 'region', 'aria-label': 'Slide' }, make('div', { id: 'pad' }, make('div', { id: 'stage', className: 'slide' }), make('div', { id: 'ring' }))),
     make('div', { id: 'notes' }, make('textarea', { placeholder: 'Speaker notes', 'aria-label': 'Speaker notes', readOnly: !!BOOT.fixed, oninput: x => change(() => now().notes = x.target.value, 'notes' + at) })), make('div', { id: 'props', role: 'region', 'aria-label': 'Properties' })));
   pointers(); addEventListener('resize', () => { if (live) show(at, false); else if (!editing) refresh(); });
@@ -383,7 +545,7 @@ function pointers() {
       $(`#stage [data-id="${s.e.id}"]`)?.replaceWith(draw(s.e));
     } marks();
   });
-  addEventListener('mouseup', () => { desk.onmousemove = null; if (!held) return; const h = held; held = null; if (!h.moved) return marks(); const after = deck; deck = JSON.parse(h.was); change.key = null; change(() => deck = after); });
+  addEventListener('mouseup', () => { desk.onmousemove = null; if (!held) return; const h = held; held = null; if (!h.moved) { marks(); return rebase(now().id, []); } const after = deck; deck = JSON.parse(h.was); change.key = null; change(() => deck = after); rebase(now().id, h.start.map(s => [s.e, JSON.stringify({ ...s.e, x: s.x, y: s.y, w: s.w, h: s.h })])); });
   desk.ondblclick = v => { const id = hit(v); if (!id || BOOT.fixed) return; const e = now().elements.find(x => x.id === id); if (e.type === 'image') choose(e); else { edit(id); if (editing?.table && v.target.dataset?.at) $(`[data-at="${v.target.dataset.at}"]`, editing.box).focus(); } };
   desk.ondragover = v => v.preventDefault(); desk.ondrop = v => { v.preventDefault(); if (!BOOT.fixed) [...v.dataTransfer.files].filter(f => /^image/.test(f.type)).forEach(f => take(f, placed)); };
   addEventListener('paste', v => { if (editing || live || BOOT.fixed || /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return; const f = [...v.clipboardData.files].find(f => /^image/.test(f.type)), t = v.clipboardData.getData('text'); if (f) take(f, placed); else if (t.startsWith('mieru:')) { const l = JSON.parse(t.slice(6)).map(e => ({ ...e, id: uid('e'), x: e.x + 24, y: e.y + 24, locked: false })); change(() => { now().elements.push(...l); sel = l.map(e => e.id); }); } else if (t) add({ type: 'text', text: t, w: 900, h: 200, style: { size: 32, color: 'ink' } }); v.preventDefault(); });
@@ -420,29 +582,42 @@ addEventListener('keydown', e => {
 
 // -- from Mieru ----------------------------------------------------------------------------
 /// The file changed on disk (the agent wrote it): shown at once, and undoable.
-window.mieruDeckLoad = d => { const s = JSON.stringify(d, null, 2); if (s === saved || editing || held) return; const open = new Set((deck.comments || []).filter(c => !c.done).map(c => c.id)), t = JSON.stringify(deck); clearTimeout(timer); deck = tidy(d); saved = s; if (JSON.stringify(deck) !== t) { undo.push(t); redo.length = 0; } if (live) show(at, false); else refresh(); const r = (deck.comments || []).find(c => c.done && c.reply && open.has(c.id)); say(r ? 'Done: ' + r.reply : 'Updated from the file.'); };
+let theirs = null;   // a newer file that arrived while the person was typing or dragging
+function load(d) { const s = JSON.stringify(d, null, 2); const open = new Set((deck.comments || []).filter(c => !c.done).map(c => c.id)), t = JSON.stringify(deck); clearTimeout(timer); deck = tidy(d); saved = s; if (JSON.stringify(deck) !== t) { undo.push(t); redo.length = 0; } if (live) redraw(); else refresh(); const r = (deck.comments || []).find(c => c.done && c.reply && open.has(c.id)); say(r ? 'Done: ' + r.reply : 'Updated from the file.'); }
+window.mieruDeckLoad = d => { if (JSON.stringify(d, null, 2) === saved) return; if (editing || held) theirs = d; else load(d); };
+/// What they typed or dragged goes on top of the newer file: each entry is an element and how it was before.
+function rebase(slide, mine) {
+  if (!theirs) return; const d = theirs; theirs = null;
+  const patch = mine.map(([el, was]) => { const o = JSON.parse(was), kept = deck.slides.some(s => s.elements.includes(el)); return { el, kept, keys: Object.keys(el).filter(k => JSON.stringify(el[k]) !== JSON.stringify(o[k])) }; }).filter(p => !p.kept || p.keys.length);
+  load(d); if (!patch.length) return;
+  change.key = null; change(() => { const s = deck.slides.find(x => x.id === slide); if (s) for (const { el, kept, keys } of patch) { const i = s.elements.findIndex(e => e.id === el.id); if (!kept) { if (i >= 0) s.elements.splice(i, 1); } else if (i >= 0) keys.forEach(k => s.elements[i][k] = el[k]); else s.elements.push(el); } });
+}
 /// Its tab is closing: what the timer would have saved in a moment.
 window.mieruFlush = () => { commitText(); const s = JSON.stringify(deck, null, 2); if (s === saved) return; clearTimeout(timer); saved = s; post({ op: 'change', json: s }); };
 window.mieruSay = say;
 window.mieruAsset = (id, src) => { waiting[id]?.(src); delete waiting[id]; };
-window.mieruData = (ref, rows) => { data[ref] = rows; if (BOOT.mode === 'edit' && !live) { document.querySelectorAll('.thumb').forEach(t => t.key = ''); if (!editing) refresh(); } else if (live) show(at, false); };
-window.mieruAt = i => { at = i; if (BOOT.mode === 'notes') speaker(); else if (live) show(i, false); };
-window.mieruPrint = i => { document.body.style.background = 'none'; const v = slideView(deck.slides[i], 1); v.style.borderRadius = 0; $('#print')?.remove(); v.id = 'print'; document.body.append(v); return Promise.all([...v.querySelectorAll('img')].map(m => m.decode().catch(() => 0))).then(() => 1); };
+window.mieruData = (ref, rows) => { data[ref] = rows; if (BOOT.mode === 'edit' && !live) { document.querySelectorAll('.thumb').forEach(t => t.key = ''); if (!editing) refresh(); } else if (live) redraw(); };
+window.mieruAt = (i, k = 0) => { if (live) return show(i, false, k); at = i; step = k; if (BOOT.mode === 'notes') speaker(); };
+window.mieruPrint = i => { document.body.style.background = 'none'; const v = slideView(deck.slides[i], 1); v.style.borderRadius = 0; apply(v, deck.slides[i], clicks(deck.slides[i]), false); $('#print')?.remove(); v.id = 'print'; document.body.append(v); return Promise.all([...v.querySelectorAll('img')].map(m => m.decode().catch(() => 0))).then(() => 1); };
+window.mieruEnded = i => { at = i; sel = []; refresh(); };
 window.mieruReady = () => [...document.querySelectorAll('#print img')].every(m => m.complete);
 
 function speaker() {
-  const list = shown(), k = list.indexOf(at), next = list[k + 1]; $('.speaker')?.remove();
+  const list = shown(); if (!list.includes(at)) at = list.find(i => i > at) ?? list[list.length - 1];
+  const k = list.indexOf(at), n = clicks(deck.slides[at]), [after, then] = beside(at, step, 1), go = d => { const [i, c] = beside(at, step, d); post({ op: 'go', i, step: c }); };
+  $('.speaker')?.remove();
   const a = make('div', { className: 'now', style: 'height:46vh' }), b = make('div', { className: 'next', style: 'height:46vh' }), clock = make('span', { id: 'clock' });
   document.body.append(make('div', { className: 'speaker' }, a, b, make('div', { className: 'text', textContent: deck.slides[at].notes || 'No notes for this slide.' }),
-    make('div', { className: 'foot' }, make('button', { textContent: '‹ Back', onclick: () => post({ op: 'go', i: list[Math.max(0, k - 1)] }) }), make('button', { textContent: 'Next ›', onclick: () => post({ op: 'go', i: next ?? at }) }), make('span', { textContent: `Slide ${k + 1} of ${list.length}` }), clock)));
-  a.append(fitted(at, a)); if (next != null) b.append(fitted(next, b)); tick();
+    make('div', { className: 'foot' }, make('button', { textContent: '‹ Back', onclick: () => go(-1) }), make('button', { textContent: 'Next ›', onclick: () => go(1) }), make('span', { textContent: `Slide ${k + 1} of ${list.length}` + (n ? ` · click ${step} of ${n}` : '') }), clock, make('button', { textContent: 'End', style: 'margin-left:auto', onclick: () => post({ op: 'ended' }) }))));
+  const view = (i, c, box) => { const v = fitted(i, box); box.append(v); apply(v, deck.slides[i], c, false); };
+  view(at, step, a); if (after !== at || then !== step) view(after, then, b); tick();
 }
 const began = Date.now(), tick = () => { const c = $('#clock'); if (!c) return; const s = Math.floor((Date.now() - began) / 1000); c.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '   ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 
 if (BOOT) {
   deck = tidy(BOOT.deck); saved = JSON.stringify(BOOT.deck, null, 2); at = BOOT.i || 0; Object.assign(data, BOOT.data || {}); document.title = deck.title; document.body.append(stage);
   if (BOOT.mode === 'edit') { build(); refresh(); post({ op: 'hello' }); }
-  else if (BOOT.mode === 'show') { live = true; stage.classList.add('live'); show(0, false); addEventListener('resize', () => show(at, false)); let x = 0; stage.ontouchstart = e => x = e.touches[0].clientX; }
-  else if (BOOT.mode === 'notes') { speaker(); setInterval(tick, 1000); addEventListener('resize', speaker); addEventListener('keydown', e => { const l = shown(), k = l.indexOf(at); if (/Right|Down| |Enter/.test(e.key)) post({ op: 'go', i: l[k + 1] ?? at }); else if (/Left|Up|Backspace/.test(e.key)) post({ op: 'go', i: l[Math.max(0, k - 1)] }); }); }
+  else if (BOOT.mode === 'show') { start(); addEventListener('resize', () => { const v = $('.slide', stage); if (v) seat(v, stage); }); let x = 0; stage.ontouchstart = e => x = e.touches[0].clientX; }
+  else if (BOOT.mode === 'notes') { speaker(); setInterval(tick, 1000); addEventListener('resize', speaker); addEventListener('keydown', e => { const d = /Right|Down| |Enter/.test(e.key) ? 1 : /Left|Up|Backspace/.test(e.key) ? -1 : 0; if (e.key === 'Escape') post({ op: 'ended' }); else if (d) { const [i, c] = beside(at, step, d); post({ op: 'go', i, step: c }); } }); }
 }
 </script></body></html>

@@ -342,6 +342,12 @@ enum Presets {
         set { var j = read(); j["planByDefault"] = newValue; write(j) }
     }
 
+    /// A finished plan waits for "Approve Plan". Off unless chosen: the plan is carried out at once.
+    static var planNeedsApproval: Bool {
+        get { read().bool("planNeedsApproval") }
+        set { var j = read(); j["planNeedsApproval"] = newValue; write(j) }
+    }
+
     /// Switches one plugin of a preset on or off.
     static func setPlugin(_ pluginId: String, on: Bool, in presetId: String) {
         var j = read()

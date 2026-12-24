@@ -5,16 +5,16 @@ import AppKit
 import UniformTypeIdentifiers
 import PDFKit
 
-/// The right column works like tabs: Files, Terminal, Jobs, Info and Browser open once each,
+/// The right column works like tabs: Files, Terminal, Jobs, Info, Browser, Changes and Memory open once each,
 /// from the + menu or when something in the chat needs them; every previewed file gets a
 /// tab of its own. Each tab closes on its own.
 final class RightPanel: NSView {
     enum Kind: String, CaseIterable {
-        case files, terminal, jobs, info, browser, preview
-        var title: String { ["files": "Files", "terminal": "Terminal", "jobs": "Jobs", "info": "Info", "browser": "Browser", "preview": "Preview"][rawValue]! }
-        var icon: String { ["files": "folder", "terminal": "terminal", "jobs": "gearshape.2", "info": "info.circle", "browser": "globe", "preview": "doc.text"][rawValue]! }
-        /// The order of the old segmented control, kept for the View menu's ⌥⌘1…5.
-        static let menuOrder: [Kind] = [.files, .terminal, .jobs, .info, .browser]
+        case files, terminal, jobs, info, browser, changes, memory, preview
+        var title: String { ["files": "Files", "terminal": "Terminal", "jobs": "Background tasks", "info": "Info", "browser": "Browser", "changes": "Changes", "memory": "Memory", "preview": "Preview"][rawValue]! }
+        var icon: String { ["files": "folder", "terminal": "terminal", "jobs": "gearshape.2", "info": "info.circle", "browser": "globe", "changes": "plus.forwardslash.minus", "memory": "brain", "preview": "doc.text"][rawValue]! }
+        /// The order of the old segmented control, kept for the View menu's ⌥⌘1…7.
+        static let menuOrder: [Kind] = [.files, .terminal, .jobs, .info, .browser, .changes, .memory]
     }
     final class Tab {
         let id: String
@@ -40,6 +40,8 @@ final class RightPanel: NSView {
     let terminal = TerminalPanel()
     let jobs = JobsPanel()
     let info = InfoPanel()
+    let changes = ChangesPanel()
+    let memory = MemoryPanel()
     var browser: BrowserPanel { browser(of: session) }
 
     private(set) var tabs: [Tab] = []
@@ -92,7 +94,7 @@ final class RightPanel: NSView {
         add.target = self
         add.action = #selector(showAddMenu)
         add.contentTintColor = Theme.inkSoft
-        add.toolTip = "Open Files, Terminal, Jobs, Info, Browser or a document"
+        add.toolTip = "Open Files, Terminal, Background tasks, Info, Browser, Changes, Memory or a document"
         add.setAccessibilityLabel("Open a tab")
         for k in Kind.menuOrder {
             let item = ClosureMenuItem(k.title) { [weak self] in self?.show(k) }
@@ -108,7 +110,7 @@ final class RightPanel: NSView {
         empty.orientation = .vertical
         empty.spacing = 6
         empty.addArrangedSubview(makeLabel("Nothing open", size: 13, weight: .semibold, color: Theme.inkSoft))
-        let hint = makeLabel("Use + to open Files, Terminal, Jobs, Info, Browser or a document. Files and links from the chat open here too.", size: 12, color: Theme.inkSoft)
+        let hint = makeLabel("Use + to open Files, Terminal, Background tasks, Info, Browser, Changes, Memory or a document. Files and links from the chat open here too.", size: 12, color: Theme.inkSoft)
         hint.alignment = .center
         hint.lineBreakMode = .byWordWrapping
         hint.cell?.wraps = true
@@ -148,6 +150,9 @@ final class RightPanel: NSView {
         ])
 
         files.onPreview = { [weak self] p in self?.preview(p) }
+        changes.root = { [weak self] in self?.workspaceRoot?() }
+        memory.root = { [weak self] in self?.workspaceRoot?() }
+        memory.onOpen = { [weak self] p in self?.preview(p) }
         terminal.reveal = { [weak self] in self?.show(.terminal) }
         jobs.onCount = { [weak self] n in self?.jobsChanged(n) }
 
@@ -169,6 +174,8 @@ final class RightPanel: NSView {
         case .jobs: return jobs
         case .info: return info
         case .browser: return browser
+        case .changes: return changes
+        case .memory: return memory
         case .preview: return NSView()
         }
     }
@@ -202,7 +209,7 @@ final class RightPanel: NSView {
     }
 
     private func title(for k: Kind) -> String {
-        k == .jobs && jobsRunning > 0 ? "Jobs (\(jobsRunning))" : k.title
+        k == .jobs && jobsRunning > 0 ? "\(k.title) (\(jobsRunning))" : k.title
     }
 
     /// A file of this session's workspace: documents, code and pictures in a tab of their own,
@@ -287,6 +294,8 @@ final class RightPanel: NSView {
             if t.kind == .terminal { terminal.activate() }
             if t.kind == .files { files.activate() }
             if t.kind == .info { info.refresh() }
+            if t.kind == .changes { changes.reload() }
+            if t.kind == .memory { memory.reload() }
             if t.kind == .browser { browser.activate() }
         }
         empty.isHidden = id != nil
@@ -957,120 +966,302 @@ extension TerminalPanel: NSMenuDelegate {
 // Background jobs
 // ---------------------------------------------------------------------------
 
-final class JobsPanel: NSView, NSTableViewDataSource, NSTableViewDelegate {
+/// What ran for this session: commands and subagents that took a while or failed, and commands
+/// Ante moved to the background. What runs is on top, the rest below, newest first; a click opens one.
+final class JobsPanel: NSView {
+    struct Row: Equatable {
+        enum State { case running, done, failed, stopped }
+        let id: String, title: String, start: Double, end: Double, state: State
+        /// Ante runs it in the background: it has an output of its own, and can be stopped alone.
+        let job: Bool
+        func length(_ now: Double) -> String { StepHeader.duration(((state == .running ? now : end) - start) / 1000) }
+    }
+    /// Seconds a step takes before it is worth a row here.
+    static let long = 3.0
+    private static let page = 20
+
+    /// The conversation's steps, asked for only while the tab is on screen.
+    var items: (() -> [Item])?
+    var onCount: ((Int) -> Void)?
+
     private weak var api: DSHAPI?
     private var session: String?
-    private var rows: [J] = []
-    private let table = NSTableView()
+    private var jobs: [J] = []
+    private var rows: [Row] = []
+    private var shown = JobsPanel.page, folded = false
+    /// Steps up to here were cleared from the list, by session.
+    private var cleared: Double {
+        get { (UserDefaults.standard.dictionary(forKey: "jobsCleared")?[session ?? ""] as? Double) ?? 0 }
+        set {
+            var all = (UserDefaults.standard.dictionary(forKey: "jobsCleared") as? [String: Double] ?? [:]).filter { $0.value > newValue - 90 * 86_400_000 }
+            all[session ?? ""] = newValue
+            UserDefaults.standard.set(all, forKey: "jobsCleared")
+        }
+    }
+    private let list = vstack([], spacing: 7)
+    private let scroll = NSScrollView()
+    private let detail = NSStackView(), heading = makeLabel("", size: 13, weight: .semibold), stop: ActionButton
+    private let output: NSTextView
+    private var opened: Row?
+    private var clocks: [(NSTextField, Row)] = []
+    private var timer: Timer?
     private var listStream: RemoteStream?
     private var follow: RemoteStream?
-    private let output: NSTextView
-    private let outputScroll: NSScrollView
-    private let kill = NSButton()
-    private var followed: String?
 
     override init(frame: NSRect) {
-        (outputScroll, output) = textArea(NSAttributedString())
+        let area = textArea(NSAttributedString())
+        output = area.1
+        stop = ActionButton("Stop", symbol: "stop.fill", size: 11) {}
         super.init(frame: frame)
-        let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("j"))
-        table.addTableColumn(col)
-        table.headerView = nil
-        table.backgroundColor = .clear
-        table.dataSource = self
-        table.delegate = self
-        table.rowHeight = 40
-        table.setAccessibilityLabel("Background jobs")
-        let scroll = NSScrollView()
-        scroll.documentView = table
+        let doc = FlippedView()
+        doc.translatesAutoresizingMaskIntoConstraints = false
+        doc.addSubview(list)
+        scroll.documentView = doc
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
-        kill.title = "Stop Job"
-        kill.bezelStyle = .rounded
-        kill.controlSize = .small
-        kill.target = self
-        kill.action = #selector(killJob)
-        kill.isEnabled = false
-        let split = NSSplitView()
-        split.isVertical = false
-        split.dividerStyle = .thin
-        split.addArrangedSubview(scroll)
-        split.addArrangedSubview(outputScroll)
-        split.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(split)
-        addSubview(kill)
-        kill.translatesAutoresizingMaskIntoConstraints = false
+        scroll.autohidesScrollers = true
+        pin(scroll, in: self)
+        let back = ActionButton("", symbol: "chevron.left", size: 12) { [weak self] in self?.close() }
+        back.toolTip = "Back to the list"
+        back.setAccessibilityLabel("Back to the list")
+        heading.lineBreakMode = .byTruncatingTail
+        heading.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        stop.setHandler { [weak self] in if let r = self?.opened { self?.kill(r.id) } }
+        let top = hstack([back, heading, NSView(), stop], spacing: 6)
+        detail.orientation = .vertical
+        detail.alignment = .leading
+        detail.spacing = 6
+        for v in [top, area.0] as [NSView] { detail.addArrangedSubview(v); v.widthAnchor.constraint(equalTo: detail.widthAnchor).isActive = true }
+        pin(detail, in: self, NSEdgeInsets(top: 0, left: 10, bottom: 8, right: 10))
+        detail.isHidden = true
         NSLayoutConstraint.activate([
-            split.topAnchor.constraint(equalTo: topAnchor),
-            split.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            split.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            split.bottomAnchor.constraint(equalTo: kill.topAnchor, constant: -6),
-            kill.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            kill.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
-            scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 100),
+            doc.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            doc.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            doc.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            list.topAnchor.constraint(equalTo: doc.topAnchor, constant: 4),
+            list.leadingAnchor.constraint(equalTo: doc.leadingAnchor, constant: 10),
+            list.trailingAnchor.constraint(equalTo: doc.trailingAnchor, constant: -10),
+            list.bottomAnchor.constraint(equalTo: doc.bottomAnchor, constant: -12),
         ])
     }
     required init?(coder: NSCoder) { fatalError("not used") }
+    deinit { timer?.invalidate() }
 
-    var onCount: ((Int) -> Void)?
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        timer?.invalidate()
+        timer = nil
+        guard window != nil else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+        refresh()
+    }
 
     func bind(api: DSHAPI?, session: String?) {
         guard session != self.session else { return }
         self.api = api
         self.session = session
         listStream?.cancel()
-        follow?.cancel()
-        rows = []
-        followed = nil
-        output.string = ""
-        table.reloadData()
+        jobs = []
+        shown = JobsPanel.page
+        close()
         guard let s = session else { return }
         listStream = api?.stream("job/list", ["request": ["sessionId": s]]) { [weak self] v in
             guard let self = self, let f = v as? J, f.str("type") == "rows" else { return }
-            self.rows = f.objs("jobs").sorted { ($0.num("startedAt") ?? 0) > ($1.num("startedAt") ?? 0) }
-            self.table.reloadData()
-            if let id = self.followed, let i = self.rows.firstIndex(where: { $0.str("id") == id }) {
-                self.table.selectRowIndexes([i], byExtendingSelection: false)
-            }
-            self.kill.isEnabled = self.rows.first { $0.str("id") == self.followed }?.str("status") == "running"
-            self.onCount?(self.rows.filter { $0.str("status") == "running" }.count)
+            self.jobs = f.objs("jobs")
+            self.refresh()
+            self.onCount?(self.jobs.filter { $0.str("status") == "running" }.count)
         }
     }
 
-    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let j = rows[row]
-        let status = j.str("status") ?? ""
-        let icon = NSImageView(image: symbol(status == "running" ? "circle.dotted" : status == "completed" ? "checkmark.circle" : "xmark.octagon", status, size: 12))
-        icon.contentTintColor = status == "failed" ? .systemRed : Theme.inkSoft
-        let title = makeLabel(j.str("label") ?? j.str("id") ?? "", size: 12.5, weight: .medium)
-        let sub = makeLabel([j.str("kind") ?? "", status, j.str("progress") ?? "", relativeTime(j.num("startedAt") ?? 0)].filter { !$0.isEmpty }.joined(separator: " · "), size: 11, color: Theme.inkSoft)
-        let cell = NSTableCellView()
-        pin(hstack([icon, vstack([title, sub], spacing: 1)], spacing: 6), in: cell, NSEdgeInsets(top: 3, left: 4, bottom: 3, right: 4))
-        return cell
+    /// Everything worth a row, newest first.
+    static func rows(_ items: [Item], _ jobs: [J], since: Double) -> [Row] {
+        let own = jobs.compactMap { j -> Row? in
+            guard let id = j.str("id") else { return nil }
+            let s = j.str("status") ?? ""
+            return Row(id: id, title: j.str("label") ?? id, start: j.num("startedAt") ?? 0, end: j.num("endedAt") ?? 0, state: s == "running" ? .running : s == "failed" ? .failed : s == "stopped" ? .stopped : .done, job: true)
+        }
+        let steps = items.compactMap { it -> Row? in
+            guard it.kind == .tool, ["bash", "pwsh", "subagent", "subagent_fork"].contains(it.name), !it.live else { return nil }
+            let state: Row.State = it.status == "running" || it.status == "waiting" ? .running : it.status == "error" ? .failed : it.status == "stopped" ? .stopped : .done
+            guard state != .done || it.ended - it.time >= long * 1000 else { return nil }
+            // Moved to the background: its job is the row.
+            if state == .done, own.contains(where: { it.output.contains($0.id) }) { return nil }
+            var plain = it
+            plain.status = ""        // the title without the step a subagent is on
+            let t = ToolText.title(plain)
+            return Row(id: it.id, title: it.name == "bash" || it.name == "pwsh" ? t.detail : [t.verb, t.detail].filter { !$0.isEmpty }.joined(separator: " · "), start: it.time, end: it.ended, state: state, job: false)
+        }
+        return (own + steps).filter { $0.state == .running || max($0.start, $0.end) > since }.sorted { $0.start > $1.start }
     }
-    func tableViewSelectionDidChange(_ notification: Notification) {
-        guard rows.indices.contains(table.selectedRow), let id = rows[table.selectedRow].str("id"), id != followed else { return }
-        followed = id
-        kill.isEnabled = rows[table.selectedRow].str("status") == "running"
-        output.string = ""
-        follow?.cancel()
-        var req: J = ["jobId": id]
-        if let s = session { req["sessionId"] = s }
-        follow = api?.stream("job/follow", ["request": req], persistent: false) { [weak self] v in
-            guard let self = self, let f = v as? J else { return }
-            if f.str("type") == "output" {
-                let atEnd = self.output.visibleRect.maxY >= self.output.bounds.maxY - 20
-                for c in f.objs("chunks") {
-                    let err = c.str("channel") == "stderr"
-                    self.output.textStorage?.append(plain(c.str("text") ?? "", size: 11.5, color: err ? .systemRed : Theme.ink, mono: true))
-                }
-                if atEnd { self.output.scrollToEndOfDocument(nil) }
-            }
+
+    /// Called when the conversation or the jobs change.
+    func refresh() {
+        guard window != nil else { return }
+        let now = JobsPanel.rows(session == nil ? [] : items?() ?? [], jobs, since: cleared)
+        if let o = opened { fill(now.first { $0.id == o.id } ?? o) }
+        guard now != rows || list.arrangedSubviews.isEmpty else { return }
+        rows = now
+        rebuild()
+    }
+
+    private func rebuild() {
+        for v in list.arrangedSubviews { v.removeFromSuperview() }
+        clocks = []
+        let running = rows.filter { $0.state == .running }, rest = rows.filter { $0.state != .running }
+        func add(_ v: NSView, gap: CGFloat = 7) {
+            list.addArrangedSubview(v)
+            v.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
+            list.setCustomSpacing(gap, after: v)
+        }
+        if rows.isEmpty {
+            let none = makeLabel("Commands and subagents that take a while show here.", size: 12, color: Theme.inkSoft)
+            none.alignment = .center
+            none.lineBreakMode = .byWordWrapping
+            none.cell?.wraps = true
+            none.maximumNumberOfLines = 3
+            return add(none)
+        }
+        if !running.isEmpty {
+            add(makeLabel("Running \(running.count)", size: 12, color: Theme.inkSoft))
+            for r in running { add(card(r), gap: r == running.last && !rest.isEmpty ? 20 : 7) }
+        }
+        guard !rest.isEmpty else { return }
+        let head = ActionButton("Finished \(rest.count)", symbol: folded ? "chevron.right" : "chevron.down", size: 12) { [weak self] in
+            guard let self = self else { return }
+            self.folded.toggle()
+            self.rebuild()
+        }
+        head.imagePosition = .imageTrailing
+        head.setAccessibilityValue(folded ? "Collapsed" : "Expanded")
+        let clear = ActionButton("", symbol: "trash", size: 12) { [weak self] in
+            guard let self = self else { return }
+            self.cleared = nowMs()
+            self.refresh()
+        }
+        clear.toolTip = "Clear the finished ones from this list"
+        clear.setAccessibilityLabel("Clear finished")
+        let bar = hstack([head, NSView(), clear], spacing: 6)
+        bar.edgeInsets.left = -10       // the button's own margin: its words line up with "Running"
+        add(bar)
+        if folded { return }
+        for r in rest.prefix(shown) { add(card(r)) }
+        if rest.count > shown {
+            list.addArrangedSubview(ActionButton("Show more", size: 12) { [weak self] in
+                guard let self = self else { return }
+                self.shown += 50
+                self.rebuild()
+            })
         }
     }
-    @objc private func killJob() {
-        guard let s = session, let id = followed else { return }
+
+    private func card(_ r: Row) -> NSView {
+        let end = makeLabel(r.state == .failed ? "Failed" : r.state == .stopped ? "Stopped" : r.length(nowMs()), size: 12, color: r.state == .failed ? .systemRed : Theme.inkSoft)
+        end.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        if r.state == .running { clocks.append((end, r)) }
+        return JobCard(r, end, stop: r.job && r.state == .running ? { [weak self] in self?.kill(r.id) } : nil) { [weak self] in self?.open(r) }
+    }
+
+    private func tick() {
+        for (label, r) in clocks { label.stringValue = r.length(nowMs()) }
+    }
+
+    // -- one of them, opened ---------------------------------------------------------------------
+
+    private func open(_ r: Row) {
+        opened = nil
+        output.string = ""
+        fill(r)
+        scroll.isHidden = true
+        detail.isHidden = false
+        guard r.job else { return }
+        var req: J = ["jobId": r.id]
+        if let s = session { req["sessionId"] = s }
+        follow = api?.stream("job/follow", ["request": req], persistent: false) { [weak self] v in
+            guard let self = self, let f = v as? J, f.str("type") == "output" else { return }
+            for c in f.objs("chunks") { self.write(c.str("text") ?? "", c.str("channel") == "stderr" ? .systemRed : Theme.ink) }
+        }
+    }
+
+    private func fill(_ r: Row) {
+        opened = r
+        heading.stringValue = r.title
+        stop.isHidden = !(r.job && r.state == .running)
+        guard !r.job, let it = items?().first(where: { $0.id == r.id }) else { return }
+        let text = [ToolText.body(it) ?? "", it.output].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        guard text != output.string else { return }
+        output.string = ""
+        write(text, Theme.ink)
+        if r.state != .running { output.scrollToBeginningOfDocument(nil) }
+    }
+
+    private func write(_ s: String, _ color: NSColor) {
+        let atEnd = output.visibleRect.maxY >= output.bounds.maxY - 20
+        output.textStorage?.append(plain(s, size: 11.5, color: color, mono: true))
+        if atEnd { output.scrollToEndOfDocument(nil) }
+    }
+
+    private func close() {
+        follow?.cancel()
+        follow = nil
+        opened = nil
+        detail.isHidden = true
+        scroll.isHidden = false
+        refresh()
+    }
+
+    private func kill(_ id: String) {
+        guard let s = session else { return }
         api?.run("job/kill", ["request": ["sessionId": s, "jobId": id]], in: window)
+    }
+}
+
+/// One row of the Jobs tab: the whole card is a button, with Stop beside it while it runs.
+final class JobCard: AdaptiveView {
+    private final class Face: NSButton {
+        lazy var states: HoverStates = { let h = HoverStates(self); h.radius = 9; return h }()
+        var run: (() -> Void)?
+        override func updateTrackingAreas() { super.updateTrackingAreas(); states.update() }
+        override func mouseEntered(with e: NSEvent) { states.entered() }
+        override func mouseExited(with e: NSEvent) { states.exited() }
+        @objc func fire() { run?() }
+    }
+    private let face = Face(frame: .zero)
+    private var stopper: ActionButton?
+
+    init(_ r: JobsPanel.Row, _ end: NSTextField, stop: (() -> Void)?, open: @escaping () -> Void) {
+        super.init(frame: .zero)
+        layer?.cornerRadius = 9
+        face.title = ""
+        face.isBordered = false
+        face.focusRingType = .exterior
+        face.run = open
+        face.target = face
+        face.action = #selector(Face.fire)
+        face.states.tip = r.title
+        face.setAccessibilityLabel("\(r.title), \(r.state == .running ? "running" : r.state == .failed ? "failed" : r.state == .stopped ? "stopped" : "finished in " + end.stringValue)")
+        pin(face, in: self)
+        let title = makeLabel(r.title.components(separatedBy: "\n").first ?? "", size: 13)
+        title.lineBreakMode = .byTruncatingTail
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        end.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let more = NSImageView(image: symbol("chevron.right", "", size: 9))
+        more.contentTintColor = Theme.inkSoft
+        let row = hstack([title, more, NSView(), end], spacing: 8)
+        if let s = stop {
+            let b = ActionButton("", symbol: "stop.fill", size: 11, tint: Theme.ink, s)
+            b.toolTip = "Stop"
+            b.setAccessibilityLabel("Stop \(r.title)")
+            row.addArrangedSubview(b)
+            stopper = b
+        }
+        pin(row, in: self, NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 12))
+        heightAnchor.constraint(equalToConstant: 38).isActive = true
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+    override func applyColors() { layer?.backgroundColor = Theme.fill.cgColor }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        return stopper.map { hit === $0 || hit.isDescendant(of: $0) } == true ? hit : face
     }
 }
 

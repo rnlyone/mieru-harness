@@ -116,6 +116,8 @@ class DocView: NSView {
     var onDirty: (() -> Void)?
     /// When the file was last read or written here.
     var seen: Date?
+    /// Someone else wrote the file over unsaved changes, and nobody has said what to do yet.
+    private var theirs = false
     private var timer: Timer?
     private let banner = FillView(Theme.fillStrong, radius: 8)
     private let holder = NSStackView()
@@ -126,8 +128,8 @@ class DocView: NSView {
         let label = makeLabel("This file changed on disk while you were editing it.", size: 12)
         label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let load = ActionButton("Load the New One", size: 12, tint: Theme.ink) { [weak self] in self?.banner.isHidden = true; self?.dirty = false; self?.reload() }
-        let keep = ActionButton("Keep Mine", size: 12, tint: Theme.ink) { [weak self] in self?.banner.isHidden = true }
+        let load = ActionButton("Load the New One", size: 12, tint: Theme.ink) { [weak self] in self?.banner.isHidden = true; self?.theirs = false; self?.dirty = false; self?.reload() }
+        let keep = ActionButton("Keep Mine", size: 12, tint: Theme.ink) { [weak self] in self?.banner.isHidden = true; self?.theirs = false }
         pin(hstack([label, NSView(), load, keep], spacing: 8), in: banner, NSEdgeInsets(top: 5, left: 10, bottom: 5, right: 6))
         banner.isHidden = true
         holder.orientation = .vertical
@@ -177,8 +179,19 @@ class DocView: NSView {
         // Slides follow their file by themselves (DeckBridge).
         guard !url.path.lowercased().hasSuffix(".deck.json"), let was = seen, let d = Documents.modified(url), d != was else { return }
         seen = d
-        if dirty { banner.isHidden = false } else { reload() }
+        if dirty { theirs = true; banner.isHidden = false } else { reload() }
     }
+    /// Asked before writing over the file: true when someone else wrote it and the person has
+    /// not been told. A tab that is not on screen does not look, so this looks itself. Once per
+    /// change: saving again writes over it.
+    func changedUnder() -> Bool {
+        if let was = seen, let d = Documents.modified(url), d != was { seen = d; theirs = true }
+        guard theirs else { return false }
+        theirs = false
+        banner.isHidden = false
+        return true
+    }
+    var changedWhy: String { "“\(url.lastPathComponent)” changed on disk since it was opened, so it was not saved. Save again to write over it." }
     deinit { timer?.invalidate() }
 }
 
@@ -258,7 +271,15 @@ final class WebDoc: DocView, WKScriptMessageHandler, WKNavigationDelegate, WKUID
     override func save(_ done: @escaping (Bool) -> Void) {
         guard dirty, let w = web else { return done(true) }
         waiting.append(done)
-        w.evaluateJavaScript("mieruFlush()")
+        // A value comes back only when no save message will: without this a tab being closed,
+        // or the app being quit, would wait for ever.
+        w.evaluateJavaScript("mieruFlush()") { [weak self] r, e in
+            guard let self = self, r is Bool || e != nil else { return }
+            let ok = r as? Bool ?? false, l = self.waiting
+            self.waiting = []
+            if !ok, !l.isEmpty { showError("“\(self.url.lastPathComponent)” was not saved. If something is still being typed, finish or cancel it, then save again.", in: self.window) }
+            l.forEach { $0(ok) }
+        }
     }
     private func saved(_ ok: Bool, _ message: String) {
         seen = Documents.modified(url)
@@ -337,6 +358,7 @@ final class WebDoc: DocView, WKScriptMessageHandler, WKNavigationDelegate, WKUID
             // Kinds that can only be read are saved as an Excel file beside them.
             let out = o.fresh ? Deck.free(file.deletingLastPathComponent(), file.deletingPathExtension().lastPathComponent, "xlsx") : file
             guard !o.fixed else { return saved(false, "This file is too long to change here.") }
+            guard out != file || !changedUnder() else { return saved(false, changedWhy) }
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 let e = o.csv.map { $0.write(m["rows"] as? [[String]] ?? [], to: out) } ?? Sheet.write(text, o, to: out)
                 DispatchQueue.main.async {
@@ -368,6 +390,7 @@ final class WebDoc: DocView, WKScriptMessageHandler, WKNavigationDelegate, WKUID
         case "dirty": dirty = m.bool("on")
         case "save":
             guard let o = word, !o.fixed, let blocks = m["blocks"] else { return saved(false, "This document can't be saved here.") }
+            guard !changedUnder() else { return saved(false, changedWhy) }
             let file = url
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 let e = Word.write(blocks, o, to: file)

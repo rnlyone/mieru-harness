@@ -629,7 +629,13 @@ final class SettingsWindow: PagedWindow {
         plan.target = planTarget
         plan.action = #selector(ClosureTarget.fire)
         objc_setAssociatedObject(plan, "target", planTarget, .OBJC_ASSOCIATION_RETAIN)
-        views.append(card([plan, selectable(plain("Plan mode investigates and proposes a plan before it changes anything; you approve the plan to start the work. Turn it on or off for one task with /plan.", size: 11.5, color: Theme.inkSoft))]))
+        let ask = NSButton(checkboxWithTitle: "Ask me to approve a plan before carrying it out", target: nil, action: nil)
+        ask.state = Presets.planNeedsApproval ? .on : .off
+        let askTarget = ClosureTarget { Presets.planNeedsApproval = ask.state == .on }
+        ask.target = askTarget
+        ask.action = #selector(ClosureTarget.fire)
+        objc_setAssociatedObject(ask, "target", askTarget, .OBJC_ASSOCIATION_RETAIN)
+        views.append(card([plan, ask, selectable(plain("Plan mode investigates and writes a plan before it changes anything, then carries it out. Your permission settings still apply to what it does. Turn plan mode on or off for one task with /plan.", size: 11.5, color: Theme.inkSoft))]))
 
         let open = pushButton("Open Configuration File") {
             if !FileManager.default.fileExists(atPath: Presets.file) { JSONFile.write(Presets.file, ["default": Presets.defaultId, "custom": [] as [J]] as J) }

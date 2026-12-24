@@ -296,7 +296,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         main.addSubview(overlay)
 
         composer.onSend = { [weak self] text, att, notes in self?.send(text, att, kept: notes.map { ["type": "context", "text": $0] }) }
-        composer.text.recall = { [weak self] in self?.lastMessage() }
+        composer.text.recall = { [weak self] in self?.history() ?? [] }
         composer.onStop = { [weak self] in self?.stop(nil) }
         composer.onUpload = { [weak self] url, done in self?.upload(url, done) }
         composer.suggest = { [weak self] token, start, done in self?.suggest(token, start, done) }
@@ -314,7 +314,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
         // Right panel
         right.files.onOpenExternally = { [weak self] p in self?.openPath(p) }
-        right.info.onJumpToSeq = { [weak self] seq in self?.transcript.scrollTo(seq: seq) }
+        right.jobs.items = { [weak self] in self?.model?.items() ?? [] }
+        right.info.onJumpToSeq = { [weak self] seq in self?.jump(to: seq) }
         right.info.onOpenSession = { [weak self] id in self?.open(id) }
         right.onReveal = { [weak self] in if self?.rightShown == false { self?.toggleRight(nil) } }
         DocView.onComment = { [weak self] c in self?.composer.comment(c) }
@@ -489,11 +490,22 @@ final class MainWindow: NSObject, NSWindowDelegate {
             self.refreshRunning()
         }
         ss.onError = { [weak self] id, msg in self?.notice(id, msg, error: true) }
+        ss.onFinished = { [weak self, weak ss] id in
+            if let self = self, id == self.currentId, self.projections?.get(id, "todos") != nil { self.renderCards() }
+            if let self = self, id == self.currentId, self.right.selected == "changes" { self.right.changes.reload() }
+            if let self = self, id == self.currentId, self.right.selected == "memory" { self.right.memory.reload() }
+            // A turn that stopped to ask (plan approval) already said so.
+            guard let self = self, let ss = ss, self.approvals[id]?.isEmpty ?? true else { return }
+            Notify.post("Turn ended", ss.title(id), session: id)
+        }
         proj.onChange = { [weak self] sid, key in
             guard let self = self else { return }
             if key == "title" || key == "*" { self.sidebarSoon() }
+            if key == "userQuestions", let q = self.projections?.get(sid, key) as? J, !q.objs("active").isEmpty {
+                Notify.post("Question for you", self.sessions?.title(sid) ?? "", session: sid)
+            }
             guard sid == self.currentId else { return }
-            if key == "userQuestions" || key == "plan" || key == "*" { self.renderCards() }
+            if key == "userQuestions" || key == "plan" || key == "todos" || key == "*" { self.renderCards() }
             if key == "inbox" || key == "*" { self.renderQueue() }
             if ["permissions", "approval", "agentPreset", "plan", "modelSelection", "*"].contains(key) { self.refreshControls() }
             if key == "title" || key == "*" { self.refreshHeader() }
@@ -505,6 +517,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
             self.approvals[agent, default: []].append((request, reply))
             if agent == self.currentId { self.renderCards() }
             if !NSApp.isActive { NSApp.requestUserAttention(.criticalRequest) }
+            Notify.post("Needs your approval", self.sessions?.title(agent) ?? "", session: agent)
             self.sidebarSoon()
         }
         hub.on("deepseek-account/session-expired") { [weak self] _ in
@@ -606,7 +619,6 @@ final class MainWindow: NSObject, NSWindowDelegate {
         }
         UserDefaults.standard.set(id, forKey: "lastSession")
         transcript.clear()
-        shownTurns = MainWindow.turnPage
         feedback = [:]
         let m = SessionModel(api: api!, sessionId: id)
         model = m
@@ -675,7 +687,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         hero.setCustomSpacing(16, after: mark)
         hero.translatesAutoresizingMaskIntoConstraints = false
         hero.isHidden = true
-        main.addSubview(hero)
+        main.addSubview(hero, positioned: .below, relativeTo: composer)   // under the / list
 
         func chip(_ button: NSButton) -> NSView {
             let pill = FillView(Theme.fill, radius: 13, border: Theme.hairline)
@@ -696,7 +708,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         chipsRow.addArrangedSubview(chip(presetChip))
         chipsRow.translatesAutoresizingMaskIntoConstraints = false
         chipsRow.isHidden = true
-        main.addSubview(chipsRow)
+        main.addSubview(chipsRow, positioned: .below, relativeTo: composer)
         composerCentered = composer.centerYAnchor.constraint(equalTo: main.centerYAnchor, constant: 40)
     }
 
@@ -882,10 +894,12 @@ final class MainWindow: NSObject, NSWindowDelegate {
     /// What was last sent, per session ("" for a new one), for Up in an empty box.
     private var sentHistory: [String: String] = [:]
 
-    /// The last message in this session: the one sent from here, or the newest in the transcript.
-    private func lastMessage() -> String? {
-        if let t = sentHistory[current() ?? ""], !t.isEmpty { return t }
-        return model?.items().last(where: { $0.kind == .user })?.text
+    /// The messages of this session, oldest first.
+    private func history() -> [String] {
+        var all = model?.items().filter { $0.kind == .user && !$0.text.isEmpty }.map { $0.text } ?? []
+        // A command, or a message just sent, is not in the transcript (yet).
+        if let t = sentHistory[current() ?? ""], !t.isEmpty, t != all.last { all.append(t) }
+        return all
     }
 
     /// A message on its way: shown at once, until the session's own record of it arrives.
@@ -917,19 +931,14 @@ final class MainWindow: NSObject, NSWindowDelegate {
         sentHistory[current() ?? ""] = text
         // A skill named anywhere in the message ("make this with /frontend-design"): the message
         // runs through the first one, and names any others, which the agent loads as well.
-        if !text.hasPrefix("/"), !attachments.contains(where: { $0.image != nil }),
-           let skill = MainWindow.firstSkill(in: text, among: Set((commands[commandScope()] ?? []).filter { $0["skill"] as? Bool == true }.compactMap { $0.str("name") })) {
-            let notes = kept.filter { $0.str("type") == "context" }.map { "\n" + UserText.hidden($0.str("text") ?? "") }.joined()
-            ensureSession { [weak self] _ in self?.runCommand("/\(skill) \(text)\(notes)", receipts: attachments.compactMap { $0.receipt }) }
-            return
-        }
+        let skill = MainWindow.firstSkill(in: text, among: Set((commands[commandScope()] ?? []).filter { $0["skill"] as? Bool == true }.compactMap { $0.str("name") }))
         // Slash commands run directly.
         if text.hasPrefix("/") {
-            let name = String(text.dropFirst().split(separator: " ").first ?? "")
+            let name = String(text.dropFirst().split(whereSeparator: { $0.isWhitespace }).first ?? "")
             let known = ["compact", "context", "export", "feedback", "goal", "permission", "plan", "rewind"]
-            if known.contains(name) || (commands[commandScope()]?.contains { $0.str("name") == name } ?? false) {
+            if known.contains(name) || (commands[commandScope()]?.contains { $0.str("name") == name && $0["skill"] as? Bool != true } ?? false) {
                 if name == "export" { exportSession(nil); return }
-                ensureSession { [weak self] _ in self?.runCommand(text, receipts: attachments.compactMap { $0.receipt }) }
+                ensureSession { [weak self] _ in self?.runCommand(text) }
                 return
             }
         }
@@ -945,8 +954,9 @@ final class MainWindow: NSObject, NSWindowDelegate {
             if !self.composer.running || cut != nil {
                 self.showPending(text, content.filter { !["text", "context"].contains($0.str("type")) }.map { var b = $0; b["block"] = b["type"]; return b }, replacing: cut)
             }
-            let req: J = ["requestId": UUID().uuidString.lowercased(), "sessionId": id, "mode": "queue", "content": content,
+            var req: J = ["requestId": UUID().uuidString.lowercased(), "sessionId": id, "mode": "queue", "content": content,
                           "clientTimeZone": TimeZone.current.identifier]
+            if let k = skill { req["skill"] = k }
             self.api?.call("session/prompt", ["request": req]) { [weak self] r in
                 switch r {
                 case .success(let v): if (v as? J)?.bool("queued") == true { self?.pending = nil; self?.render() }
@@ -970,9 +980,9 @@ final class MainWindow: NSObject, NSWindowDelegate {
         return nil
     }
 
-    private func runCommand(_ line: String, receipts: [String] = [], quiet: Bool = false) {
+    private func runCommand(_ line: String, quiet: Bool = false) {
         guard let id = current() else { return }
-        api?.call("commands/execute", ["agentId": id, "line": line, "submittedAttachments": receipts]) { [weak self] r in
+        api?.call("commands/execute", ["agentId": id, "line": line]) { [weak self] r in
             switch r {
             case .success(let v):
                 let res = (v as? J)?.obj("result") ?? [:]
@@ -1064,9 +1074,6 @@ final class MainWindow: NSObject, NSWindowDelegate {
     }
 
     private var openedAt: CFAbsoluteTime = 0
-    static let turnPage = 3
-    /// How many of the latest turns the conversation draws; grows by a page as you scroll up.
-    private var shownTurns = MainWindow.turnPage
     /// MIERU_TRACE=1 prints how long opening a session takes, for measuring.
     private func trace(_ what: String) {
         guard ProcessInfo.processInfo.environment["MIERU_TRACE"] != nil else { return }
@@ -1092,25 +1099,25 @@ final class MainWindow: NSObject, NSWindowDelegate {
         if let id = currentId {
             transcript.chapterSeqs = Set(((projections?.get(id, "chapters") as? [J]) ?? []).compactMap { $0.int("seq") })
         }
-        // Only the latest turns are drawn when a session opens; earlier ones come a page at a
-        // time while scrolling up. Drawing every row of a long session took seconds.
-        let users = items.indices.filter { items[$0].kind == .user }
-        var hidden = false
-        if users.count > shownTurns {
-            let cut = users[users.count - shownTurns]
-            items = Array(items[cut...])
-            hidden = true
-        }
         let t1 = CFAbsoluteTimeGetCurrent()
-        transcript.show(items, hasMore: m.hasMore || hidden) { [weak self, weak m] in
-            guard let self = self else { return }
-            if hidden { self.shownTurns += MainWindow.turnPage; self.render() } else { m?.loadEarlier {} }
-        }
+        transcript.show(items, hasMore: m.hasMore) { [weak m] in m?.loadEarlier {} }
         if openedAt > 0 && m.loaded { trace(String(format: "show %.0f ms", (CFAbsoluteTimeGetCurrent() - t1) * 1000)) }
         if !trajectory.isHidden { trajectory.show(m.events) }
+        right.jobs.refresh()
         // Missing key: offer to fix it right where the failure shows.
         if let last = items.last, last.kind == .error, APIError(code: "", message: last.text).isMissingKey { renderCards() }
         refreshRunning()
+    }
+
+    /// For the window test: shows `m` as a session just opened, or redraws the one shown.
+    func demoShow(_ m: SessionModel?) {
+        if let m = m { model = m; transcript.clear(); transcript.layoutSubtreeIfNeeded() }
+        render()
+    }
+
+    /// Scrolls to the message at `seq`.
+    func jump(to seq: Int) {
+        transcript.scrollTo(seq: seq)
     }
 
     /// Local notices (command results, errors) slotted in by sequence.
@@ -1610,19 +1617,60 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     private func renderCards() {
         var cards: [NSView] = []
+        var asks = false
         if let id = current() {
+            if let todos = todoCard(id) { cards.append(todos) }
+            let listed = cards.count
             for (i, a) in (approvals[id] ?? []).enumerated() { cards.append(approvalCard(id, i, a.request)) }
             if let q = projections?.get(id, "userQuestions") as? J {
                 for active in q.objs("active") where active.str("state") != "answered" { cards.append(questionCard(id, active)) }
             }
+            asks = cards.count > listed
         }
         let lastError = model?.items().last { $0.kind == .error }
         let keyProblem = (lastError.map { APIError(code: "", message: $0.text).isMissingKey } ?? false)
         if keyProblem || (!keyConfigured && accountStatus != "credential-stored" && (draft || model?.events.isEmpty == true)) {
             cards.append(keyCard())
         }
-        transcript.setCards(cards)
+        // Only a question pulls the chat down to it; the step list does not.
+        transcript.setCards(cards, reveal: asks || keyProblem)
         refreshRunning()
+    }
+
+    /// The agent's step list under the latest message: ticked, spinning, or still to come.
+    /// It goes once every step is done and the agent has stopped.
+    private func todoCard(_ session: String) -> NSView? {
+        let todos = (projections?.get(session, "todos") as? [J]) ?? []
+        let done = todos.filter { $0.str("status") == "completed" }.count
+        let running = sessions?.sessions[session]?.running ?? false
+        guard !todos.isEmpty, running || done < todos.count else { return nil }
+        var views: [NSView] = [makeLabel("\(done) of \(todos.count) steps done", size: 13, weight: .medium)]
+        for t in todos {
+            let status = t.str("status") ?? "pending"
+            let text = (status == "in_progress" ? t.str("activeForm") : nil) ?? t.str("content") ?? t.str("title") ?? t.str("text") ?? ""
+            let mark: NSView
+            if status == "in_progress" && running {
+                let spin = NSProgressIndicator()
+                spin.style = .spinning
+                spin.controlSize = .small
+                spin.startAnimation(nil)
+                mark = spin
+            } else {
+                let icon = NSImageView(image: symbol(status == "completed" ? "checkmark.circle.fill" : status == "in_progress" ? "circle" : "circle.dashed", "", size: 14))
+                icon.contentTintColor = Theme.inkSoft
+                mark = icon
+            }
+            mark.setAccessibilityLabel(status == "completed" ? "Done" : status == "in_progress" ? "In progress" : "Not started")
+            mark.widthAnchor.constraint(equalToConstant: 16).isActive = true
+            mark.heightAnchor.constraint(equalToConstant: 16).isActive = true
+            let label = makeLabel(text, size: 13, color: status == "in_progress" ? Theme.ink : Theme.inkSoft)
+            label.lineBreakMode = .byWordWrapping
+            label.cell?.wraps = true
+            label.maximumNumberOfLines = 0
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            views.append(hstack([mark, label], spacing: 10))
+        }
+        return cardFrame(views, strong: false)
     }
 
     private func cardFrame(_ views: [NSView], strong: Bool = true) -> NSView {
@@ -2105,7 +2153,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
         let c = side ? sideWidth! : rightWidth!
         let room = mainWidth(side: sideShown, right: rightShown) - MainWindow.mainMinWidth
         let delta = side ? dx : -dx
-        let maxW = min(side ? ResizeHandle.sideMax : ResizeHandle.rightMax, c.constant + max(0, room))
+        // A wide screen lets the right panel go past its usual most, up to 60% of the window.
+        let maxW = min(side ? ResizeHandle.sideMax : max(ResizeHandle.rightMax, backdrop.bounds.width * 0.6), c.constant + max(0, room))
         c.constant = min(maxW, max(side ? ResizeHandle.sideMin : ResizeHandle.rightMin, c.constant + delta))
     }
 
@@ -2196,7 +2245,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private func showNote(_ path: String, _ text: String) {
         let root = current().flatMap { workspaces?.workspace(of: $0)?.path } ?? model?.header.str("cwd")
         let abs = path.hasPrefix("/") ? path : ((root ?? NSHomeDirectory()) as NSString).appendingPathComponent(path)
-        guard MainWindow.autoPreviewOutputs else { return }
+        guard MainWindow.autoPreviewOutputs, !AnteEngine.owns(abs) else { return }
         if !rightShown { toggleRight(nil) }
         right.show(.browser)
         right.browser.openNote(URL(fileURLWithPath: abs))
@@ -2208,9 +2257,9 @@ final class MainWindow: NSObject, NSWindowDelegate {
         let root = current().flatMap { workspaces?.workspace(of: $0)?.path } ?? model?.header.str("cwd")
         let paths = files.compactMap { $0.str("path") }.map { p -> String in
             p.hasPrefix("/") ? p : ((root ?? NSHomeDirectory()) as NSString).appendingPathComponent(p)
-        }.filter { FileManager.default.fileExists(atPath: $0) }
+        }.filter { FileManager.default.fileExists(atPath: $0) && !AnteEngine.owns($0) && !$0.lowercased().hasSuffix(".svg") }   // an SVG is mostly a part of something else: its card opens it
         if let deck = paths.first(where: { $0.lowercased().hasSuffix(".deck.json") }) { if !rightShown { toggleRight(nil) }; right.preview(deck); return }
-        let rank = ["md", "pdf", "html", "htm", "xlsx", "csv", "docx", "pptx", "png", "jpg", "jpeg", "svg", "mp4", "mov"]
+        let rank = ["md", "pdf", "html", "htm", "xlsx", "csv", "docx", "pptx", "png", "jpg", "jpeg", "mp4", "mov"]
         guard let pick = paths.min(by: { (rank.firstIndex(of: ($0 as NSString).pathExtension.lowercased()) ?? 99) < (rank.firstIndex(of: ($1 as NSString).pathExtension.lowercased()) ?? 99) }) else { return }
         if LocalViewer.inBrowser(pick) || Documents.isDocument(pick) || root.map({ pick.hasPrefix($0 + "/") }) == true {
             if !rightShown { toggleRight(nil) }

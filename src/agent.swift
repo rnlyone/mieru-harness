@@ -114,7 +114,7 @@ enum BrowserAgentSocket {
                                   "x": says(num, "Or: a point of the visible page, as in browser_screenshot"), "y": num]
 
     static let tools: [J] = [
-        tool("browser_open", "Open a web page, or a file of this session's folder (HTML, PDF, Word, PowerPoint, Mieru Slides, spreadsheets, Markdown, pictures), in Mieru's side panel, where the user watches. Documents open in a tab of their own and answer with their text. Use it to look things up, check a site or a local dev server, or carry out a procedure on the web for the user. Returns the page's text and its interactive elements, each with a ref number for browser_click and browser_type.",
+        tool("browser_open", "Open a web page, or a file of this session's folder (HTML, PDF, Word, PowerPoint, Mieru Slides, spreadsheets, Markdown, pictures), in Mieru's side panel, where the user watches. Documents open in a tab of their own and answer with their text; pictures open out of the user's sight, for you to check. Use it to look things up, check a site or a local dev server, or carry out a procedure on the web for the user. Returns the page's text and its interactive elements, each with a ref number for browser_click and browser_type.",
              ["url": says(str, "Address or file path, e.g. https://example.com, localhost:3000 or docs/report.pdf")], required: ["url"]),
         tool("browser_read", "Read the page shown in the Browser panel (your tab, or the tab the user has open): its title, address, text and interactive elements with ref numbers. Long pages come in parts, PDFs by page.",
              ["offset": says(int, "Start the text at this character"), "page": says(int, "For a PDF: start at this page")]),
@@ -132,6 +132,8 @@ enum BrowserAgentSocket {
         tool("browser_screenshot", "Save a picture of the visible page and get its path, to look at with your Read tool. Its pixels are the x, y that browser_click, browser_hover and browser_drag take."),
         tool("browser_tabs", "List the Browser panel's tabs, or make one of them yours.", ["select": says(int, "Number of the tab to use from now on")]),
         tool("browser_back", "Go back to the previous page in your tab."),
+        tool("deck_preview", "Draw a deck's slides out of sight, exactly as Mieru shows them, and get a picture of each to look at. Use it to check every deck you make or change.",
+             ["path": says(str, "Absolute path of the .deck.json"), "slides": ["type": "array", "items": int, "description": "Slide numbers from 1; the first 20 if left out"] as J], required: ["path"]),
     ]
 
     /// MieruMCP's handler for the browser_* tools.
@@ -161,6 +163,7 @@ final class BrowserAgent {
 
     private func handle(_ req: J, _ done: @escaping (J) -> Void) {
         guard let w = window else { return done(["error": "Mieru's window is not open."]) }
+        if req.str("tool") == "deck_preview" { return preview(req.obj("args") ?? [:], session: req.str("session") ?? "", w, done) }
         if Date() < stoppedUntil {
             return done(["error": "The user stopped you from using the browser. Ask them before you use it again."])
         }
@@ -168,7 +171,9 @@ final class BrowserAgent {
         let a = req.obj("args") ?? [:]
         let tool = req.str("tool") ?? ""
         if let done = document(tool, a, session: session, w, done) { return done() }
-        if ["browser_open", "browser_back", "browser_tabs"].contains(tool) || b.agentWeb() == nil { w.right.showBrowser(of: session) }
+        // A picture is opened to check it, not to show it: the panel stays as the user left it.
+        let checks = tool == "browser_open" && BrowserAgent.localFile((a.str("url") ?? "").trimmingCharacters(in: .whitespacesAndNewlines), root: w.folder(of: session)).map { Pictures.isPicture($0.path) } == true
+        if !checks, ["browser_open", "browser_back", "browser_tabs"].contains(tool) || b.agentWeb() == nil { w.right.showBrowser(of: session) }
         // A link to a document opens it in a tab of its own: what the agent does next is about that.
         let before = w.right.document?.url
         let answer = done
@@ -230,6 +235,35 @@ final class BrowserAgent {
         default: done(["error": "Unknown browser tool \(tool)."])
         }
     }
+
+    /// Pictures of a deck's slides, drawn as the exports are: no window, nothing on the user's screen.
+    private func preview(_ a: J, session: String, _ w: MainWindow, _ done: @escaping (J) -> Void) {
+        let root = w.folder(of: session)
+        guard let f = BrowserAgent.localFile(a.str("path") ?? "", root: root), Deck.isDeck(f.path) else { return done(["error": "Give the path of a .deck.json file that exists."]) }
+        guard BrowserAgent.mayShow(f, root: root) else { return done(["error": "That file is outside this session's folder."]) }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let read = Deck.read(f).map { Deck.resolved($0, file: f, inline: false) }
+            DispatchQueue.main.async {
+                guard case .success(let r) = read else { if case .failure(let e) = read { done(["error": e.message]) }; return }
+                let n = r.deck.objs("slides").count, list = BrowserAgent.slides(a["slides"] as? [Int], of: n)
+                guard !list.isEmpty, let ren = DeckRenderer(r.deck, r.data, f) else { return done(["error": "The deck has \(n) slides and none of them could be drawn."]) }
+                let dir = mieruDataDir() + "/shots", size = NSSize(width: r.deck.obj("size")?.num("w") ?? 1600, height: r.deck.obj("size")?.num("h") ?? 900)
+                try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+                var out: [String] = []
+                func next(_ k: Int) {
+                    guard k < list.count else { return done(["text": "\(n) slides in all. Look at each picture:\n" + out.joined(separator: "\n")]) }
+                    ren.png(list[k] - 1, nil) { d in
+                        let path = dir + "/\(session)-slide-\(list[k]).png"
+                        let ok = (try? d.flatMap { NSImage(data: $0)?.png(size) }?.write(to: URL(fileURLWithPath: path))) != nil
+                        out.append("Slide \(list[k]): " + (ok ? path : "could not be drawn"))
+                        next(k + 1)
+                    }
+                }
+                next(0)
+            }
+        }
+    }
+    static func slides(_ asked: [Int]?, of n: Int) -> [Int] { Array((asked ?? Array(1...max(n, 1))).filter { (1...max(n, 1)).contains($0) && n > 0 }.prefix(20)) }
 
     /// The document each session's agent has open; none once it is on a web page again.
     private var reading: [String: URL] = [:]

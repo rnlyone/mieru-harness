@@ -10,6 +10,8 @@ final class SidebarNode: NSObject {
     var children: [SidebarNode] = []
     var workspaceId: String?
     var archived = false
+    /// What was found in this conversation when its title does not match the search.
+    var found: String?
     init(_ kind: Kind, _ id: String, _ title: String) { self.kind = kind; self.id = id; self.title = title }
 }
 
@@ -52,6 +54,9 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
     /// A navigation row you can type into, as in Claude: no capsule.
     let search = SidebarSearchRow()
     private var roots: [SidebarNode] = []
+    private let contents = ContentSearch()
+    private var searched = ""
+    private var found: [String: String] = [:]
     private var syncing = false
     /// Settings, at the foot: the same kind of row as Archive above it, so the two line up.
     private(set) lazy var accountButton = SidebarRow("Settings", symbol: "gearshape") { [weak self] in self?.account() }
@@ -278,15 +283,27 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
         guard let ws = workspaces, let ss = sessions else { return }
         let q = search.text.lowercased()
         let gone = SidebarView.archivedWorkspaces
+        // Titles match at once; what was said is looked through in the background.
+        if q != searched {
+            searched = q
+            if q.count < 2 { found = [:] }
+            let ids = q.count < 2 ? [] : ss.sessions.values.filter { !$0.subagent && $0.parent == nil }.map { $0.id }
+            contents.find(q, in: ids, sessionsDir: AnteEngine.home() + "/sessions") { [weak self] hits in
+                guard let self = self, self.searched == q else { return }
+                self.found = hits
+                self.reload()
+            }
+        }
         func keep(_ id: String) -> Bool {
             if !showArchived && ws.archived.contains(id) { return false }
             if let s = ss.sessions[id], s.subagent || s.parent != nil { return false }
-            return q.isEmpty || ss.title(id).lowercased().contains(q)
+            return q.isEmpty || ss.title(id).lowercased().contains(q) || found[id] != nil
         }
         func node(_ id: String, _ wsId: String?) -> SidebarNode {
             let n = SidebarNode(.session, id, ss.title(id))
             n.archived = ws.archived.contains(id)
             n.workspaceId = wsId
+            if !q.isEmpty && !n.title.lowercased().contains(q) { n.found = found[id] }
             return n
         }
         var out: [SidebarNode] = []
@@ -307,7 +324,7 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
         roots = out
         syncing = true
         outline.reloadData()
-        for r in roots where !collapsed.contains(r.id) { outline.expandItem(r) }
+        for r in roots where !q.isEmpty || !collapsed.contains(r.id) { outline.expandItem(r) }
         select(selectedSession)
         syncing = false
     }
@@ -367,6 +384,7 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
             dot.toolTip = (s?.running ?? false) ? "Working" : nil
             let l = makeLabel(n.title, size: 13, color: n.archived ? Theme.inkSoft : Theme.ink)
             l.lineBreakMode = .byTruncatingTail
+            l.toolTip = n.found
             l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             let t = makeLabel(s.map { relativeTime($0.updatedAt) } ?? "", size: 11, color: Theme.inkSoft)
             t.setContentCompressionResistancePriority(.required, for: .horizontal)

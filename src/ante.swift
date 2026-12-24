@@ -148,6 +148,10 @@ final class AnteEngine {
     static func home() -> String {
         ProcessInfo.processInfo.environment["ANTE_HOME"] ?? appSupportDir() + "/ante"
     }
+    /// The agent's own files (its memory of a folder, plans, settings), which are not work to show.
+    static func owns(_ path: String) -> Bool {
+        ((path as NSString).expandingTildeInPath as NSString).standardizingPath.hasPrefix((home() as NSString).standardizingPath + "/")
+    }
 
     /// What every Ante process gets: its home, no telemetry, and the stored provider keys.
     static func environment() -> [String: String] {
@@ -249,6 +253,9 @@ final class AnteEngine {
 final class AnteTranslator {
     /// A record for the session log: type, data, time in ms.
     var record: (String, J, Double) -> Void = { _, _, _ in }
+    /// What the user typed for a turn whose input Ante does not log (one that runs a skill).
+    var typed: (String) -> String? = { _ in nil }
+    private var lastInput: String?
     /// A live assistant-stream frame (start / chunk / end).
     var stream: (J) -> Void = { _ in }
 
@@ -408,6 +415,7 @@ final class AnteTranslator {
             onChange?()
         case "UserInput":
             let text = v as? String ?? jsonText(v)
+            lastInput = parent
             // A line for the agent alone (the sandbox changed) is no message of the user's.
             if text.hasPrefix(UserText.context), UserText.content(text).first?.str("text") == "" { return }
             counter += 1
@@ -417,6 +425,7 @@ final class AnteTranslator {
         case "TurnStart":
             running = true
             turnId = (v as? J)?.str("turn_id") ?? parent
+            if let t = turnId, t != lastInput, let s = typed(t) { handle(["UserInput": s] as J, parent: t, time: time, live: live) }
             turnStarted = time
             record("turn/start", ["turnId": turnId ?? ""] as J, time)
             presented = false
@@ -458,6 +467,11 @@ final class AnteTranslator {
         case "ToolStart":
             showTool(v as? J ?? [:])
             commit(time)
+        case "ToolUpdate":
+            // What a subagent is doing. Ante does not log these: they show while it runs.
+            let t = v as? J ?? [:], id = t.str("tool_use_id") ?? ""
+            guard live, AnteTranslator.toolName(tools[id]?.str("name") ?? "") == "subagent", let s = ToolText.step(t.str("message") ?? "") else { return }
+            record("tool/progress", ["toolCallId": id, "text": s], time)
         case "ToolEnd":
             let t = v as? J ?? [:]
             let id = t.str("tool_use_id") ?? ""

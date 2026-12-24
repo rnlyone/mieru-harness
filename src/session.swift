@@ -100,6 +100,8 @@ final class SessionStore {
     private(set) var sessions: [String: Summary] = [:]
     var onChange: (() -> Void)?
     var onError: ((String, String) -> Void)?
+    /// A turn that was running has ended.
+    var onFinished: ((String) -> Void)?
     private weak var api: DSHAPI?
     private let projections: ProjectionStore
 
@@ -116,9 +118,11 @@ final class SessionStore {
         }
         hub.on("api-session/status") { [weak self] a in
             guard let arr = a as? [Any], let id = arr.first as? String else { return }
+            let wasRunning = self?.sessions[id]?.running ?? false
             self?.sessions[id]?.running = arr.count > 1 && (arr[1] as? Bool ?? false)
             self?.sessions[id]?.updatedAt = Date().timeIntervalSince1970 * 1000
             self?.onChange?()
+            if wasRunning, self?.sessions[id]?.running == false { self?.onFinished?(id) }
         }
         hub.on("api-session/error") { [weak self] a in
             guard let arr = a as? [Any], let id = arr.first as? String else { return }
@@ -175,6 +179,8 @@ struct Item {
     var messageId = ""
     var live = false
     var time: Double = 0
+    /// For `.tool`: when its result came.
+    var ended: Double = 0
     /// For `.group`: the steps folded into it.
     var children: [Item] = []
     /// For errors: the failure's code (TRANSPORT, TIMEOUT, HTTP_500…), when known.
@@ -452,11 +458,19 @@ final class SessionModel {
                 let cid = m.str("toolCallId") ?? ""
                 let c = SessionModel.content(m.objs("content"))
                 let text = c.text
+                // A session read back from Ante has no record of the answer, only that the call ended.
+                if let i = approvalIndex[cid], out[i].status == "asked" { out[i].status = "allowed" }
                 if let i = toolIndex[cid] {
                     out[i].output = text
+                    out[i].ended = time
                     // Pictures a step produced (a screenshot, a captured page) show beside its group.
                     out[i].attachments = c.attachments.filter { $0.str("block") == "image" }
                     out[i].status = (m.bool("isError") || d.bool("isError")) ? "error" : "done"
+                }
+            case "tool/progress":
+                // The last few steps of a subagent, until its report takes their place.
+                if let i = toolIndex[d.str("toolCallId") ?? ""], out[i].status == "running" {
+                    out[i].output = (out[i].output.components(separatedBy: "\n").filter { !$0.isEmpty }.suffix(11) + [d.str("text") ?? ""]).joined(separator: "\n")
                 }
             case "job/registered", "job/settled":
                 if let cid = d.at("toolCall.callId") as? String, let i = toolIndex[cid], type == "job/registered", out[i].status == "running" {
@@ -472,7 +486,9 @@ final class SessionModel {
                 out.append(it)
                 if let cid = d.str("callId"), let i = toolIndex[cid] { out[i].status = "waiting" }
             case "approval/decided":
-                if let i = approvalIndex[d.str("id") ?? ""] { out[i].status = d.str("outcome") ?? "decided" }
+                let id = d.str("id") ?? "", outcome = d.str("outcome") ?? "decided"
+                if let i = approvalIndex[id] { out[i].status = outcome }
+                if outcome.hasPrefix("allowed"), let i = toolIndex[id], out[i].status == "waiting" { out[i].status = "running" }
             case "deliverables/presented":
                 presented += d.objs("files")
                 presentedSeq = seq
@@ -492,7 +508,7 @@ final class SessionModel {
                     if let st = d.at("reason.error.status") as? Int { it.code += it.code.isEmpty ? "HTTP \(st)" : " · HTTP \(st)" }
                     appendError(it, to: &out)
                 }
-                for (_, i) in toolIndex where out[i].status == "running" || out[i].status == "waiting" { out[i].status = kind == "completed" ? "done" : "stopped" }
+                for (_, i) in toolIndex where out[i].status == "running" || out[i].status == "waiting" { out[i].status = kind == "completed" ? "done" : "stopped"; out[i].ended = time }
             case "turn/error", "step/error", "llm/error", "agent/error":
                 let msg = (d.at("error.message") as? String) ?? d.str("message") ?? jsonText(d)
                 var it = Item(id: "x\(seq)", kind: .error, text: msg, seq: seq)
@@ -514,7 +530,8 @@ final class SessionModel {
             }
         }
         flushPresented()
-        return (out, turnStart)
+        // The step itself says that it waits or ran, and the card asks: only a refusal is a row.
+        return (out.filter { !($0.kind == .approval && ($0.status == "asked" || $0.status.hasPrefix("allowed"))) }, turnStart)
     }
 
     /// One failure is reported by several events (step, turn); show it once.
@@ -534,6 +551,25 @@ final class SessionModel {
 // ---------------------------------------------------------------------------
 
 enum ToolText {
+    /// A subagent's step as Ante words it, `Bash(command="ls", description="List files")` or
+    /// a line of its reply, in the words the transcript uses; nil for the note that it started.
+    static func step(_ message: String) -> String? {
+        if message.contains(" launched by Agent call ") { return nil }
+        var line = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let r = line.range(of: "^[A-Za-z_]\\w*\\(", options: .regularExpression) {
+            var it = Item(id: "", kind: .tool)
+            it.name = AnteTranslator.toolName(String(line[r].dropLast()))
+            let re = try! NSRegularExpression(pattern: #"[(\s](\w+)="((?:[^"\\]|\\.)*)""#), text = line as NSString
+            for m in re.matches(in: line, range: NSRange(location: 0, length: text.length)) where it.args[text.substring(with: m.range(at: 1))] == nil {
+                it.args[text.substring(with: m.range(at: 1))] = text.substring(with: m.range(at: 2)).replacingOccurrences(of: "\\n", with: " ").replacingOccurrences(of: "\\\"", with: "\"")
+            }
+            let t = title(it)
+            line = t.detail.isEmpty ? t.verb : t.verb + " " + t.detail
+        }
+        line = line.components(separatedBy: .newlines).first ?? ""
+        return line.isEmpty ? nil : line.count > 70 ? line.prefix(69) + "…" : line
+    }
+
     static func title(_ it: Item) -> (verb: String, detail: String) {
         let a = it.args
         func s(_ k: String) -> String? { a.str(k).flatMap { $0.isEmpty ? nil : $0 } }
@@ -550,7 +586,8 @@ enum ToolText {
         case "ask_user_question": return ("Question", "")
         case "subagent", "subagent_fork":
             let kind = s("subagent_type").flatMap { $0.isEmpty || $0 == "general-purpose" ? nil : humanize($0) }
-            return (kind.map { "Subagent · " + $0 } ?? "Subagent", s("description") ?? "")
+            let now = it.status == "running" ? it.output.components(separatedBy: "\n").last ?? "" : ""
+            return (kind.map { "Subagent · " + $0 } ?? "Subagent", [s("description") ?? "", now].filter { !$0.isEmpty }.joined(separator: " · "))
         case "send_message": return ("Message agent", s("agent_id") ?? "")
         case "present": return ("Present", ((a["files"] as? [Any])?.count).map { "\($0) file(s)" } ?? "")
         case "skill": return ("Skill", s("name") ?? "")

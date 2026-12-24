@@ -332,10 +332,16 @@ enum Jobs {
             if let s = st.str("session"), !session.isEmpty, s != session { continue }
             let state = st.str("state") ?? ""
             let code = st.int("exit_code")
-            let status = state == "running" ? "running" : (code ?? 0) == 0 ? "completed" : "failed"
-            let label = st.str("command") ?? (try? String(contentsOfFile: dir + "/" + id + "/command.txt", encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Background command"
+            // 130, 137, 143: ended by a signal, which is what Stop sends.
+            let status = state == "running" ? "running" : (code ?? 0) == 0 ? "completed" : [130, 137, 143].contains(code) ? "stopped" : "failed"
+            let command = st.str("command") ?? (try? String(contentsOfFile: dir + "/" + id + "/command.txt", encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Ante keeps one for every command while it runs; only those handed off have their command written beside it.
+            if command == nil && state == "running" { continue }
+            let label = command ?? "Background command"
             out.append(["id": id, "label": String(label.prefix(120)), "kind": "bash", "status": status,
-                        "progress": code.map { "exit \($0)" } ?? "", "startedAt": st.num("started_at_ms") ?? 0])
+                        "progress": code.map { "exit \($0)" } ?? "", "startedAt": st.num("started_at_ms") ?? 0,
+                        // Ante writes the file a last time when the command ends.
+                        "endedAt": ((try? FileManager.default.attributesOfItem(atPath: dir + "/" + id + "/status.json"))?[.modificationDate] as? Date).map { $0.timeIntervalSince1970 * 1000 } ?? 0])
         }
         return out
     }

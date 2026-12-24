@@ -114,6 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         InterfaceFont.install()
         main = MainWindow()
         BrowserAgent.shared.start(main)
+        Notify.start { [weak self] in self?.main.open($0) }
         main.onRestart = { [weak self] in self?.restartEngine(nil) }
         buildMenu()
         let env = ProcessInfo.processInfo.environment
@@ -227,7 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let sideItem = view.insertItem(withTitle: "Show or Hide Sidebar", action: #selector(MainWindow.toggleSide(_:)), keyEquivalent: "s", at: 3)
         sideItem.keyEquivalentModifierMask = [.command, .control]
         sideItem.target = main
-        for (i, name) in ["Files", "Terminal", "Jobs", "Info", "Browser"].enumerated() {
+        for (i, name) in RightPanel.Kind.menuOrder.map({ $0.title }).enumerated() {
             let item = view.addItem(withTitle: name, action: #selector(MainWindow.showPanelTab(_:)), keyEquivalent: "\(i + 1)")
             item.keyEquivalentModifierMask = [.command, .option]
             item.target = main

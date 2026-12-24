@@ -4,8 +4,13 @@ import AppKit
 
 final class FlippedView: NSView { override var isFlipped: Bool { true } }
 
+/// A label given the whole width it asks for: a width in half points was laid out rounded
+/// down on a screen of whole pixels, and "just now" read "just no…".
+private final class Label: NSTextField {
+    override var intrinsicContentSize: NSSize { var s = super.intrinsicContentSize; s.width = s.width.rounded(.up); return s }
+}
 func makeLabel(_ text: String, size: CGFloat = 13, weight: NSFont.Weight = .regular, color: NSColor = Theme.ink) -> NSTextField {
-    let l = NSTextField(labelWithString: text)
+    let l: NSTextField = Label(labelWithString: text)
     l.font = .systemFont(ofSize: size, weight: weight)
     l.textColor = color
     l.lineBreakMode = .byTruncatingTail
@@ -65,11 +70,50 @@ final class LinkField: NSTextField {
     }
     override func layout() { super.layout(); if hasLinks { window?.invalidateCursorRects(for: self) } }
     @objc(textView:clickedOnLink:atIndex:)
-    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool { LinkField.open(link) }
+    static func open(_ link: Any) -> Bool {
         let url = (link as? URL) ?? (link as? String).flatMap { URL(string: $0) }
         guard let u = url, !NSEvent.modifierFlags.contains(.command), let open = LinkField.onOpen else { return false }
         return open(u)
     }
+}
+
+/// A long text, in a text view: TextKit keeps the layout, so scrolling draws only the lines
+/// that come into view. A text field this long set all of its text again for every strip it
+/// uncovered, 60 to 110 ms each on a reply of a few thousand characters.
+final class LongText: NSTextView {
+    static let threshold = 1000
+
+    convenience init(_ text: NSAttributedString) {
+        self.init(frame: NSRect(x: 0, y: 0, width: 100, height: 10))
+        isEditable = false
+        drawsBackground = false
+        textContainerInset = .zero
+        translatesAutoresizingMaskIntoConstraints = false
+        textContainer?.lineFragmentPadding = 2     // as a text field has it
+        // A text field draws its links in the system's link colour: a long text matches.
+        linkTextAttributes = LinkField.style.merging([.foregroundColor: NSColor.linkColor]) { $1 }
+        textStorage?.setAttributedString(text)
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    }
+    override var intrinsicContentSize: NSSize {
+        guard let layout = layoutManager, let box = textContainer else { return super.intrinsicContentSize }
+        layout.ensureLayout(for: box)
+        return NSSize(width: NSView.noIntrinsicMetric, height: ceil(layout.usedRect(for: box).height))
+    }
+    override func setFrameSize(_ s: NSSize) {
+        let width = frame.width
+        super.setFrameSize(s)
+        if s.width != width { invalidateIntrinsicContentSize() }
+    }
+    override func clicked(onLink link: Any, at charIndex: Int) {
+        if !LinkField.open(link) { super.clicked(onLink: link, at: charIndex) }
+    }
+}
+
+/// `selectable` for text of any length.
+func selectableText(_ text: NSAttributedString) -> NSView {
+    text.length > LongText.threshold ? LongText(text) : selectable(text)
 }
 
 func selectable(_ text: NSAttributedString) -> NSTextField {

@@ -29,6 +29,11 @@ S.sheets[0].rows[0].c[1] = { v: 7, f: 'WHATEVER(A1)', s: 0 }; S.sheets[0].rows[0
 S.sheets = [sheet('A', [['=B1', '=A1']])]; is(calculate([], false, put) != null, true, 'a circle is told'); 
 { const N = 20000, rows = []; for (let r = 0; r < N; r++) rows.push([1, r + 1 < N ? '=A' + (r + 1) + '+B' + (r + 2) : '=A' + (r + 1)]); S.sheets = [sheet('A', rows)]; const t = Date.now(); calculate([], false, put); is(S.sheets[0].rows[0].c[1].v, N, 'a chain that runs upward'); S.sheets[0].rows[N - 1].c[0].v = 2; calculate([[0, N - 1, 0]], false, put); is(S.sheets[0].rows[0].c[1].v, N + 1, 'and again'); if (Date.now() - t > 4000) out.push('slow: ' + (Date.now() - t)); }
 is([shift('SUM(A1:A5)+T!B9', 'S', ['r', 'S', 2, 3]), shift('S!B2+B2', 'T', ['r', 'S', 1, -1]), shift("S!A1&\\"S!A1\\"", 'T', ['name', 'S', 'New one']), translate('A1+$A$1+B:B', 1, 1), translate('A1', -1, 0)], ['SUM(A1:A8)+T!B9', '#REF!+B2', "'New one'!A1&\\"S!A1\\"", 'B2+$A$1+C:C', '#REF!'], 'references');
+// A bad length or start is an error, and SUBTOTAL 1-11 counts rows hidden by hand.
+S.sheets = [sheet('A', [[1], [2], [3]])]; { const g = (t, at = 6) => { S.sheets[0].rows[at] = { c: [{ v: null, f: t, s: 0 }] }; calculate([], false, put); const v = S.sheets[0].rows[at].c[0].v; return v; };
+  is(['LEFT("abc",-1)', 'RIGHT("abc",-1)', 'MID("abc",0,2)', 'MID("abc",2,-1)', 'LEFT("abc",0)', 'MID("abc",2,9)'].map(t => g(t)).map(String), ['#VALUE!', '#VALUE!', '#VALUE!', '#VALUE!', '', 'bc'], 'text lengths');
+  S.sheets[0].rows[1].hid = true; is([g('SUBTOTAL(9,A1:A3)'), g('SUBTOTAL(109,A1:A3)')], [6, 4], 'hidden by hand');
+  S.sheets[0].filter = { box: [0, 0, 2, 0], cols: { 0: ['1', '3'] } }; is([g('SUBTOTAL(9,A1:A3)'), g('SUBTOTAL(109,A1:A3)')], [4, 4], 'hidden by a filter'); delete S.sheets[0].filter; }
 S.d1904 = false;
 for (const [v, c, want] of [
   [1234.5, '#,##0.00', '1,234.50'], [-1234.5, '#,##0.00', '-1,234.50'], [-5, '#,##0;(#,##0)', '(5)'], [0, '0;-0;"zero"', 'zero'], [1250000, '"Rp "#,##0', 'Rp 1,250,000'], [1250000, '[$Rp-421]#,##0', 'Rp1,250,000'], [0.256, '0.0%', '25.6%'], [12345678, '#,##0.0,,"M"', '12.3M'], [5, '000', '005'], [0.5, '#.##', '.5'], [3, '0.##', '3'], [1234567, '000-0000', '123-4567'], [12345, '0.00E+00', '1.23E+04'], [0.00012, '0.0E+0', '1.2E-4'], [1.75, '# ?/?', '1 3/4'], [0.5, '# ?/?', '1/2'],

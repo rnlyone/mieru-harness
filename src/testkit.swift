@@ -120,6 +120,7 @@ func runBackendTest(_ args: [String]) -> Never {
                             let names = (((try? r.get()) as? J)?.objs("entries") ?? []).compactMap { $0.str("name") }
                             check(!names.isEmpty, "files panel lists \(names.prefix(5).joined(separator: ", "))")
                         }
+                        check(ScheduleStore.make(session: sid, title: "", prompt: "x", kind: "weekly", at: nil, minutes: nil, time: "09:00", weekdays: []).0 == nil, "a weekly task needs its days")
                         api.call("schedule/create", ["request": ["sessionId": sid, "title": "Test", "prompt": "Say hi", "kind": "every", "minutes": 30] as J]) { r in
                             check((try? r.get()) != nil, "schedule/create")
                             api.call("schedule/catalog") { r in
@@ -307,6 +308,7 @@ private func runCompatTests(_ api: DSHAPI, session sid: String, hooks: TestHooks
                 check(b?.bool("removable") == true, "a skill folder installs as a bundle")
                 api.call("pluginManager/setBundleEnabled", ["name": "hello-skill", "enabled": false]) { _ in
                     check(((AnteSettings.read()["exclude_skills"] as? [String]) ?? []).contains("hello-skill"), "a skill can be turned off")
+                    api.call("skills/list", ["request": [:] as J]) { r in check(!((get(r) as? J)?.objs("skills") ?? []).contains { $0.str("name") == "hello-skill" }, "a turned-off skill is not offered") }
                     // Removing moves to the real Trash, so the test cleans up by itself.
                     try? FileManager.default.removeItem(atPath: AnteEngine.home() + "/skills/hello-skill")
                     try? FileManager.default.removeItem(atPath: (skillSrc as NSString).deletingLastPathComponent)
@@ -382,6 +384,25 @@ private func runCompatTests(_ api: DSHAPI, session sid: String, hooks: TestHooks
                 }
             }
         }
+    }
+    print("== a message that runs a skill")
+    step { next in
+        func said() -> [String] { hooks.records().filter { $0.str("type") == "user/message" }.map { jsonText($0, pretty: false) } }
+        let n = hooks.turns(), was = said().count
+        backend.host(sid)?.prompt([["type": "text", "text": "/ante-guide what is this"], ["type": "context", "text": "for the agent"]], skill: "ante-guide") { _ in }
+        hooks.afterTurns(n + 1) {
+            let now = said(), last = now.last ?? ""
+            check(now.count == was + 1 && last.contains("ante-guide what is this") && !last.contains("for the agent"), "it is in the conversation, though Ante does not log it")
+            next()
+        }
+    }
+    print("== the agent's memory")
+    step { next in
+        let base = AnteEngine.home() + "/projects/", mine = folder.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? String($0) : "-" }.joined()
+        let own = [mine + "/memory/MEMORY.md", mine + "/memory/note.md"].filter { MemoryPanel.holds(base + $0, for: folder) }
+        let other = ["../settings.json", mine + "/memory/../../../settings.json", mine + "/memory/new/../../../../x.md", mine + "/memory/run.sh", mine + "/notes.md", "-Users-other/memory/MEMORY.md"].filter { MemoryPanel.holds(base + $0, for: folder) }
+        check(own.count == 2 && other.isEmpty, "only notes in this folder's memory are written without asking \(own.count) \(other)")
+        next()
     }
     print("== sandbox and approval")
     step { next in
@@ -501,6 +522,56 @@ func runDocTest(_ folder: String) -> Never {
     }
     let rows = m.items()
     check(rows.map { $0.id }.count == Set(rows.map { $0.id }).count && rows.first?.status == "cancelled" && rows.last?.text == "Stopped.", "a turn stopped while it asks leaves one closed approval")
+    let skilled = AnteTranslator()
+    var log: [String] = []
+    skilled.typed = { $0 == "op_1" || $0 == "op_2" ? "/skill " + $0 : nil }
+    skilled.record = { type, data, _ in log.append(type + " " + (data.objs("content").first?.str("text") ?? "")) }
+    for (op, e) in [("op_1", ["TurnStart": ["turn_id": "op_1"]] as J), ("op_2", ["UserInput": "logged"]), ("op_2", ["TurnStart": ["turn_id": "op_2"]]), ("op_3", ["TurnStart": ["turn_id": "op_3"]])] { skilled.handle(e, parent: op, live: false) }
+    check(log == ["user/message /skill op_1", "turn/start ", "user/message logged", "turn/start ", "turn/start "], "a skill's message is put back before its turn, once: \(log)")
+    let steps = ["Subagent suba_1 launched by Agent call c in session s.", "Bash(command=\"sed -n \\\"1p\\\" a; description=no\", description=\"Say hi\")", "Write(content=\"file_path=\\\"b\\\"\", file_path=\"/w/x.txt\")", "Done.\nMore"].map { ToolText.step($0) ?? "-" }
+    check(steps == ["-", "Bash Say hi", "Write x.txt", "Done."], "a subagent's steps read like the agent's own: \(steps)")
+    let helper = SessionModel(api: nil, sessionId: "t3"), run = AnteTranslator()
+    var at = 0
+    run.record = { type, data, time in at += 1; helper.feed(["type": "event", "event": ["seq": at, "type": type, "time": time, "data": data] as J]) }
+    run.handle(["ToolStart": ["id": "c", "name": "Agent", "args": ["description": "Look", "subagent_type": "general"]] as J], parent: "o")
+    for i in 1...20 { run.handle(["ToolUpdate": ["tool_use_id": "c", "message": "Bash(command=\"x\", description=\"Step \(i)\")"]] as J, parent: "o") }
+    let busy = helper.items().last
+    run.handle(["ToolEnd": ["tool_use_id": "c", "tool_name": "Agent", "status": "Completed", "result_json": ["report": "Found it"]] as J], parent: "o")
+    let over = helper.items().last
+    check(busy.map { ToolText.title($0).detail } == "Look · Bash Step 20" && busy?.output.components(separatedBy: "\n").count == 12 && over.map { ToolText.title($0).detail } == "Look" && over?.output.contains("Found it") == true && over?.output.contains("Step") == false, "a running subagent shows its last steps, then its report: \(busy?.output ?? "")")
+    let ok = SessionModel(api: nil, sessionId: "t2")
+    for (i, e) in [("approval/asked", ["id": "1", "toolName": "Edit"] as J), ("approval/decided", ["id": "1", "outcome": "allowed-once"]), ("approval/asked", ["id": "2", "toolName": "Edit"]), ("tool/result", ["message": ["toolCallId": "2"] as J]), ("approval/asked", ["id": "3", "toolName": "Edit"]), ("approval/decided", ["id": "3", "outcome": "rejected"]), ("turn/end", ["reason": ["kind": "completed"] as J])].enumerated() {
+        ok.feed(["type": "event", "event": ["seq": i + 1, "type": e.0, "time": 1.0, "data": e.1] as J])
+    }
+    check(ok.items().map { $0.status } == ["rejected"], "an allowed step leaves no approval row, a refused one does")
+    check(BrowserAgent.slides(nil, of: 13).count == 13 && BrowserAgent.slides(nil, of: 40).count == 20 && BrowserAgent.slides([0, 3, 99], of: 13) == [3] && BrowserAgent.slides(nil, of: 0).isEmpty, "a deck preview draws only slides that exist")
+    func ran(_ id: String, _ name: String, _ s: Double, _ status: String, _ out: String = "") -> Item {
+        var it = Item(id: id, kind: .tool); it.name = name; it.args = ["description": id]; it.time = 1000; it.ended = 1000 + s * 1000; it.status = status; it.output = out
+        return it
+    }
+    let listed = JobsPanel.rows([ran("quick", "bash", 1, "done"), ran("long", "bash", 27, "done"), ran("bad", "bash", 1, "error"), ran("read", "read", 9, "done"), ran("moved", "bash", 5, "done", "proc_id job7"), ran("helper", "subagent", 0, "running")],
+                                [["id": "job7", "label": "Serve", "status": "running", "startedAt": 2000.0], ["id": "job8", "label": "Halted", "status": "stopped", "startedAt": 500.0]], since: 0)
+    check(listed.map { $0.title } == ["Serve", "long", "bad", "Subagent · helper", "Halted"] && listed[4].state == .stopped && listed[1].length(0) == "27s" && listed[2].state == .failed
+        && JobsPanel.rows([ran("long", "bash", 27, "done")], [], since: 30_000).isEmpty, "the task list holds what ran long, failed or runs: \(listed.map { $0.title })")
+    // The agent writes decks from its instructions alone: what the slide editor offers must be in them.
+    let editor = (try? String(contentsOf: Bundle.main.resourceURL!.appendingPathComponent("deck/deck.html"), encoding: .utf8)) ?? ""
+    func offered(_ pattern: String, _ each: String) -> [String] {
+        func all(_ p: String, _ t: String) -> [String] { ((try? NSRegularExpression(pattern: p))?.matches(in: t, range: NSRange(t.startIndex..., in: t)) ?? []).map { (t as NSString).substring(with: $0.range(at: 1)) } }
+        return all(pattern, editor).first.map { all(each, $0) } ?? []
+    }
+    let can = offered("const ANIMS = (.*);", "\\['(\\w+)'") + offered("const FONTS = (.*);", "'([^']+)'") + offered("menu\\(now\\(\\)\\.transition \\|\\| 'fade', (\\[\\[.*?\\]\\])", "\\['(\\w+)'")
+    check(SessionHost.mieruPrompt.contains("\"transition\":\"none\",\"notes\"") && SessionHost.mieruPrompt.contains("A deck stands still unless the user asks"), "a deck has no animation unless asked for")
+    let untold = can.filter { !SessionHost.mieruPrompt.contains($0) }
+    check(can.count > 20 && untold.isEmpty, "the agent is told all the slide editor can do (\(can.count)): \(untold)")
+    let about = SessionHost.helperAbout, explore: J = ["name": "explore", "scope": "system"]
+    check(SessionHost.bounded("general", [["name": "general", "scope": "user", "description": about]]) && SessionHost.bounded("explore", [explore])
+        && !SessionHost.bounded("general", [["name": "general", "scope": "project", "description": about]]) && !SessionHost.bounded("general", [["name": "general", "scope": "system", "description": "x"]])
+        && !SessionHost.bounded("other", [explore]) && !SessionHost.bounded("explore", [["name": "explore", "scope": "project"]]), "only the subagents the sandbox holds run without asking")
+    let home = NSHomeDirectory(), work = home + "/Documents/w"
+    let wide: [(String, J)] = [("Glob", ["pattern": "**/deck.html", "path": home]), ("Glob", ["pattern": "~/**/a"]), ("Glob", ["pattern": "/**/a", "path": work]), ("Glob", ["pattern": "../../**/a"]), ("Grep", ["pattern": "x", "path": "/"]), ("Grep", ["pattern": "x", "path": "~/Library"]), ("Grep", ["pattern": "x", "path": home + "/"])]
+    let near: [(String, J)] = [("Glob", ["pattern": "**/deck.html"]), ("Glob", ["pattern": "*.txt", "path": home]), ("Glob", ["pattern": home + "/Downloads/**/a"]), ("Glob", ["pattern": "src/**/a", "path": work]), ("Grep", ["pattern": "x"]), ("Grep", ["pattern": "x", "path": "/Applications"]), ("Grep", ["pattern": "x", "path": home + "/Downloads"])]
+    check(wide.allSatisfy { SessionHost.searchesHome($0.0, $0.1, cwd: work) } && !near.contains { SessionHost.searchesHome($0.0, $0.1, cwd: work) }, "a search through the whole home folder is refused, one in a folder is not")
+    check(!SessionHost.searchesHome("Grep", ["pattern": "x"], cwd: home), "a home folder chosen as the workspace can be searched")
     check(UserText.content("Fix it\n" + UserText.hidden("File:\n/a")).first?.str("text") == "Fix it", "notes for the agent stay out of the transcript")
 
     print("== comments")
@@ -643,16 +714,56 @@ func runDocTest(_ folder: String) -> Never {
         guard let r = i?.tiffRepresentation.flatMap({ NSBitmapImageRep(data: $0) }), let c = r.colorAt(x: r.pixelsWide / 2, y: r.pixelsHigh / 2)?.usingColorSpace(.sRGB) else { return "nothing" }
         return c.redComponent > 0.7 && c.blueComponent < 0.4 ? "red" : c.blueComponent > 0.7 && c.redComponent < 0.4 ? "blue" : "\(c)"
     }
-    until(4) { false }
+    // WebKit may stop the animations of a page that is not on screen: here it is, but too faint to see.
+    window.alphaValue = 0.02
+    window.ignoresMouseEvents = true
+    window.level = .floating
+    window.orderFrontRegardless()
+    until(5) { js(slides, "document.visibilityState") as? String == "visible" }
+    let seen = js(slides, "document.visibilityState") as? String ?? "?"
+    until(12) { middle() == "blue" }
     let ended = middle()
     _ = js(slides, "at = 1, refresh(), 1")
     until(0.3) { false }
     _ = js(slides, "at = 0, refresh(), 1")
     until(0.3) { false }
     let again = middle()
-    until(2.5) { false }
+    until(12) { middle() == "blue" }
     let last = middle()
-    check(ended == "blue" && again == "red" && last == "blue", "an animated picture starts over when its slide comes back: \(ended), \(again), \(last)")
+    check(ended == "blue" && again == "red" && last == "blue", "an animated picture starts over when its slide comes back: \(ended), \(again), \(last), page \(seen)")
+    window.orderOut(nil)
+    window.alphaValue = 1
+    func webs(_ v: NSView) -> [WKWebView] { (v as? WKWebView).map { [$0] } ?? v.subviews.flatMap(webs) }
+    // Never without MIERU_BACKGROUND: these would cover the screen.
+    if ProcessInfo.processInfo.environment["MIERU_BACKGROUND"] != nil, let editor = webs(slides).first, let window = editor.window,
+       let deck = (js(slides, "JSON.stringify(deck)") as? String).flatMap({ parseJSON($0) as? J }) {
+        print("== presenting")
+        func over() -> WKWebView? { window.contentView?.subviews.compactMap { $0 as? WKWebView }.first { $0 !== editor } }
+        func on(_ s: String) -> String { var out: String?; guard let w = over() else { return "" }; w.evaluateJavaScript("String(\(s))") { r, _ in out = r as? String ?? "" }; until(5) { out != nil }; return out ?? "" }
+        func press(_ key: String) { _ = on("dispatchEvent(new KeyboardEvent('keydown', {key: '\(key)'}))") }
+        check(DeckBridge.places(screens: 1).count == 4 && DeckBridge.places(screens: 2).count == 5, "Another Screen is offered only when there is one")
+        DeckBridge.shared.present(.here, deck, talk, at: 0, notes: false, from: editor)
+        until(8) { on("typeof live !== 'undefined' && live") == "true" }
+        check(on("live && !!document.querySelector('#show.live .slide')") == "true", "This Window lays the slides over it")
+        press("Escape")
+        until(5) { over() == nil }
+        check(over() == nil, "and Esc takes them away")
+        DeckBridge.shared.present(.screen, deck, talk, at: 0, notes: false, from: editor)
+        until(8) { on("!!document.querySelector('.speaker .foot')") == "true" }
+        press("ArrowRight")
+        until(5) { on("at") == "1" }
+        check(on("at") == "1", "Another Screen: the notes in this window move the talk on")
+        _ = on("document.querySelector('.foot button:last-child').click()")
+        until(5) { over() == nil }
+        until(0.5) { false }
+        check(over() == nil && js(slides, "at") as? Int == 1, "End closes it, and the editor shows that slide")
+        for place in [DeckBridge.Place.window, .full] {
+            DeckBridge.shared.present(place, deck, talk, at: 0, notes: place == .full, from: editor)
+            until(1) { false }
+            DeckBridge.shared.endPresenting()
+        }
+        check(over() == nil, "Another Window and Fullscreen open and close")
+    }
     print("== sheet")
     let csv = dir.appendingPathComponent("made.csv")
     // As Excel writes it here: semicolons, a decimal comma, Windows line ends.
@@ -692,6 +803,55 @@ func runDocTest(_ folder: String) -> Never {
     check(settle("Don't Save") == true, "Don't Save lets it close")
     enter(2, 1, "kept")
     check(settle("Save") == true && text(csv).contains("kept"), "Save writes the file, then lets it close")
+
+    // A save that cannot go through says so and answers: a tab or the app waiting on it is not left hanging.
+    func save(_ d: DocView) -> Bool? {
+        let t = Timer(timeInterval: 0.2, repeats: true) { _ in
+            func press(_ v: NSView) { if let b = v as? NSButton, b.title == "OK" { b.performClick(nil) } else { v.subviews.forEach(press) } }
+            NSApp.modalWindow?.contentView.map(press)
+        }
+        RunLoop.main.add(t, forMode: .modalPanel)
+        defer { t.invalidate() }
+        var r: Bool?
+        d.save { r = $0 }
+        until(8) { r != nil }
+        return r
+    }
+    enter(3, 1, "mine")
+    until(3) { sheet.dirty }
+    try? "theirs\r\n".write(to: csv, atomically: true, encoding: .utf8)
+    check(save(sheet) == false && sheet.dirty && text(csv).contains("theirs"), "a sheet written by someone else is not saved over without a word")
+    check(save(sheet) == true && text(csv).contains("mine"), "saving again does")
+    enter(4, 1, "more")
+    until(3) { sheet.dirty }
+    _ = js(sheet, "select(5, 1), edit('=1+'), 1")
+    check(save(sheet) == false && sheet.dirty, "a half-typed formula stops the save, and the save says so")
+    _ = js(sheet, "cancel(), 1")
+    check(save(sheet) == true && text(csv).contains("more"), "without it the save goes through")
+    let marked = PDFDocView(pdf)
+    window.contentView = marked
+    until(1) { false }
+    marked.dirty = true
+    var wrote = false
+    let was = Documents.modified(pdf)
+    until(3) { wrote = made.write(to: pdf); return wrote }
+    let now = Documents.modified(pdf)
+    check(save(marked) == false && marked.dirty, "a PDF written by someone else is not saved over without a word\(wrote && was != now ? "" : " (the test could not write it: \(wrote), \(was != now))")")
+    check(save(marked) == true && !marked.dirty, "saving it again writes it")
+
+    print("== slides changed while typing")
+    let two = dir.appendingPathComponent("two.deck.json")
+    func deck(_ b: String) -> String { #"{"schema":1,"title":"T","size":{"w":1600,"h":900},"slides":[{"id":"s1","elements":[{"id":"a","type":"text","x":10,"y":10,"w":600,"h":80,"text":"one"},{"id":"b","type":"text","x":10,"y":200,"w":600,"h":80,"text":""# + b + #""}]}]}"# }
+    try? deck("two").write(to: two, atomically: true, encoding: .utf8)
+    let typed = open(two, "typeof deck !== 'undefined' && !!document.querySelector('#stage [data-id=\"a\"]')")
+    until(1.5) { false }
+    _ = js(typed, "edit('a'), editing.t.textContent = 'typed', 1")
+    try? deck("by the agent").write(to: two, atomically: true, encoding: .utf8)
+    until(2.5) { false }
+    _ = js(typed, "commitText(), 1")
+    until(1.5) { false }
+    let both = (try? String(contentsOf: two, encoding: .utf8)) ?? ""
+    check(both.contains("typed") && both.contains("by the agent"), "what was typed and what the agent wrote are both kept")
     for f in ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []).filter({ $0.pathExtension == "xlsx" && !$0.lastPathComponent.hasPrefix("out") }) {
         print("== \(f.lastPathComponent)")
         func cells() -> String { ((try? Sheet.values(f).get()) ?? []).map { "\($0.name): \($0.rows)" }.joined(separator: "\n") }
@@ -835,6 +995,54 @@ func runWindowTest() -> Never {
     let twin = m9.items()
     mw.transcript.show(twin + twin.reversed() + twin, hasMore: false, loadEarlier: nil)
     check(true, "a message listed twice is shown once")
+    // Each upload lands on its own file, whatever was removed meanwhile.
+    let box = ComposerView()
+    var uploads: [(String?) -> Void] = []
+    box.onUpload = { _, done in uploads.append(done) }
+    for n in ["a.txt", "b.txt", "c.txt"] { box.attach(URL(fileURLWithPath: "/" + n)) }
+    uploads[0](nil); uploads[1]("B"); uploads[2]("C")
+    check(box.attachments.map { $0.name + ($0.receipt ?? "-") } == ["b.txtB", "c.txtC"], "a failed upload leaves the others as they are")
+    // Up walks back through the messages, Down returns to the empty box.
+    box.text.recall = { ["one", "two"] }
+    let seen = [126, 126, 126, 125, 125].map { (code: UInt16) -> String in
+        box.text.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.function, .numericPad], timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!)
+        return box.text.string
+    }
+    check(seen == ["two", "one", "one", "two", ""], "Up and Down step through the history: \(seen)")
+    // Outline reaches a turn that is not drawn, and a new turn leaves a reader where they are.
+    let talk = SessionModel(api: nil, sessionId: "p")
+    func say(_ seq: Int) {
+        let text = seq % 2 == 1 ? "Question \(seq)" : String(repeating: "A long line of reply text for this turn.\n\n", count: 30)
+        let body: J = ["content": [["type": "text", "text": text]], "source": ["kind": "user"]], data: J = seq % 2 == 1 ? body : ["message": body]
+        talk.feed(["type": "event", "event": ["seq": seq, "type": seq % 2 == 1 ? "user/message" : "assistant/message", "time": 1.0, "data": data] as J])
+    }
+    (1...24).forEach(say)
+    mw.demoShow(talk)
+    until(1) { false }
+    let drawn = mw.transcript.topSeq ?? 0
+    mw.jump(to: 3)
+    until(1) { false }
+    let jumped = mw.transcript.topSeq ?? 99
+    check(drawn > 3 && jumped <= 3, "a jump from the outline goes to that turn (\(drawn), then \(jumped))")
+    let place = mw.transcript.scroll.contentView.bounds.minY
+    say(25); say(26); mw.demoShow(nil)
+    check(mw.transcript.topSeq == jumped && mw.transcript.scroll.contentView.bounds.minY == place, "a new turn leaves the reader where they are")
+    mw.transcript.clear()
+    // The time under a message is read whole, under a short reply and under a long one.
+    let fresh = SessionModel(api: nil, sessionId: "q"), now = Date().timeIntervalSince1970 * 1000
+    for (i, (kind, text)) in [("user/message", "saya mau morph animation"), ("assistant/message", "Ok"), ("user/message", "A longer question about the deck"), ("assistant/message", "A long line of reply text for this turn, long enough to fill the column of the chat.")].enumerated() {
+        let body: J = ["id": "m\(i)", "content": [["type": "text", "text": text]], "source": ["kind": "user"]], data: J = kind == "user/message" ? body : ["message": body]
+        fresh.feed(["type": "event", "event": ["seq": i + 1, "type": kind, "time": now, "data": data] as J])
+    }
+    mw.demoShow(fresh)
+    until(1.5) { false }
+    func times(_ v: NSView) -> [NSTextField] { (v as? NSTextField).map { $0.stringValue == TranscriptView.ago(now) ? [$0] : [] } ?? v.subviews.flatMap(times) }
+    let stamps = times(mw.transcript), cut = stamps.filter { !($0.cell?.expansionFrame(withFrame: $0.bounds, in: $0).isEmpty ?? true) }
+    check(stamps.count == 4 && cut.isEmpty, "the time under a message is not cut: \(stamps.map { "\($0.frame.width)/\($0.intrinsicContentSize.width)/\($0.cell?.cellSize.width ?? 0)" })")
+    func fields(_ v: NSView) -> [NSTextField] { (v as? NSTextField).map { [$0] } ?? v.subviews.flatMap(fields) }
+    let short = fields(mw.transcript).filter { ($0.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: $0.bounds.width, height: 10_000)).height ?? 0) > $0.bounds.height + 1 }
+    check(short.isEmpty, "every line of a message has room: \(short.map { $0.stringValue })")
+    mw.demoShow(nil); mw.transcript.clear()
     // Pasted pictures wait in the message box: they once pushed the window off the screen.
     mw.composer.isHidden = false
     for i in 0..<7 { mw.composer.attachImage(Data(), name: "Pasted image \(i) with a long name.png", type: "image/png") }
@@ -874,33 +1082,95 @@ func runWindowTest() -> Never {
     }
     check(narrowed.isEmpty, "the chat column keeps its width as older messages load \(narrowed)")
 
-    // Rows far from the screen keep their height, not their contents.
+    // Rows far from the screen are a blank slot of their height, not views in the column.
     let clip = mw.transcript.scroll.contentView, doc = mw.transcript.scroll.documentView!
-    var list: [RowView] = [], queue: [NSView] = [doc]
-    while !queue.isEmpty { let v = queue.removeFirst(); if let r = v as? RowView { list.append(r) } else { queue += v.subviews } }
-    func at(_ r: RowView) -> NSRect { r.convert(r.bounds, to: doc) }
-    list.sort { at($0).minY < at($1).minY }
+    func inColumn() -> [RowView] {
+        var out: [RowView] = [], queue: [NSView] = [doc]
+        while !queue.isEmpty { let v = queue.removeFirst(); if let r = v as? RowView { if !r.isHidden { out.append(r) } } else { queue += v.subviews } }
+        return out.sorted { at($0).minY < at($1).minY }
+    }
+    func at(_ r: NSView) -> NSRect { r.convert(r.bounds, to: doc) }
     func go(_ y: CGFloat) { clip.scroll(to: NSPoint(x: 0, y: y)); mw.transcript.scroll.reflectScrolledClipView(clip); until(0.05) { false } }
-    func blank() -> Int { list.filter { at($0).intersects(clip.bounds) && $0.subviews.isEmpty }.count }
-    mw.transcript.scrollToEnd(); until(0.1) { false }
-    let released = list.filter { $0.asleep }.count, tall = doc.frame.height
-    check(released > list.count / 2 && blank() == 0, "rows far from the screen are released \(released) of \(list.count)")
-    var empties = 0
-    for y in [-8, tall / 2, tall / 4, tall - clip.bounds.height] as [CGFloat] { go(y); empties += blank() }
-    check(empties == 0 && abs(doc.frame.height - tall) < 1, "a jump anywhere shows full rows, at the same length \(empties) \(Int(doc.frame.height - tall))")
+    /// Empty rows on screen, and places on screen where the conversation has no row.
+    func blank() -> Int {
+        let rows = inColumn()
+        guard let column = rows.first?.superview else { return 1 }
+        var empty = rows.filter { at($0).intersects(clip.bounds) && $0.subviews.isEmpty }.count
+        for y in stride(from: max(clip.bounds.minY, at(column).minY) + 1, to: min(clip.bounds.maxY, at(column).maxY) - 1, by: 12) where !rows.contains(where: { at($0).minY - 17 <= y && y <= at($0).maxY + 17 }) { empty += 1 }
+        return empty
+    }
+    /// Rows that overlap, or leave more than the gap between them.
+    func misplaced() -> Int {
+        let rows = inColumn()
+        return zip(rows, rows.dropFirst()).filter { abs(at($1).minY - at($0).maxY - 16) > 1 }.count
+    }
+    mw.transcript.scrollToEnd(); until(1) { false }
+    let counts = mw.transcript.rowCounts, tall = doc.frame.height
+    check(counts.inColumn < counts.all / 2 && blank() == 0, "rows far from the screen are released \(counts)")
+    var empties = 0, apart = 0
+    for y in [-8, tall / 2, tall / 4, tall - clip.bounds.height] as [CGFloat] { go(y); empties += blank(); apart += misplaced() }
+    check(empties == 0 && apart == 0, "a jump anywhere shows full rows, one under another \(empties) \(apart)")
     let frame = mw.window.frame
     mw.window.setFrame(NSRect(x: frame.minX, y: frame.minY, width: frame.width - 300, height: frame.height), display: false)
     mw.window.layoutIfNeeded()
     mw.transcript.scrollToEnd(); until(0.1) { false }
     var jumps = 0, steps = 0
-    while clip.bounds.minY > 130, steps < 120, let ref = list.first(where: { !$0.asleep && at($0).minY >= clip.bounds.minY }) {
+    while clip.bounds.minY > 130, steps < 120, let ref = inColumn().first(where: { !$0.asleep && at($0).minY >= clip.bounds.minY }) {
         let was = at(ref).minY - clip.bounds.minY
         go(clip.bounds.minY - 120)
         if abs(at(ref).minY - clip.bounds.minY - was - 120) > 2 || blank() > 0 { jumps += 1 }
         steps += 1
     }
-    check(jumps == 0 && steps > 20, "scrolling up after a resize does not jump or blank \(jumps) of \(steps), column \(Int(list.last?.frame.width ?? 0))")
+    check(jumps == 0 && steps > 20, "scrolling up after a resize does not jump or blank \(jumps) of \(steps), column \(Int(inColumn().last?.frame.width ?? 0))")
     mw.window.setFrame(frame, display: false); mw.window.layoutIfNeeded()
+    // Hard flicks, back and forth without a rest: rows come late at worst, never on top of each other.
+    until(1) { false }   // a rest first, as after a resize every row is made again
+    apart = 0; steps = 0
+    for i in 0..<120 {
+        clip.scroll(to: NSPoint(x: 0, y: min(doc.frame.height - clip.bounds.height, max(-8, clip.bounds.minY + (i / 7 % 2 == 0 ? -900 : 700)))))
+        mw.transcript.scroll.reflectScrolledClipView(clip); RunLoop.main.run(until: Date().addingTimeInterval(0.008))
+        apart += misplaced(); steps += blank() > 0 ? 1 : 0
+    }
+    until(0.3) { false }
+    check(apart == 0 && blank() == 0 && steps < 12, "rapid scrolling keeps the rows in place: \(apart) misplaced, blank in \(steps) of 120 frames, \(blank()) at rest")
+
+    // Rows are held in frames: what grows in one makes room among the others.
+    func all<T: NSView>(_ type: T.Type, in v: NSView) -> [T] { (v as? T).map { [$0] } ?? v.subviews.flatMap { all(type, in: $0) } }
+    var talkItems = Array(pages.prefix(4))
+    let steps3 = (0..<3).map { i -> Item in var t = Item(id: "step\(i)", kind: .tool, seq: 5); t.name = "bash"; t.args = ["command": "ls \(i)"]; t.status = "done"; t.output = "one\ntwo\nthree"; return t }
+    talkItems += steps3
+    var snippet = Item(id: "snippet", kind: .text, text: "Run this:\n\n```bash\necho hi\n```", seq: 6), reply = Item(id: "live", kind: .text, text: "Word", seq: 7)
+    snippet.messageId = "s"; reply.live = true
+    talkItems += [snippet, reply]
+    func draw() { mw.transcript.show(talkItems, hasMore: false, loadEarlier: nil); mw.window.layoutIfNeeded(); until(0.1) { false } }
+    func heights() -> [Int] { inColumn().map { Int($0.frame.height) } }
+    mw.transcript.clear(); draw()
+    until(3) { inColumn().count >= 7 }      // four messages, the steps, the snippet and the reply
+    let start = heights()
+    func header(_ n: Int) { let h = inColumn().flatMap { all(StepHeader.self, in: $0) }; if h.indices.contains(n) { _ = h[n].accessibilityPerformPress() }; until(0.1) { false } }
+    header(0); let opened = heights(), openApart = misplaced()
+    inColumn().flatMap { all(NSButton.self, in: $0) }.first { $0.title.contains("ls 0") }?.performClick(nil); until(0.1) { false }
+    let inner = heights(), innerApart = misplaced()
+    header(0); let closed = heights()
+    check(opened.reduce(0, +) > start.reduce(0, +) + 30 && inner.reduce(0, +) > opened.reduce(0, +) + 20 && closed == start && openApart + innerApart + misplaced() == 0,
+          "opening steps moves the rest down, closing brings it back \(start) \(opened) \(inner) \(closed)")
+    reply.text = String(repeating: "A reply that grows as it is written.\n\n", count: 8); talkItems[talkItems.count - 1] = reply; draw()
+    let grown = heights()
+    reply.live = false; reply.messageId = "r"; talkItems[talkItems.count - 1] = reply; draw()
+    check((grown.last ?? 0) > (start.last ?? 0) + 100 && misplaced() == 0 && blank() == 0, "a reply grows in place as it is written \(start.last ?? 0) \(grown.last ?? 0) \(heights().last ?? 0)")
+    let bubble = inColumn().first, was = bubble?.frame.height ?? 0
+    bubble?.edit("One\nTwo\nThree\nFour"); until(0.1) { false }
+    let editing = bubble?.frame.height ?? 0, typing = mw.window.firstResponder is ComposerText, editApart = misplaced()
+    bubble?.edit(nil); until(0.1) { false }
+    check(editing > was && typing && editApart == 0 && bubble?.frame.height == was && misplaced() == 0, "editing a message makes room and gives it back \(was) \(editing) \(bubble?.frame.height ?? 0)")
+    let runner = CodeBlockView.runner
+    var ran: SnippetRun?
+    CodeBlockView.runner = { _, r in ran = r }
+    let code = inColumn().first { r in all(NSButton.self, in: r).contains { $0.attributedTitle.string.contains("Run in Terminal") } }, quiet = code?.frame.height ?? 0
+    code.map { all(NSButton.self, in: $0) }?.first { $0.attributedTitle.string.contains("Run in Terminal") }?.performClick(nil)
+    until(0.2) { false }
+    check(ran != nil && (code?.frame.height ?? 0) > quiet + 20 && misplaced() == 0, "a snippet's output opens under it \(quiet) \(code?.frame.height ?? 0)")
+    CodeBlockView.runner = runner
     // Pictures: the arrows follow what the session made, not the folder; zoom and fit.
     let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("mieru-pictures-\(ProcessInfo.processInfo.processIdentifier)")
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

@@ -739,6 +739,7 @@ final class PDFDocView: DocView, NSOutlineViewDataSource, NSOutlineViewDelegate,
     }
     override func save(_ done: @escaping (Bool) -> Void) {
         guard dirty, let d = doc else { return done(true) }
+        guard !changedUnder() else { showError(changedWhy, in: window); return done(false) }
         window?.makeFirstResponder(pdf)     // a form field still being typed in
         let go = { [weak self] in
             guard let self = self else { return done(false) }

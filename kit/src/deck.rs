@@ -481,8 +481,10 @@ impl Theme {
         let font = self.font(st["font"].as_str().unwrap_or(if head { "head" } else { "body" }));
         let on = |k: &str| if st[k].as_bool() == Some(true) { "1" } else { "0" };
         let bold = if st["weight"] == "bold" || st["weight"].as_f64().is_some_and(|w| w >= 600.0) { "1" } else { "0" };
-        let run = format!("lang=\"en-US\" sz=\"{size}\" b=\"{bold}\" i=\"{}\" u=\"{}\" dirty=\"0\"", on("italic"), if on("underline") == "1" { "sng" } else { "none" });
-        let look = format!("{}<a:latin typeface=\"{font}\"/><a:cs typeface=\"{font}\"/>", self.fill(st["color"].as_str().unwrap_or(color)));
+        let spc = (st["tracking"].as_f64().unwrap_or(0.0) * self.k / 127.0).round().clamp(-400000.0, 400000.0);
+        let run = |bold: &str| format!("lang=\"en-US\" sz=\"{size}\" b=\"{bold}\" i=\"{}\" u=\"{}\" spc=\"{spc}\" dirty=\"0\"", on("italic"), if on("underline") == "1" { "sng" } else { "none" });
+        let base = st["color"].as_str().unwrap_or(color);
+        let look = |c: &str| format!("{}<a:latin typeface=\"{font}\"/><a:cs typeface=\"{font}\"/>", self.fill(c));
         let algn = match st["align"].as_str().unwrap_or(align) { "center" => "ctr", "right" => "r", "justify" => "just", _ => "l" };
         text.split('\n')
             .map(|l| {
@@ -495,10 +497,34 @@ impl Theme {
                     }
                     None => (format!("<a:pPr marL=\"0\" indent=\"0\" algn=\"{algn}\"><a:buNone/></a:pPr>"), l),
                 };
-                if t.is_empty() { format!("<a:p>{ppr}<a:endParaRPr {run}>{look}</a:endParaRPr></a:p>") } else { format!("<a:p>{ppr}<a:r><a:rPr {run}>{look}</a:rPr><a:t>{}</a:t></a:r></a:p>", esc(t)) }
+                if t.is_empty() { return format!("<a:p>{ppr}<a:endParaRPr {}>{}</a:endParaRPr></a:p>", run(bold), look(base)); }
+                let mut parts = Vec::new();
+                spans(t, false, None, &|c| c.starts_with('#') || self.colors.contains_key(c), &mut parts);
+                let runs: String = parts.iter().filter(|p| !p.0.is_empty())
+                    .map(|&(t, b, c)| format!("<a:r><a:rPr {}>{}</a:rPr><a:t>{}</a:t></a:r>", run(if b { "1" } else { bold }), look(c.unwrap_or(base)), esc(t))).collect();
+                format!("<a:p>{ppr}{runs}</a:p>")
             })
             .collect()
     }
+}
+
+/// `**bold**` and `{accent|coloured}` as runs, as the slide editor draws them.
+fn spans<'a>(mut t: &'a str, bold: bool, color: Option<&'a str>, known: &dyn Fn(&str) -> bool, out: &mut Vec<(&'a str, bool, Option<&'a str>)>) {
+    let mut from = 0;
+    while let Some(at) = t[from..].find(['*', '{']).map(|i| i + from) {
+        let rest = &t[at..];
+        // what is inside, how it looks, and how much of the text it took
+        let hit = if let Some(r) = rest.strip_prefix("**") {
+            r.chars().next().and_then(|c| r[c.len_utf8()..].find("**").map(|e| e + c.len_utf8())).map(|e| (&r[..e], true, color, e + 4))
+        } else {
+            rest.strip_prefix('{').and_then(|r| { let e = r.find('}')?; let (c, body) = r[..e].split_once('|')?; (known(c) && !body.contains('{')).then_some((body, bold, Some(c), e + 2)) })
+        };
+        match hit {
+            Some((body, b, c, len)) => { out.push((&t[..at], bold, color)); spans(body, b, c, known, out); t = &t[at + len..]; from = 0; }
+            None => from = at + 1,
+        }
+    }
+    out.push((t, bold, color));
 }
 
 pub fn export(input: &str, out: &Path) -> Result<String, String> {
@@ -524,7 +550,8 @@ pub fn export(input: &str, out: &Path) -> Result<String, String> {
             let n = i + 1;
             let mut r = vec![("rId1".to_string(), "slideLayout", "../slideLayouts/slideLayout1.xml".to_string())];
             let mut body = String::new();
-            for (j, e) in s["elements"].as_array().map(Vec::as_slice).unwrap_or(&[]).iter().enumerate() {
+            // What left on a click is not on the finished slide, which is what PowerPoint gets.
+            for (j, e) in s["elements"].as_array().map(Vec::as_slice).unwrap_or(&[]).iter().filter(|e| e["until"].as_f64().unwrap_or(0.0) <= 0.0).enumerate() {
                 let id = j + 2;
                 let (kind, role, st) = (e["type"].as_str().unwrap_or(""), e["role"].as_str().unwrap_or(""), &e["style"]);
                 let name = esc(e["id"].as_str().unwrap_or(kind));
@@ -640,6 +667,21 @@ mod tests {
     use super::*;
 
     /// A deck written as PowerPoint and read back keeps its words, places, table, colour and notes.
+    #[test]
+    fn marks_become_runs_and_what_left_on_a_click_stays_out() {
+        let mut p = Vec::new();
+        spans("a **b {accent|c}** {no|d} **", false, None, &|c| c == "accent", &mut p);
+        let got: Vec<_> = p.into_iter().filter(|x| !x.0.is_empty()).collect();
+        assert_eq!(got, [("a ", false, None), ("b ", true, None), ("c", true, Some("accent")), (" {no|d} **", false, None)]);
+        let out = std::env::temp_dir().join(format!("mieru-marks-{}.pptx", std::process::id()));
+        export(&json!({"slides": [{"elements": [{"id": "a", "type": "text", "text": "Indonesian-{accent|DAS}", "x": 0, "y": 0, "w": 500, "h": 100, "style": {"tracking": 4}},
+            {"id": "b", "type": "text", "text": "gone", "until": 1, "x": 0, "y": 200, "w": 500, "h": 100}]}], "theme": {"colors": {"accent": "#B3302A"}}}).to_string(), &out).unwrap();
+        let mut xml = String::new();
+        std::io::Read::read_to_string(&mut zip::ZipArchive::new(std::fs::File::open(&out).unwrap()).unwrap().by_name("ppt/slides/slide1.xml").unwrap(), &mut xml).unwrap();
+        std::fs::remove_file(&out).unwrap();
+        assert!(xml.contains("<a:t>DAS</a:t>") && xml.contains("B3302A") && xml.contains("spc=\"") && !xml.contains("accent|") && !xml.contains("gone"), "{xml}");
+    }
+
     #[test]
     fn round_trip() {
         let dir = std::env::temp_dir().join(format!("mieru-deck-{}", std::process::id()));

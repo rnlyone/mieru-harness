@@ -6,9 +6,13 @@ import AppKit
 final class TranscriptView: NSView {
     let scroll = NSScrollView()
     private let doc = FlippedView()
-    private let stack = vstack([], spacing: 16)
+    private let column = Column()
     private let cards = vstack([], spacing: 12)
     private var rows: [String: RowView] = [:]
+    /// Every row, in order. The column holds only the run `shown`, the rows near the screen,
+    /// and leaves room for the rest.
+    private var list: [RowView] = []
+    private var shown = 0..<0
     private var order: [String] = []
     private var seqs: [(String, Int)] = []
     private var earlierHandler: (() -> Void)?
@@ -34,8 +38,8 @@ final class TranscriptView: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        stack.alignment = .centerX
-        doc.addSubview(stack)
+        column.translatesAutoresizingMaskIntoConstraints = false
+        doc.addSubview(column)
         doc.addSubview(cards)
         scroll.documentView = doc
         scroll.drawsBackground = false
@@ -60,8 +64,10 @@ final class TranscriptView: NSView {
         // Earlier messages join above before the reader reaches them.
         scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak self] _ in
-            self?.fillAbove()
-            self?.queueTrim()
+            guard let self = self else { return }
+            if !self.shifting { self.scrolledAt = CFAbsoluteTimeGetCurrent() }
+            self.fillAbove()
+            self.queueTrim()
         }
         doc.translatesAutoresizingMaskIntoConstraints = false
         pin(scroll, in: self)
@@ -69,11 +75,11 @@ final class TranscriptView: NSView {
             doc.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
             doc.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             doc.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-            stack.topAnchor.constraint(equalTo: doc.topAnchor, constant: 8),
-            stack.centerXAnchor.constraint(equalTo: doc.centerXAnchor),
-            cards.topAnchor.constraint(equalTo: stack.bottomAnchor, constant: 14),
+            column.topAnchor.constraint(equalTo: doc.topAnchor, constant: 8),
+            column.centerXAnchor.constraint(equalTo: doc.centerXAnchor),
+            cards.topAnchor.constraint(equalTo: column.bottomAnchor, constant: 14),
             cards.centerXAnchor.constraint(equalTo: doc.centerXAnchor),
-            cards.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            cards.widthAnchor.constraint(equalTo: column.widthAnchor),
             cards.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
         ])
         columnWidth.priority = NSLayoutConstraint.Priority(999)
@@ -94,50 +100,179 @@ final class TranscriptView: NSView {
     // The column's width is worked out from the pane's, and only the column holds it: nothing
     // ties it to the pane, so wide content is cut off and never widens the window. As a
     // low-priority wish it lost to the sum of many rows' own, and the column fell to 200 points.
-    private lazy var columnWidth = stack.widthAnchor.constraint(equalToConstant: 780)
+    private lazy var columnWidth = column.widthAnchor.constraint(equalToConstant: 780)
     override func setFrameSize(_ s: NSSize) {
         super.setFrameSize(s)
-        columnWidth.constant = min(780, max(240, s.width - 56))
+        columnWidth.constant = min(780, max(240, s.width - 56).rounded())
         queueTrim()
     }
 
-    // A row more than two screens away gives up its contents and keeps only its height, and
-    // gets them back within one screen: a long conversation lays out and weighs like a short one.
+    // The conversation is virtual: every message has its place, and only those near the screen
+    // have views there. A row is built and laid out away from the window and fixed in its frames
+    // (`RowView.fix`), so putting it in the column costs the window's layout nothing. Between
+    // scrolls `warm` builds the rows around the reader and measures the rest, so a scroll meets
+    // rows that are ready, in places of the right height.
+    private static let near: CGFloat = 1, far: CGFloat = 2         // shown in the column, in screens
+    private static let built: CGFloat = 20, measured: CGFloat = 60 // ready in it, unseen; and measured
+    var rowWidth: CGFloat { columnWidth.constant }
+    private var scrolledAt: CFAbsoluteTime = 0
+    private var shifting = false, arranging = false
     private var trimQueued = false
-    private func queueTrim() {
+    private var lastTop: CGFloat = 0
+    private func queueTrim(after delay: TimeInterval = 0) {
+        // What waits its turn never holds up the reader: a scroll meanwhile is answered at once.
+        if delay > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.queueTrim() }; return }
         guard !trimQueued else { return }
         trimQueued = true
         DispatchQueue.main.async { [weak self] in self?.trimQueued = false; self?.trim() }
     }
 
-    private func trim() {
-        guard window != nil, !rows.isEmpty else { return }
-        layoutSubtreeIfNeeded()
-        let seen = scroll.contentView.bounds, h = seen.height
-        guard h > 0, stack.frame.width > 100 else { return }
-        let near = seen.insetBy(dx: 0, dy: -h), far = seen.insetBy(dx: 0, dy: -2 * h)
-        // VoiceOver reads the whole conversation, so nothing is taken from it.
-        let keepAll = NSWorkspace.shared.isVoiceOverEnabled
-        var wake: [RowView] = [], nap: [RowView] = []
-        var anchor: (row: RowView, y: CGFloat)?
-        for case let r as RowView in stack.arrangedSubviews {
-            let f = r.convert(r.bounds, to: doc)
-            if anchor == nil, f.maxY > seen.minY { anchor = (r, f.minY) }
-            if r.asleep { if keepAll || f.intersects(near) { wake.append(r) } }
-            else if !keepAll, !f.intersects(far), r.canNap { nap.append(r) }
-        }
-        guard !wake.isEmpty || !nap.isEmpty else { return }
-        let follow = isAtEnd, height = doc.frame.height
-        wake.forEach { $0.wake() }
-        nap.forEach { $0.nap() }
-        layoutSubtreeIfNeeded()
-        // A row made again at another width has another height: the reader stays put.
-        guard abs(doc.frame.height - height) > 0.5 else { return }
-        if follow { return scrollToEnd() }
-        guard let a = anchor else { return }
-        let dy = a.row.convert(a.row.bounds, to: doc).minY - a.y
-        if abs(dy) > 0.5 { scroll.contentView.scroll(to: NSPoint(x: 0, y: seen.minY + dy)); scroll.reflectScrolledClipView(scroll.contentView) }
+    /// The room rows take in the column, with a gap after each.
+    private func room(_ part: ArraySlice<RowView>) -> CGFloat { part.reduce(0) { $0 + $1.slot + Column.spacing } }
+    /// Where row `i` starts in the document.
+    private func top(of i: Int) -> CGFloat { 8 + room(list[..<i]) }
+    /// The first row that reaches below `y`, and where it starts.
+    private func row(at y: CGFloat) -> (i: Int, top: CGFloat) {
+        var i = 0, t: CGFloat = 8
+        while i < list.count - 1, t + list[i].slot <= y { t += list[i].slot + Column.spacing; i += 1 }
+        return (i, t)
     }
+
+    private func arrange() {
+        column.show(Array(list[shown]), above: room(list[..<shown.lowerBound]), below: room(list[shown.upperBound...]))
+    }
+    private func settle() {
+        layoutSubtreeIfNeeded()
+        column.place()
+        layoutSubtreeIfNeeded()
+    }
+    /// Moves the view itself, which is not the reader scrolling.
+    private func shift(to y: CGFloat) {
+        let was = shifting
+        shifting = true
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        shifting = was
+    }
+    /// Keeps row `i` where the reader had it, `top` in the document, after heights above it changed.
+    private func hold(_ i: Int, at top: CGFloat) {
+        let dy = self.top(of: i) - top
+        guard abs(dy) > 0.5 else { return }
+        settle()
+        lastTop += dy
+        shift(to: scroll.contentView.bounds.minY + dy)
+    }
+
+    /// Puts the rows near the screen in the column and takes far ones out, a frame's share at a
+    /// time, the nearest first. `whole`: all that is on screen now, however long it takes.
+    private func trim(whole: Bool = false) {
+        guard window != nil, !list.isEmpty, scroll.contentView.bounds.width > 100 else { return }
+        if column.rows.contains(where: { !$0.fixed }) { settle() }   // a live row grows by itself
+        let seen = scroll.contentView.bounds, h = max(seen.height, 400), follow = isAtEnd
+        // VoiceOver reads the whole conversation, so nothing is kept from it.
+        let keepAll = NSWorkspace.shared.isVoiceOverEnabled
+        let before = shown, tall = room(list[...])
+        let anchor = row(at: seen.minY)
+        if !shown.contains(anchor.i) { shown = anchor.i..<anchor.i }
+        var upper = top(of: shown.lowerBound), lower = top(of: shown.upperBound)
+        // Another width: what is on screen is made again now, the rest when it comes near.
+        var whole = whole
+        if list[shown].contains(where: { !$0.ready }) {
+            whole = true
+            shown = anchor.i..<anchor.i
+            upper = anchor.top; lower = anchor.top
+        }
+        while let r = list[shown].first, shown.count > 1, !keepAll, r.canLeave, upper + r.slot < seen.minY - TranscriptView.far * h {
+            upper += r.slot + Column.spacing
+            shown = shown.lowerBound + 1..<shown.upperBound
+        }
+        while let r = list[shown].last, shown.count > 1, !keepAll, r.canLeave, lower - r.slot > seen.maxY + TranscriptView.far * h {
+            lower -= r.slot + Column.spacing
+            shown = shown.lowerBound..<shown.upperBound - 1
+        }
+        // On the move, only the side the reader is heading for is made ready.
+        let moved = seen.minY - lastTop
+        lastTop = seen.minY
+        let ahead = (up: moved > 1 ? 0 : TranscriptView.near * h, down: moved < -1 ? 0 : TranscriptView.near * h)
+        let start = CFAbsoluteTimeGetCurrent()
+        var added: CGFloat = 0, more = false
+        arranging = true
+        while true {
+            let up = shown.lowerBound > 0 && (keepAll || upper > seen.minY - ahead.up)
+            let down = shown.upperBound < list.count && (keepAll || lower < seen.maxY + ahead.down)
+            guard up || down else { break }
+            let takeDown = down && (!up || lower - seen.maxY <= seen.minY - upper)
+            let onScreen = takeDown ? lower < seen.maxY : upper > seen.minY
+            let i = takeDown ? shown.upperBound : shown.lowerBound - 1, r = list[i]
+            // A row that is ready costs its drawing, one that is not its building too.
+            let spent = CFAbsoluteTimeGetCurrent() - start > 0.006 || (added > h / 2 && !onScreen)
+            if added > 0, !keepAll, !(onScreen && (whole || r.ready)), spent { more = true; break }
+            r.wake()
+            if takeDown { lower += r.slot + Column.spacing } else { upper -= r.slot + Column.spacing }
+            shown = min(i, shown.lowerBound)..<max(i + 1, shown.upperBound)
+            added += r.slot + 1
+        }
+        arranging = false
+        if shown != before || column.rows.count != shown.count || tall != room(list[...]) { arrange() }
+        if more { queueTrim(after: 1.0 / 60) }
+        if tall != room(list[...]) || column.rows.contains(where: { !$0.fixed }) {
+            if follow { scrollToEnd() } else { hold(anchor.i, at: anchor.top) }
+        }
+        warm()
+    }
+
+    private var warming = false
+    /// Between scrolls: builds the rows around the reader and measures those further off.
+    private func warm(after delay: TimeInterval = 0.02) {
+        guard !warming else { return }
+        warming = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self = self else { return }
+            self.warming = false
+            guard self.window != nil, !self.list.isEmpty else { return }
+            if self.liveScrolling || CFAbsoluteTimeGetCurrent() - self.scrolledAt < 0.15 { return self.warm(after: 0.1) }
+            let seen = self.scroll.contentView.bounds, h = max(seen.height, 400), follow = self.isAtEnd
+            let anchor = self.row(at: seen.minY), tall = self.room(self.list[...])
+            let start = CFAbsoluteTimeGetCurrent()
+            var busy = false
+            // Down from the reader, then up.
+            for up in [false, true] where !busy {
+                var i = up ? anchor.i - 1 : anchor.i, away: CGFloat = 0
+                while self.list.indices.contains(i), away < TranscriptView.measured * h {
+                    let r = self.list[i]
+                    if away < TranscriptView.built * h ? !r.ready : !r.measured {
+                        if busy, CFAbsoluteTimeGetCurrent() - start > 0.006 { break }
+                        r.wake()
+                        if away < TranscriptView.built * h, r.fixed, r.superview == nil { self.column.take(r) }
+                        busy = true
+                    }
+                    if away > TranscriptView.built * h * 1.5, r.superview == nil || r.isHidden, r.canNap { self.column.drop(r); r.nap() }
+                    away += r.slot + Column.spacing
+                    i += up ? -1 : 1
+                }
+            }
+            if tall != self.room(self.list[...]) {
+                self.shifting = true      // the document's height moves the view too
+                self.arrange()
+                self.settle()
+                if follow { self.scrollToEnd() } else { self.hold(anchor.i, at: anchor.top) }
+                self.shifting = false
+            }
+            if busy { self.warm(after: 0.004) }
+        }
+    }
+
+    /// A row was opened, closed or edited: the others make room at once.
+    fileprivate func changed(_ r: RowView) {
+        guard r.superview === column else { return }
+        column.adopt(r)
+        guard !arranging else { return }
+        settle()
+        trim(whole: true)
+    }
+
+    /// For the window test: rows in the column, and rows there are.
+    var rowCounts: (inColumn: Int, all: Int) { (shown.count, list.count) }
 
     var isAtEnd: Bool {
         guard let d = scroll.documentView else { return true }
@@ -147,15 +282,20 @@ final class TranscriptView: NSView {
     private(set) var liveScrolling = false
 
     private var filling = false
-    /// Asks for earlier messages while less than two screens of them are left above.
+    /// Asks for earlier messages while less than eight screens of them are left above, so a long
+    /// block is ready before the reader gets there and loading does not interrupt a scroll.
     private func fillAbove() {
         guard !filling, let more = earlierHandler, !order.isEmpty,
-              scroll.contentView.bounds.minY < scroll.contentView.bounds.height * 2 else { return }
+              scroll.contentView.bounds.minY < scroll.contentView.bounds.height * 8 else { return }
         filling = true
         DispatchQueue.main.async { [weak self] in
-            self?.earlierHandler = nil      // the next show() says whether there is more
+            guard let self = self else { return }
+            let height = self.scroll.documentView?.frame.height ?? 0
+            self.earlierHandler = nil      // the next show() says whether there is more
             more()
-            self?.filling = false
+            self.filling = false
+            // One turn may not fill the screens above: look again once it is drawn.
+            if (self.scroll.documentView?.frame.height ?? 0) > height { DispatchQueue.main.async { self.fillAbove() } }
         }
     }
 
@@ -163,18 +303,22 @@ final class TranscriptView: NSView {
         guard !liveScrolling else { return }
         layoutSubtreeIfNeeded()
         guard let d = scroll.documentView else { return }
-        let y = max(-scroll.contentInsets.top, d.frame.height + scroll.contentInsets.bottom - scroll.contentView.bounds.height)
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
-        scroll.reflectScrolledClipView(scroll.contentView)
+        shift(to: max(-scroll.contentInsets.top, d.frame.height + scroll.contentInsets.bottom - scroll.contentView.bounds.height))
     }
+
+    /// The message at the top of the screen, for the window test.
+    var topSeq: Int? { list.isEmpty ? nil : seqs[row(at: scroll.contentView.bounds.minY + 12).i].1 }
 
     /// Scrolls to the first item at or after `seq`.
     func scrollTo(seq: Int) {
-        guard let id = seqs.first(where: { $0.1 >= seq })?.0, let r = rows[id] else { return }
-        layoutSubtreeIfNeeded()
-        let y = r.convert(r.bounds, to: scroll.documentView).minY - 12
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: max(-scroll.contentInsets.top, y)))
-        scroll.reflectScrolledClipView(scroll.contentView)
+        guard let id = seqs.first(where: { $0.1 >= seq })?.0, let i = list.firstIndex(where: { $0 === rows[id] }) else { return }
+        // Twice: once to where its place says it is, then to where it is once the screen is filled.
+        for _ in 0..<2 {
+            settle()
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: max(-scroll.contentInsets.top, top(of: i) - 12)))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            trim(whole: true)
+        }
     }
 
     private var spinner: NSView?
@@ -342,26 +486,31 @@ final class TranscriptView: NSView {
     func clear() {
         hideSelectionBar()
         setLoading(false)
-        for (_, r) in rows { r.removeFromSuperview() }
+        column.clear()
+        list = []
+        shown = 0..<0
         rows = [:]
         order = []
         earlierHandler = nil
-        setCards([])
+        setCards([], reveal: false)
     }
 
     func show(_ items: [Item], hasMore: Bool, loadEarlier: (() -> Void)?) {
-        // Two items with one id would share a row, and a stack view throws on a view added twice.
+        // Two items with one id would share a row.
         var seen = Set<String>()
         let items = TranscriptView.grouped(items).filter { seen.insert($0.id).inserted }
         let follow = isAtEnd
-        let firstBefore = order.first(where: { rows[$0] != nil })
-        let oldTop = firstBefore.flatMap { rows[$0]?.frame.minY }
+        if !list.isEmpty { settle() }
+        // Where the reader is: the first row that reaches into the screen.
+        let held = list.isEmpty ? nil : row(at: scroll.contentView.bounds.minY)
+        let heldRow = held.map { list[$0.i] }
         earlierHandler = hasMore ? loadEarlier : nil
         var next: [String: RowView] = [:]
         // The last text of each reply gets the reply's actions.
         var lastText: [String: String] = [:]
         for it in items where it.kind == .text && !it.live { lastText[it.messageId] = it.id }
-        var views: [NSView] = []
+        var views: [RowView] = []
+        arranging = true
         for it in items {
             var it = it
             if it.kind == .text, !it.live, lastText[it.messageId] == it.id { it.messageId = "!" + it.messageId }
@@ -370,27 +519,25 @@ final class TranscriptView: NSView {
             next[it.id] = row
             views.append(row)
         }
-        for (id, r) in rows where next[id] == nil { r.removeFromSuperview() }
+        arranging = false
+        // The run in the column stays where it was among the new rows, without gaps.
+        let inColumn = Set(list[shown].map { ObjectIdentifier($0) })
+        for (id, r) in rows where next[id] == nil { column.drop(r) }
         rows = next
         order = items.map { $0.id }
         seqs = items.map { ($0.id, $0.seq) }
-        // Re-seat the arranged views in order without rebuilding them.
-        for v in stack.arrangedSubviews where !views.contains(v) { stack.removeArrangedSubview(v); v.removeFromSuperview() }
-        for (i, v) in views.enumerated() {
-            if i < stack.arrangedSubviews.count, stack.arrangedSubviews[i] === v { continue }
-            if v.superview === stack { stack.removeArrangedSubview(v) }
-            stack.insertArrangedSubview(v, at: i)
-            v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        }
+        list = views
+        let first = list.firstIndex { inColumn.contains(ObjectIdentifier($0)) }
+        let last = list.lastIndex { inColumn.contains(ObjectIdentifier($0)) }
+        shown = 0..<0
+        // Up to the first that is new: `trim` puts in the rest.
+        if let a = first, let z = last { shown = a..<((a...z).first { !list[$0].ready } ?? z + 1) }
+        arrange()
         empty.isHidden = !items.isEmpty
         if follow { scrollToEnd() }
-        else if let id = firstBefore, let old = oldTop, let r = rows[id] {
-            // Older messages were added above: keep the reader where they were.
-            layoutSubtreeIfNeeded()
-            let dy = r.frame.minY - old
-            if dy > 1 { scroll.contentView.scroll(to: NSPoint(x: 0, y: scroll.contentView.bounds.minY + dy)); scroll.reflectScrolledClipView(scroll.contentView) }
-        }
-        trim()   // rows just made above have their height now, and need no more than that
+        else if let r = heldRow, let old = held?.top, let i = list.firstIndex(where: { $0 === r }) { hold(i, at: old) }
+        trim(whole: true)
+        if follow { scrollToEnd() }
         fillAbove()
     }
 
@@ -408,7 +555,8 @@ final class TranscriptView: NSView {
             // From the turn's start (or its first step) when that is later than the message: a
             // message held in the queue, or one that is not listed, must not count from earlier.
             g.time = max(turnTime, run.first(where: { $0.time > 0 })?.time ?? 0)
-            g.live = run.contains { $0.live }
+            // A running command too: its row counts the time and lays itself out.
+            g.live = run.contains { $0.live } || RowView.groupTitle(run).live
             out.append(g)
             run = []
             index += 1
@@ -428,13 +576,67 @@ final class TranscriptView: NSView {
     }
 
     /// Interactive cards under the transcript: approvals, questions, plan review.
-    func setCards(_ views: [NSView]) {
+    func setCards(_ views: [NSView], reveal: Bool) {
         let follow = isAtEnd
         cards.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for v in views { addFull(v, to: cards) }
-        if follow || !views.isEmpty { scrollToEnd() }
+        if follow || reveal { scrollToEnd() }
     }
 
+}
+
+/// The rows near the screen, each placed on its own below the height of those above it, and
+/// room for the rest. A stack view chains its rows, so every row's place depended on all the
+/// others: putting one in or taking one out cost more the longer the conversation was.
+private final class Column: NSView {
+    static let spacing: CGFloat = 16
+    override var isFlipped: Bool { true }
+    private(set) var rows: [RowView] = []
+    /// What holds a row that lays itself out (a live one); the fixed ones are placed by frame.
+    private var links: [ObjectIdentifier: [NSLayoutConstraint]] = [:]
+    /// Height of the rows that are not here, above and below, with their gaps.
+    private var room: (above: CGFloat, below: CGFloat) = (0, 0)
+    private lazy var height = heightAnchor.constraint(equalToConstant: 0)
+
+    func show(_ new: [RowView], above: CGFloat, below: CGFloat) {
+        let keep = Set(new.map { ObjectIdentifier($0) })
+        for r in rows where !keep.contains(ObjectIdentifier(r)) { r.isHidden = true; if !r.fixed { drop(r) } }
+        for r in new { if r.superview !== self { take(r) }; if r.isHidden { r.isHidden = false } }
+        rows = new
+        room = (above, below)
+        height.isActive = true
+        place()
+    }
+
+    /// A row that is ready waits here unseen: showing it then costs only its drawing.
+    func take(_ r: RowView) { r.isHidden = true; addSubview(r); adopt(r) }
+    func drop(_ r: RowView) { r.removeFromSuperview(); links[ObjectIdentifier(r)] = nil }
+    func clear() { subviews.forEach { $0.removeFromSuperview() }; links = [:]; show([], above: 0, below: 0) }
+
+    /// Takes a row as it is now: fixed in its frames, or laying itself out.
+    func adopt(_ r: RowView) {
+        links.removeValue(forKey: ObjectIdentifier(r)).map(NSLayoutConstraint.deactivate)
+        r.translatesAutoresizingMaskIntoConstraints = r.fixed
+        guard !r.fixed else { return }
+        let c = [r.topAnchor.constraint(equalTo: topAnchor), r.leadingAnchor.constraint(equalTo: leadingAnchor), r.widthAnchor.constraint(equalTo: widthAnchor)]
+        links[ObjectIdentifier(r)] = c
+        NSLayoutConstraint.activate(c)
+    }
+
+    /// Moves each row under the one before it, as tall as they are now.
+    func place() {
+        var y = room.above
+        for r in rows {
+            if r.fixed {
+                let f = NSRect(x: 0, y: y, width: r.madeWidth, height: r.slot)
+                if r.frame != f { r.frame = f }
+            } else if let top = links[ObjectIdentifier(r)]?.first, abs(top.constant - y) > 0.5 { top.constant = y }
+            y += r.slot + Column.spacing
+        }
+        let total = max(0, y + room.below - Column.spacing)
+        if abs(height.constant - total) > 0.5 { height.constant = total }
+    }
+    override func layout() { super.layout(); place() }
 }
 
 /// One transcript item.
@@ -444,66 +646,156 @@ final class RowView: NSView {
     private var signature = ""
     private var expanded = false
     private var showAll = false
+    /// How many of an open group's steps are built, newest first.
+    private var stepsShown = RowView.stepPage
+    private static let stepPage = 30
     /// A group's step rows, reused so each keeps its own expanded state.
     private var childRows: [String: RowView] = [:]
 
-    init(owner: TranscriptView?) {
+    /// `parent`: the open group this step is in.
+    init(owner: TranscriptView?, parent: RowView? = nil) {
         self.owner = owner
+        self.parent = parent
+        asleep = parent == nil
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
     }
     required init?(coder: NSCoder) { fatalError("not used") }
+    private weak var parent: RowView?
+    /// Holds everything the row shows.
+    private var body = NSView()
+
+    /// A row that lays itself out and grew or shrank moves those under it.
+    override func setFrameSize(_ s: NSSize) {
+        super.setFrameSize(s)
+        guard !fixed, parent == nil, abs(s.height - slot) > 0.5, s.height > 0, superview != nil else { return }
+        slot = s.height
+        superview?.needsLayout = true
+    }
 
     /// What a live row changes in place: a thought's text field, a reply's block views.
     private weak var thoughtField: NSTextField?
     private var textStack: NSStackView?
     private var textBlocks: [Markdown.Block] = []
 
-    /// Holds the row's height while its contents are gone.
-    private var held: NSLayoutConstraint?
-    var asleep: Bool { held != nil }
+    /// Its height; about that until it has been built.
+    private(set) var slot: CGFloat = 0
+    /// Without contents, built when next wanted.
+    private(set) var asleep: Bool
+    /// Laid out and held in frames, at `madeWidth`.
+    private(set) var fixed = false
+    private(set) var madeWidth: CGFloat = 0
+    /// What changes by itself keeps its layout: a reply being written, an edit, a snippet running.
+    private var running = false
+    private var loose: Bool { item.live || editing != nil || running }
+    var ready: Bool { !asleep && (!fixed || madeWidth == owner?.rowWidth) }
+    var measured: Bool { madeWidth == owner?.rowWidth || loose }
     /// Not while it is being written, open, edited or has the selection.
-    var canNap: Bool {
-        !asleep && !item.live && !expanded && editing == nil
-            && !((window?.firstResponder as? NSView)?.isDescendant(of: self) ?? false)
-    }
+    var canNap: Bool { !asleep && !loose && !expanded && canLeave }
+    /// Not while it is edited or has the selection.
+    var canLeave: Bool { editing == nil && !((window?.firstResponder as? NSView)?.isDescendant(of: self) ?? false) }
     func nap() {
-        let h = heightAnchor.constraint(equalToConstant: frame.height)
-        subviews.forEach { $0.removeFromSuperview() }
+        empty()
+        childRows = [:]
+        asleep = true
+    }
+    func wake() { if !ready { rebuild() } }
+    private func empty() {
+        body.removeFromSuperview()
+        body = NSView()
         textStack = nil
         textBlocks = []
-        childRows = [:]
-        h.isActive = true
-        held = h
+        fixed = false
     }
-    func wake() { if asleep { rebuild() } }
 
     func update(_ it: Item) {
         let grows = it.live && (it.kind == .thought || it.kind == .text)
-        var sig = "\(it.kind)|\(it.attachments.count)|\(grows ? 0 : it.text.count)|\(it.status)|\(it.output.count)|\(it.argsText.count)|\(it.messageId)|\(it.live)|\(owner?.feedback[it.messageId.replacingOccurrences(of: "!", with: "")] ?? "")|\(owner?.reported.contains(it.id) == true)|\(owner?.chapterSeqs.contains(it.seq) == true)"
+        var sig = "\(it.kind)|\(it.attachments.count)|\(grows ? 0 : it.text.count)|\(it.status)|\(it.output.count)\(it.status == "running" ? String(it.output.suffix(70)) : "")|\(it.argsText.count)|\(it.messageId)|\(it.live)|\(owner?.feedback[it.messageId.replacingOccurrences(of: "!", with: "")] ?? "")|\(owner?.reported.contains(it.id) == true)|\(owner?.chapterSeqs.contains(it.seq) == true)"
         if it.kind == .group {
             // Collapsed, only the summary matters; open, every step does.
             sig += "|" + RowView.groupTitle(it.children).title + "|\(RowView.groupState(it.children))"
             if expanded { sig += "|" + it.children.map { "\($0.id):\($0.status)" }.joined(separator: ",") }
         }
-        if sig == signature {
-            let old = item.text.utf8.count
-            item = it
+        let same = sig == signature, old = item.text.utf8.count
+        item = it
+        signature = sig
+        if asleep {
+            if !same || grows { madeWidth = 0; slot = estimatedHeight() }
+        } else if same {
             if it.kind == .group, expanded { for s in it.children { childRows[s.id]?.update(s) } }
             else if grows, old != it.text.utf8.count {
                 if it.kind == .text { fillText() } else { thoughtField?.attributedStringValue = plain(it.text, size: 13, color: Theme.inkSoft) }
             }
-            return
+        } else { rebuild() }
+    }
+
+    /// About the height the row will have, until it is measured.
+    private func estimatedHeight() -> CGFloat {
+        let width = owner?.rowWidth ?? 780
+        func lines() -> CGFloat { item.text.split(separator: "\n", omittingEmptySubsequences: false).reduce(0) { $0 + max(1, ceil(CGFloat($1.utf16.count) * 7.2 / width)) } }
+        switch item.kind {
+        case .user: return lines() * 18 + 52
+        case .text: return lines() * 18 + 30
+        case .notice, .compaction, .error: return 42
+        default: return 20
         }
-        item = it
-        signature = sig
+    }
+
+    /// Lays the contents out away from the window and holds every view where it landed. In the
+    /// window each constraint joins the one layout of everything in it, and a message brought
+    /// hundreds: a row coming into view stopped the scroll for 50 to 300 ms.
+    private func fix(_ width: CGFloat) {
+        let bench = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 100))
+        body.translatesAutoresizingMaskIntoConstraints = false
+        bench.addSubview(body)
+        NSLayoutConstraint.activate([body.topAnchor.constraint(equalTo: bench.topAnchor), body.leadingAnchor.constraint(equalTo: bench.leadingAnchor), body.widthAnchor.constraint(equalToConstant: width)])
+        var tall: CGFloat = -1
+        // Text finds its height once it has its width.
+        for _ in 0..<4 where tall != body.frame.height { tall = body.frame.height; bench.layoutSubtreeIfNeeded() }
+        tall = ceil(body.frame.height)
+        var views: [(NSView, NSRect)] = []
+        func collect(_ v: NSView) {
+            views.append((v, v.frame))
+            if let r = v as? RowView { r.fixed = true }
+            // A control's own parts are its business.
+            if !(v is NSControl || v is NSText || v is NSScrollView) { v.subviews.forEach(collect) }
+        }
+        collect(body)
+        body.removeFromSuperview()
+        for (v, _) in views {
+            if let s = v as? NSStackView { s.arrangedSubviews.forEach(s.removeArrangedSubview) }
+            v.removeConstraints(v is NSControl ? v.constraints.filter { $0.secondItem == nil && type(of: $0) == NSLayoutConstraint.self } : v.constraints)
+        }
+        for (v, f) in views {
+            v.translatesAutoresizingMaskIntoConstraints = true
+            v.autoresizingMask = []
+            // Text that hugs its own width was rounded down to whole points out here (178.07 to
+            // 178), and its last word then wrapped to a line with no room.
+            v.frame = v is NSTextField ? NSRect(x: f.minX, y: f.minY, width: f.width + 1, height: f.height) : f
+        }
+        body.frame = NSRect(x: 0, y: 0, width: width, height: tall)
+        addSubview(body)
+        slot = tall
+        madeWidth = width
+        fixed = true
+    }
+
+    /// Makes the row again so that it lays itself out, for the code block `v` in it whose
+    /// output is about to grow; returns that block's new self.
+    func loosen(for v: CodeBlockView) -> CodeBlockView? {
+        func blocks(_ v: NSView) -> [CodeBlockView] { (v as? CodeBlockView).map { [$0] } ?? v.subviews.flatMap(blocks) }
+        guard let i = blocks(body).firstIndex(of: v) else { return nil }
+        running = true
         rebuild()
+        let now = blocks(body)
+        return now.indices.contains(i) ? now[i] : nil
     }
 
     private func rebuild() {
-        held?.isActive = false
-        held = nil
-        subviews.forEach { $0.removeFromSuperview() }
+        // A step of a group that is held in frames: the group is made again around it.
+        if let p = parent, p.fixed { return p.rebuild() }
+        asleep = false
+        empty()
         switch item.kind {
         case .user: buildUser()
         case .text: buildText()
@@ -518,6 +810,8 @@ final class RowView: NSView {
         case .deliverables: buildDeliverables()
         case .divider: break
         }
+        if parent == nil, !loose, let width = owner?.rowWidth { fix(width) } else { pin(body, in: self) }
+        if parent == nil { owner?.changed(self) }
     }
 
     // -- groups of steps ----------------------------------------------------------
@@ -582,7 +876,13 @@ final class RowView: NSView {
     static func stepImages(_ steps: [Item], resolve: ((String) -> String)?) -> [(image: NSImage, path: String?)] {
         var out: [(image: NSImage, path: String?)] = []
         var seen = Set<String>()
-        for s in steps where s.kind == .tool {
+        // Newest first, and no further than three: a run can hold hundreds of steps, and loading
+        // every picture in it each time the row was made stalled scrolling past it.
+        for s in steps.reversed() where s.kind == .tool {
+            if out.count >= 3 { break }
+            let newer = out
+            out = []
+            defer { out += newer }
             for a in s.attachments { if let img = AttachmentThumb.load(a) { out.append((img, AttachmentThumb.path(a))) } }
             for key in pathKeys {
                 guard let raw = s.args[key] as? String, imageExtensions.contains((raw as NSString).pathExtension.lowercased()) else { continue }
@@ -626,8 +926,17 @@ final class RowView: NSView {
             // The steps, indented under a thin rule; each one opens on its own.
             let list = vstack([], spacing: 8)
             var next: [String: RowView] = [:]
-            for s in steps {
-                let r = childRows[s.id] ?? RowView(owner: owner)
+            // Only the latest steps: building hundreds at once froze the window for a second.
+            let hidden = max(0, steps.count - stepsShown)
+            if hidden > 0 {
+                list.addArrangedSubview(ActionButton("Show \(min(hidden, RowView.stepPage)) earlier steps (\(hidden) not shown)", size: 11) { [weak self] in
+                    self?.stepsShown += RowView.stepPage
+                    self?.rebuild()
+                })
+            }
+            for s in steps.dropFirst(hidden) {
+                let r = childRows[s.id] ?? RowView(owner: owner, parent: self)
+                if r.fixed { r.signature = ""; r.fixed = false }   // held in frames: made again
                 r.update(s)
                 next[s.id] = r
                 addFull(r, to: list)
@@ -652,7 +961,7 @@ final class RowView: NSView {
             ])
             addFull(body, to: stack)
         }
-        pin(stack, in: self)
+        pin(stack, in: body)
     }
 
     /// The message being rewritten in its bubble, as typed so far.
@@ -750,13 +1059,21 @@ final class RowView: NSView {
         if editing != nil {
             let editor = buildEditor()
             column.addArrangedSubview(editor)
-            wide = editor.widthAnchor.constraint(equalTo: widthAnchor)
+            wide = editor.widthAnchor.constraint(equalTo: body.widthAnchor)
             wide?.priority = NSLayoutConstraint.Priority(490)
         } else if !it.text.isEmpty {
             let b = FillView(Theme.bubble, radius: 16)
-            pin(selectable(plain(it.text, size: 14, color: Theme.ink)), in: b, NSEdgeInsets(top: 9, left: 14, bottom: 9, right: 14))
+            let text = selectableText(plain(it.text, size: 14, color: Theme.ink))
+            // Told how wide it may be: away from the window it settled on a narrower wrap.
+            if !loose, let width = owner?.rowWidth { (text as? NSTextField)?.preferredMaxLayoutWidth = width - 80 - 28 }
+            pin(text, in: b, NSEdgeInsets(top: 9, left: 14, bottom: 9, right: 14))
             column.addArrangedSubview(b)
             bubble = b
+            // A long message has no width of its own to hug: it takes the column.
+            if it.text.utf16.count > LongText.threshold {
+                wide = b.widthAnchor.constraint(equalTo: body.widthAnchor)
+                wide?.priority = NSLayoutConstraint.Priority(490)
+            }
         }
         // Underneath: when it was sent, Copy and Fork.
         let copy = ActionButton("", symbol: "doc.on.doc", size: 11) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(it.text, forType: .string) }
@@ -776,13 +1093,13 @@ final class RowView: NSView {
         // Not yet in the session (still on its way) or being edited: nothing to act on.
         if editing == nil, !it.live { column.addArrangedSubview(hstack(meta, spacing: 2)) }
         column.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(column)
+        body.addSubview(column)
         wide?.isActive = true   // only now do both views share a parent
         NSLayoutConstraint.activate([
-            column.topAnchor.constraint(equalTo: topAnchor),
-            column.bottomAnchor.constraint(equalTo: bottomAnchor),
-            column.trailingAnchor.constraint(equalTo: trailingAnchor),
-            column.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: editing == nil ? 80 : 0),
+            column.topAnchor.constraint(equalTo: body.topAnchor),
+            column.bottomAnchor.constraint(equalTo: body.bottomAnchor),
+            column.trailingAnchor.constraint(equalTo: body.trailingAnchor),
+            column.leadingAnchor.constraint(greaterThanOrEqualTo: body.leadingAnchor, constant: editing == nil ? 80 : 0),
         ])
         guard !it.live else { return }
         bubble?.menu = makeMenu([
@@ -813,7 +1130,7 @@ final class RowView: NSView {
             addFull(row, to: grid)
             i += across
         }
-        pin(grid, in: self)
+        pin(grid, in: body)
     }
 
     private func buildText() {
@@ -851,7 +1168,7 @@ final class RowView: NSView {
             row.alignment = .centerY
             stack.addArrangedSubview(row)
         }
-        pin(stack, in: self)
+        pin(stack, in: body)
     }
 
     /// The reply's blocks, keeping the views of those that did not change: while a reply is
@@ -863,7 +1180,7 @@ final class RowView: NSView {
         for v in stack.arrangedSubviews.dropFirst(same) { v.removeFromSuperview() }
         for block in blocks.dropFirst(same) {
             switch block {
-            case .text(let s): addFull(linked(s), to: stack)
+            case .text(let s): addFull(selectableText(linkified(s)), to: stack)
             case .code(let s, let lang): addFull(CodeBlockView(s, language: lang), to: stack)
             case .table(let rows): addFull(TableBlockView(rows) { [weak self] cell in self?.linked(cell) ?? selectable(cell) }, to: stack)
             }
@@ -872,7 +1189,9 @@ final class RowView: NSView {
     }
 
     /// Prose with file paths in `[label](<path>)` links made clickable.
-    fileprivate func linked(_ s: NSAttributedString) -> NSTextField {
+    fileprivate func linked(_ s: NSAttributedString) -> NSTextField { selectable(linkified(s)) }
+
+    private func linkified(_ s: NSAttributedString) -> NSAttributedString {
         let m = NSMutableAttributedString(attributedString: s)
         let re = try! NSRegularExpression(pattern: "\\[([^\\]]+)\\]\\(<?([^)>]+)>?\\)")
         for match in re.matches(in: m.string, range: NSRange(location: 0, length: m.length)).reversed() {
@@ -898,8 +1217,7 @@ final class RowView: NSView {
                   let u = URL(string: (m.string as NSString).substring(with: match.range)) else { continue }
             m.addAttributes(LinkField.style.merging([.link: u]) { a, _ in a }, range: match.range)
         }
-        let f = selectable(m)
-        return f
+        return m
     }
 
     private func buildFold(title: String, icon: String, status: String, body: NSAttributedString?, extra: [NSView] = []) {
@@ -918,10 +1236,11 @@ final class RowView: NSView {
         let stack = vstack([button], spacing: 6)
         button.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
         if expanded {
-            if let b = body, b.length > 0 { let f = selectable(b); thoughtField = f; addFull(f, to: stack) }
+            // A thought still being written is updated in place, in its field.
+            if let b = body, b.length > 0 { let f = item.live ? selectable(b) : selectableText(b); thoughtField = f as? NSTextField; addFull(f, to: stack) }
             for v in extra { addFull(v, to: stack) }
         }
-        pin(stack, in: self)
+        pin(stack, in: self.body)
     }
 
     private func buildTool() {
@@ -974,20 +1293,17 @@ final class RowView: NSView {
     private func buildApproval() {
         let outcome: String
         switch item.status {
-        case "asked": outcome = "Waiting for your approval"
-        case "allowed-once": outcome = "Allowed once"
         case "rejected": outcome = "Rejected"
         case "cancelled": outcome = "Approval cancelled"
         case "unavailable": outcome = "Approval unavailable"
         default: outcome = item.status
         }
-        let text = NSMutableAttributedString(attributedString: plain("\(humanize(item.name)): \(outcome)", size: 12, color: Theme.inkSoft, weight: .medium))
-        if !item.text.isEmpty { text.append(plain("\n" + item.text, size: 12, color: Theme.inkSoft)) }
+        let text = plain("\(humanize(item.name)): \(outcome)", size: 12, color: Theme.inkSoft, weight: .medium)
         let icon = NSImageView(image: symbol("hand.raised", "approval", size: 12))
         icon.contentTintColor = Theme.inkSoft
         let row = hstack([icon, selectable(text)], spacing: 6)
         row.alignment = .top
-        pin(row, in: self)
+        pin(row, in: body)
     }
 
     private func buildNotice(error: Bool) {
@@ -996,7 +1312,7 @@ final class RowView: NSView {
         if error, let hint = RowView.hint(for: item) { text.append(plain("\n" + hint, size: 12, color: Theme.inkSoft)) }
         guard error else {
             pin(selectable(text), in: card, NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14))
-            pin(card, in: self)
+            pin(card, in: body)
             return
         }
         let it = item
@@ -1012,7 +1328,7 @@ final class RowView: NSView {
         message.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         report.setContentHuggingPriority(.required, for: .horizontal)
         pin(row, in: card, NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 10))
-        pin(card, in: self)
+        pin(card, in: body)
     }
 
     /// A plain-words explanation for failures people hit often.
