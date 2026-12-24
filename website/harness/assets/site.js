@@ -7,6 +7,20 @@
   const T = JSON.parse(document.getElementById("i18n").textContent);
   const fill = (s, o) => s.replace(/\{(\w+)\}/g, (_, k) => o[k]);
 
+  /* ---------- counts for /admin/: visits and download clicks, no cookies ---------- */
+  const count = (kind, file) => {
+    if (seek !== null || navigator.webdriver) return;
+    let ref = "";
+    try { ref = new URL(document.referrer).hostname; } catch (_) {}
+    if (ref === location.hostname) ref = "";
+    navigator.sendBeacon?.("/api/visit.php", JSON.stringify({ kind, file, ref, page: location.pathname }));
+  };
+  count("view");
+  ["click", "auxclick"].forEach(type => document.addEventListener(type, e => {
+    const a = e.button < 2 && e.target.closest?.('a[href$=".dmg"]');
+    if (a) count("download", a.href.split("/").pop());
+  }));
+
   /* ---------- language choice sticks (read by / on the server) ---------- */
   $$("[data-lang]").forEach(a => a.addEventListener("click", () => {
     document.cookie = "mieru_lang=" + a.dataset.lang + "; path=/; max-age=31536000; SameSite=Lax; Secure";

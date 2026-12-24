@@ -79,3 +79,16 @@ feed itu, `.htaccess` di dsh-native mengirim `Access-Control-Allow-Origin: *` un
 selalu berbahasa Inggris.
 
 `?t=3200` di URL membekukan animasi pada satu frame untuk tangkapan layar.
+
+## Statistik pengunjung dan unduhan (harness.mieru.or.id/admin/)
+
+`harness/assets/site.js` mengirim kunjungan dan klik tautan `.dmg` ke `harness/api/visit.php`.
+`harness/admin/` menampilkannya lewat `harness/api/stats.php`, dengan token yang sama seperti
+mh-reports (hash-nya dibaca dari `config.php` milik mh-reports di akun hosting yang sama).
+
+- Data: `domains/mieru.or.id/harness-stats/stats.sqlite`, di luar `public_html`. Jangan dihapus saat deploy.
+- Tidak ada cookie dan IP tidak disimpan. ID pengunjung adalah hash dengan salt acak yang dibuang setiap hari.
+- Pembaruan dari dalam aplikasi mengambil DMG langsung dari update.harness.mieru.or.id, jadi tidak terhitung.
+
+Uji lokal: `MIERU_STATS_DIR=/tmp/stats MIERU_TOKEN_CONFIG=/tmp/config.php php -S 127.0.0.1:8793 -t website/harness`,
+dengan `config.php` berisi `<?php return ['token_sha256' => '...'];`.

@@ -4,6 +4,7 @@ Options -Indexes
 # Server-side helpers and the built English page are reached only through index.php.
 RewriteEngine On
 RewriteRule ^lib(/|$) - [F,L]
+RewriteRule ^api/lib\.php$ - [F,L]
 RewriteRule ^en\.html$ / [R=301,L]
 
 <IfModule mod_headers.c>
