@@ -1,5 +1,48 @@
 [
   {
+    "version": "1.5.0-preview.0.8",
+    "date": "2026-12-24T11:29:07Z",
+    "size": 19786095,
+    "sha256": "0bc2607cdf844349fbe2cdd1b848a071c42ab32af0217f4253c967c678a561f9",
+    "dmg": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.8-macos-arm64.dmg",
+    "x64": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.8-macos-x64.dmg",
+    "notes": {
+      "en": [
+        "Long chats scroll smoothly: every message has its place kept before it is drawn, so scrolling, rapid scrolling too, no longer stops to lay out text. Earlier messages load before you reach them.",
+        "New: a Background tasks tab shows what is running, what finished and how long it took, with the output and a Stop button for each.",
+        "New: a Changes tab lists what is not committed yet in the session's folder, and a Memory tab shows what the agent remembers about it.",
+        "New: macOS notifications when a session finishes or waits for your answer while Mieru is in the background, and search inside your conversations.",
+        "Plan mode now carries out its plan by itself; Settings can bring the approval step back. The agent's step list shows under the chat with ticks as it goes.",
+        "Slides: Morph, Push and Wipe, elements that come and go click by click, and text with bold and coloured words. Decks stand still unless you ask for animation. Present plays in the side panel, and the arrow beside it offers the window, another screen, full screen and notes.",
+        "The agent writes slides without studying the editor first, which saves tokens, and no longer needs approval to update its own memory notes.",
+        "Fixed, data loss: saving a document or a slide could overwrite what the agent had just written, and quitting could hang on a half-typed formula.",
+        "Fixed: files the agent only looked at opening in the side panel, cut-off messages, the first message of a new session disappearing, weekly tasks without a day running every day, turned-off skills still offered, and Up in the message box reaching only one message."
+      ],
+      "id": [
+        "Chat panjang kini mulus saat di-scroll: setiap pesan sudah punya tempatnya sebelum digambar, jadi scroll, termasuk yang cepat, tidak lagi berhenti untuk menata teks. Pesan lama dimuat sebelum Anda sampai ke sana.",
+        "Baru: tab Background tasks menampilkan apa yang sedang berjalan, yang sudah selesai dan lamanya, lengkap dengan output dan tombol Stop untuk masing-masing.",
+        "Baru: tab Changes berisi perubahan yang belum di-commit di folder sesi, dan tab Memory menampilkan apa yang diingat agen tentang folder itu.",
+        "Baru: notifikasi macOS saat sesi selesai atau menunggu jawaban Anda ketika Mieru di latar belakang, dan pencarian di dalam isi percakapan.",
+        "Plan mode kini langsung menjalankan rencananya; langkah persetujuan bisa dinyalakan lagi di Settings. Daftar langkah agen tampil di bawah chat dan tercentang seiring pengerjaan.",
+        "Slide: Morph, Push dan Wipe, elemen yang muncul dan hilang per klik, serta teks dengan kata tebal dan berwarna. Deck diam kecuali Anda meminta animasi. Present memutar slide di panel samping, dan panah di sebelahnya menawarkan jendela, layar lain, layar penuh dan catatan.",
+        "Agen menulis slide tanpa mempelajari editornya dulu, jadi lebih hemat token, dan tidak perlu izin lagi untuk memperbarui catatan memorinya sendiri.",
+        "Diperbaiki, kehilangan data: menyimpan dokumen atau slide bisa menimpa tulisan agen yang baru saja dibuat, dan keluar dari aplikasi bisa macet karena rumus setengah jadi.",
+        "Diperbaiki: file yang hanya dilihat agen ikut terbuka di panel samping, pesan terpotong, pesan pertama sesi baru hilang, tugas mingguan tanpa hari berjalan setiap hari, skill nonaktif masih ditawarkan, dan tombol panah atas di kotak pesan hanya menjangkau satu pesan."
+      ],
+      "jp": [
+        "長いチャットのスクロールが滑らかになりました。各メッセージの場所を描画前に確保するため、速いスクロールでも文字の配置で止まりません。以前のメッセージは、そこに着く前に読み込まれます。",
+        "新機能: Background tasks タブ。実行中と終了したタスク、かかった時間、出力を表示し、それぞれを Stop で止められます。",
+        "新機能: セッションのフォルダでまだコミットしていない変更を示す Changes タブと、エージェントがそのフォルダについて覚えていることを示す Memory タブ。",
+        "新機能: Mieru が背後にあるとき、セッションの完了や回答待ちを macOS の通知でお知らせします。会話の本文も検索できます。",
+        "Plan mode は計画をそのまま実行するようになりました。承認の手順は Settings で戻せます。エージェントの手順リストがチャットの下に表示され、進むごとにチェックが付きます。",
+        "スライド: Morph、Push、Wipe、クリックごとに現れたり消えたりする要素、太字や色付きの語を含む文字に対応。頼まない限りデッキは動きません。Present はサイドパネルで再生し、横の矢印からウインドウ、別の画面、全画面、ノート付きを選べます。",
+        "エージェントはエディタを調べずにスライドを書くためトークンを節約でき、自分のメモリの更新に承認が要らなくなりました。",
+        "修正（データ消失）: 書類やスライドの保存で、エージェントが書いたばかりの内容が上書きされる問題。入力途中の数式があると終了時に固まる問題。",
+        "修正: エージェントが見ただけのファイルがサイドパネルで開く、メッセージが途切れる、新しいセッションの最初のメッセージが消える、曜日のない毎週のタスクが毎日実行される、オフにしたスキルが候補に出る、入力欄の上矢印で一つ前のメッセージしか戻れない問題。"
+      ]
+    }
+  },
+  {
     "version": "1.5.0-preview.0.7",
     "date": "2026-12-23T10:55:44Z",
     "size": 19592186,

@@ -12,7 +12,7 @@ export TMPDIR="$PWD/build/tmp"
 export CLANG_MODULE_CACHE_PATH="$PWD/build/module-cache"
 
 SDK="$(xcrun --show-sdk-path)"
-COMMON=(-O -swift-version 5 -sdk "$SDK" -module-cache-path "$PWD/build/module-cache"
+COMMON=(-O -j8 -swift-version 5 -sdk "$SDK" -module-cache-path "$PWD/build/module-cache"
         -framework AppKit -framework WebKit -framework PDFKit -framework QuickLookThumbnailing -framework Security)
 
 echo "== compiling arm64 =="

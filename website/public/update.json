@@ -1,21 +1,21 @@
 {
   "schemaVersion": 1,
   "latest": {
-    "version": "1.5.0-preview.0.7",
-    "notes": "Long chats are much lighter. New Minimal style (Settings, Appearance). Fixes data loss with skills named '..', Save As and Markdown notes; temporary Full Access now ends when a turn is force-stopped. Updating is recommended.",
-    "releasedAt": "2026-12-23T10:55:44Z",
+    "version": "1.5.0-preview.0.8",
+    "notes": "Long chats scroll smoothly. New: a Background tasks tab, Changes and Memory tabs, notifications, search inside conversations, and slide builds and Morph; decks stay still unless you ask for animation. Fixes documents and slides overwriting what the agent had just written. Updating is recommended.",
+    "releasedAt": "2026-12-24T11:29:07Z",
     "minMacOS": "10.15",
     "downloads": {
-      "macos-arm64": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.7-macos-arm64.dmg",
-      "macos-x64": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.7-macos-x64.dmg"
+      "macos-arm64": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.8-macos-arm64.dmg",
+      "macos-x64": "https://update.harness.mieru.or.id/downloads/Mieru-1.5.0-preview.0.8-macos-x64.dmg"
     },
     "sha256": {
-      "macos-arm64": "bce43b7f6ae9b11777fc3a6488c85a34ad4a97c919e766e7ab912955d70ad7dc",
-      "macos-x64": "704bf73bf148e456eab8078928ec5d5592c67af76b9280541fe0cc53f34ac3db"
+      "macos-arm64": "0bc2607cdf844349fbe2cdd1b848a071c42ab32af0217f4253c967c678a561f9",
+      "macos-x64": "af09f29806ac8792188389259d9fc708588c5256cbbae9c4e01115577857b756"
     },
     "size": {
-      "macos-arm64": 19592186,
-      "macos-x64": 21740725
+      "macos-arm64": 19786095,
+      "macos-x64": 22666064
     }
   }
 }
