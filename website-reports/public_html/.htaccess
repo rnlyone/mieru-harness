@@ -1,5 +1,0 @@
-DirectoryIndex index.html
-Options -Indexes
-<FilesMatch "^(lib|config)\.php$">
-  Require all denied
-</FilesMatch>

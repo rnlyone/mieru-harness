@@ -1,7 +1,6 @@
 # Build output and release disk images (each DMG is over GitHub's 100 MB limit)
 /build/
 *.dmg
-website/public/downloads/
 
 # macOS
 .DS_Store

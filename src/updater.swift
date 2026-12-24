@@ -10,7 +10,7 @@ import Foundation
 //
 // The swap runs in a small detached shell script, because the app has to be
 // gone before its bundle is replaced. If the swap fails, the old app is put back.
-// Feed schema: website/PROMPT_FOR_CLAUDE.md
+// Feed: {"latest": {version, notes, minMacOS, and downloads, sha256, size by "macos-arm64" / "macos-x64"}}
 // ---------------------------------------------------------------------------
 
 /// The environment override is for testing against a local server. The feed moved to

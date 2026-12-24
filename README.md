@@ -145,12 +145,8 @@ without it, Mieru uses its Swift fallback.
 ```sh
 ./build.sh                    # universal app, bundles Ante (pinned, SHA-256 checked), ad-hoc signs
 ./create-dmg.sh               # universal, Apple silicon and Intel disk images
-./release.sh "What changed"   # build + disk images + website/public/update.json
 python3 assets/make-logo.py   # after changing the logo; then rebuild icon.icns
 ```
-
-To release, raise `CFBundleShortVersionString` and `CFBundleVersion` in `Info.plist`, run
-`./release.sh`, then upload as described in [`website/DEPLOY.md`](website/DEPLOY.md).
 
 ### Testing without a model
 
