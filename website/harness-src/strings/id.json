@@ -1,5 +1,5 @@
 {
-  "title": "Mieru Harness untuk macOS",
+  "title": "Mieru Harness: aplikasi agen coding AI native untuk Mac",
   "desc": "Mieru adalah aplikasi Mac native untuk agen coding AI, dibuat dengan Swift dan engine yang ditulis dengan Rust. Sesi mulai dalam 0,03 detik, engine yang diam memakai sekitar 19 MB, dan tersedia unduhan untuk Apple silicon serta untuk Intel, mulai macOS 10.15 Catalina.",
   "nav_label": "Bagian halaman",
   "lang_label": "Bahasa",

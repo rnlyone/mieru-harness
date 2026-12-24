@@ -12,3 +12,9 @@ RewriteRule ^en\.html$ / [R=301,L]
     Header set Cache-Control "no-cache"
   </FilesMatch>
 </IfModule>
+
+# IndexNow key (Bing, Yandex and others). mieru.or.id's own .htaccess blocks .txt files.
+<Files "c0ce2cf4aef8a74ad74fcde6f0286d90.txt">
+  Order allow,deny
+  Allow from all
+</Files>

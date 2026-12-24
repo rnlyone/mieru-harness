@@ -92,3 +92,15 @@ mh-reports (hash-nya dibaca dari `config.php` milik mh-reports di akun hosting y
 
 Uji lokal: `MIERU_STATS_DIR=/tmp/stats MIERU_TOKEN_CONFIG=/tmp/config.php php -S 127.0.0.1:8793 -t website/harness`,
 dengan `config.php` berisi `<?php return ['token_sha256' => '...'];`.
+
+## Mesin pencari
+
+- Halaman yang boleh tampil di pencarian hanya harness.mieru.or.id. Halaman di `website/public`
+  (update.harness.mieru.or.id dan dsh-native.ruzman.my.id) bertanda `noindex`; jangan dihapus.
+- Setelah mengunggah halaman yang berubah, beri tahu Bing, Yandex dan lainnya lewat IndexNow. Kuncinya memang publik:
+
+  ```sh
+  python3 website/indexnow.py
+  ```
+
+  Google tidak memakai IndexNow; pakai Search Console.

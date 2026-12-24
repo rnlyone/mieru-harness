@@ -1,5 +1,5 @@
 {
-  "title": "Mieru Harness for macOS",
+  "title": "Mieru Harness: Mac ネイティブの AI コーディングエージェントアプリ",
   "desc": "Mieru は Swift と Rust 製エンジンで作られた、AI コーディングエージェントのための Mac ネイティブアプリです。セッションは 0.03 秒で起動し、待機中のエンジンは約 19 MB。Apple シリコン版と Intel 版があり、macOS 10.15 Catalina 以降で動きます。",
   "nav_label": "ページ内の項目",
   "lang_label": "言語",
