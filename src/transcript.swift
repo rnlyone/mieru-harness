@@ -25,6 +25,10 @@ final class TranscriptView: NSView {
     /// Sends the edited text in place of the message; false when it cannot now (a turn runs).
     var onEdit: ((Item, String) -> Bool)?
     var onRewind: ((Item) -> Void)?
+    /// A meeting room's: stop a bot's task, answer a bot, open its own conversation.
+    var onStopTask: ((String) -> Void)?
+    var onAnswer: ((String) -> Void)?
+    var onBot: ((String) -> Void)?
     /// Pins the message as a chapter (or unpins it): chapters list in the Info panel.
     var onPinChapter: ((Item) -> Void)?
     var chapterSeqs: Set<Int> = []
@@ -431,7 +435,8 @@ final class TranscriptView: NSView {
     }
 
     private func showSelectionBar(for sel: (text: String, rect: NSRect)) {
-        let ask = ActionButton("Ask in side chat", symbol: "bubble.left.and.bubble.right", size: 12, tint: Theme.ink) { [weak self] in
+        // A room has no conversation of its own to ask beside.
+        let ask = onAskSide == nil ? nil : ActionButton("Ask in side chat", symbol: "bubble.left.and.bubble.right", size: 12, tint: Theme.ink) { [weak self] in
             self?.hideSelectionBar(); self?.onAskSide?(sel.text)
         }
         let quote = ActionButton("Quote", symbol: "text.quote", size: 12, tint: Theme.ink) { [weak self] in
@@ -449,7 +454,7 @@ final class TranscriptView: NSView {
         bar.layer?.shadowRadius = 8
         bar.layer?.shadowOpacity = 1
         bar.layer?.shadowOffset = CGSize(width: 0, height: -2)
-        let row = hstack([ask, line, quote], spacing: 4)
+        let row = hstack(ask.map { [$0, line, quote] } ?? [quote], spacing: 4)
         row.alignment = .centerY
         pin(row, in: bar, NSEdgeInsets(top: 3, left: 4, bottom: 3, right: 4))
         bar.setAccessibilityRole(.toolbar)
@@ -576,6 +581,11 @@ final class TranscriptView: NSView {
     }
 
     /// Interactive cards under the transcript: approvals, questions, plan review.
+    /// Return, for the button a card marks as its first. A key held down does not allow anything.
+    func answerCard(_ e: NSEvent) -> Bool {
+        e.isARepeat ? false : cards.performKeyEquivalent(with: e)
+    }
+
     func setCards(_ views: [NSView], reveal: Bool) {
         let follow = isAtEnd
         cards.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -711,6 +721,7 @@ final class RowView: NSView {
     func update(_ it: Item) {
         let grows = it.live && (it.kind == .thought || it.kind == .text)
         var sig = "\(it.kind)|\(it.attachments.count)|\(grows ? 0 : it.text.count)|\(it.status)|\(it.output.count)\(it.status == "running" ? String(it.output.suffix(70)) : "")|\(it.argsText.count)|\(it.messageId)|\(it.live)|\(owner?.feedback[it.messageId.replacingOccurrences(of: "!", with: "")] ?? "")|\(owner?.reported.contains(it.id) == true)|\(owner?.chapterSeqs.contains(it.seq) == true)"
+        if let l = it.line { sig += "|\(l.hashValue)" }
         if it.kind == .group {
             // Collapsed, only the summary matters; open, every step does.
             sig += "|" + RowView.groupTitle(it.children).title + "|\(RowView.groupState(it.children))"
@@ -797,6 +808,8 @@ final class RowView: NSView {
         asleep = false
         empty()
         switch item.kind {
+        case .text where item.line != nil: buildRoomReply()
+        case .notice where item.line != nil: buildRoomStatus()
         case .user: buildUser()
         case .text: buildText()
         case .thought: buildFold(title: item.live ? "Thinking…" : "Thought", icon: "brain", status: "", body: plain(item.text, size: 13, color: Theme.inkSoft))
@@ -1063,7 +1076,11 @@ final class RowView: NSView {
             wide?.priority = NSLayoutConstraint.Priority(490)
         } else if !it.text.isEmpty {
             let b = FillView(Theme.bubble, radius: 16)
-            let text = selectableText(plain(it.text, size: 14, color: Theme.ink))
+            let words = NSMutableAttributedString(attributedString: plain(it.text, size: 14, color: Theme.ink))
+            for r in it.line?.marks ?? [] where NSMaxRange(r) <= words.length {
+                words.addAttributes([.foregroundColor: NSColor.controlAccentColor, .font: NSFont.systemFont(ofSize: 14, weight: .semibold)], range: r)
+            }
+            let text = selectableText(words)
             // Told how wide it may be: away from the window it settled on a narrower wrap.
             if !loose, let width = owner?.rowWidth { (text as? NSTextField)?.preferredMaxLayoutWidth = width - 80 - 28 }
             pin(text, in: b, NSEdgeInsets(top: 9, left: 14, bottom: 9, right: 14))
@@ -1089,9 +1106,14 @@ final class RowView: NSView {
         rewind.toolTip = "Rewind: remove this message and what came after"
         var meta: [NSView] = []
         if it.time > 0 { meta.append(makeLabel(TranscriptView.ago(it.time), size: 11.5, color: Theme.inkSoft)) }
-        meta += [copy, edit, rewind, fork, pinButton]
+        // A room's message was handed out: it is not taken back or sent again.
+        meta += it.line == nil ? [copy, edit, rewind, fork, pinButton] : [copy]
         // Not yet in the session (still on its way) or being edited: nothing to act on.
-        if editing == nil, !it.live { column.addArrangedSubview(hstack(meta, spacing: 2)) }
+        if editing == nil, !it.live {
+            let row = hstack(meta, spacing: 2)
+            if it.line != nil { row.setHuggingPriority(.required, for: .horizontal) }
+            column.addArrangedSubview(row)
+        }
         column.translatesAutoresizingMaskIntoConstraints = false
         body.addSubview(column)
         wide?.isActive = true   // only now do both views share a parent
@@ -1101,7 +1123,7 @@ final class RowView: NSView {
             column.trailingAnchor.constraint(equalTo: body.trailingAnchor),
             column.leadingAnchor.constraint(greaterThanOrEqualTo: body.leadingAnchor, constant: editing == nil ? 80 : 0),
         ])
-        guard !it.live else { return }
+        guard !it.live, it.line == nil else { return }
         bubble?.menu = makeMenu([
             ClosureMenuItem("Copy", symbol: "doc.on.doc") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(it.text, forType: .string) },
             ClosureMenuItem("Edit", symbol: "pencil") { [weak self] in self?.edit(it.text) },
@@ -1112,9 +1134,11 @@ final class RowView: NSView {
     }
 
     /// Files the agent made, as cards: open in the side panel on click, Download beside.
-    private func buildDeliverables() {
+    private func buildDeliverables() { pin(fileCards(), in: body) }
+
+    private func fileCards() -> NSView {
         let cards = item.attachments.map { f -> NSView in
-            DeliverableCard(path: owner?.resolvePath?(f.str("path") ?? "") ?? (f.str("path") ?? ""), description: f.str("description") ?? "",
+            DeliverableCard(path: owner?.resolvePath?(f.str("path") ?? "") ?? (f.str("path") ?? ""),
                             open: { [weak self] p in self?.owner?.onOpenPath?(p) })
         }
         let grid = vstack([], spacing: 8)
@@ -1130,7 +1154,90 @@ final class RowView: NSView {
             addFull(row, to: grid)
             i += across
         }
-        pin(grid, in: body)
+        return grid
+    }
+
+    // -- a meeting room -------------------------------------------------------------
+
+    /// A bot's answer: its picture and name, what it answers, the words, and the files it made.
+    private func buildRoomReply() {
+        guard let l = item.line else { return }
+        let it = item
+        let name = ActionButton(l.name, size: 13, tint: Theme.ink) { [weak self] in self?.owner?.onBot?(l.bot) }
+        name.font = .systemFont(ofSize: 13, weight: .semibold)
+        name.alignment = .left       // over the words
+        name.isEnabled = !l.gone
+        name.toolTip = l.gone ? "This bot was deleted" : l.bot == Team.secretaryId ? nil : "Open the chat with \(l.name)"
+        var head: [NSView] = [name]
+        if l.failed {
+            let mark = NSImageView(image: symbol("exclamationmark.triangle.fill", "Not finished", size: 11))
+            mark.contentTintColor = .systemOrange
+            head.append(mark)
+        }
+        head.append(makeLabel(TranscriptView.ago(it.time), size: 11.5, color: Theme.inkSoft))
+        let stack = vstack([hstack(head, spacing: 4)], spacing: 8)
+        stack.setCustomSpacing(4, after: stack.arrangedSubviews[0])
+        if let q = l.quote, !q.isEmpty {
+            let bar = FillView(Theme.inkSoft.withAlphaComponent(0.35), radius: 1.5)
+            bar.widthAnchor.constraint(equalToConstant: 3).isActive = true
+            bar.heightAnchor.constraint(equalToConstant: 15).isActive = true
+            let words = makeLabel(q, size: 12, color: Theme.inkSoft)
+            words.lineBreakMode = .byTruncatingTail
+            words.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            words.setAccessibilityLabel("In reply to: " + q)
+            let row = hstack([bar, words, NSView()], spacing: 7)
+            row.alignment = .centerY
+            addFull(row, to: stack)
+        }
+        let blocks = vstack([], spacing: 10)
+        textStack = blocks
+        textBlocks = []
+        fillText()
+        addFull(blocks, to: stack)
+        if !it.attachments.isEmpty { addFull(fileCards(), to: stack) }
+        let copy = ActionButton("", symbol: "doc.on.doc", size: 11) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(it.text, forType: .string) }
+        copy.toolTip = "Copy"
+        let answer = ActionButton("", symbol: "arrowshape.turn.up.left", size: 11) { [weak self] in self?.owner?.onAnswer?(l.name) }
+        answer.toolTip = "Reply to \(l.name)"
+        stack.addArrangedSubview(hstack(l.gone ? [copy] : [copy, answer], spacing: 2))
+        beside(l, side: 32, stack)
+    }
+
+    /// What a bot is doing, in a line; or the room's own note, when there is no bot.
+    private func buildRoomStatus() {
+        guard let l = item.line else { return }
+        let id = item.id
+        guard !l.bot.isEmpty else {
+            let note = makeLabel(item.text, size: 12, color: Theme.inkSoft)
+            note.alignment = .center
+            pin(note, in: body)
+            return
+        }
+        let words = NSMutableAttributedString(attributedString: plain(l.name + " ", size: 13, weight: .medium))
+        words.append(plain(l.status ?? "", size: 13, color: Theme.inkSoft))
+        var parts: [NSView] = [NSTextField(labelWithAttributedString: words)]
+        if !l.idle {
+            let spin = NSProgressIndicator()
+            spin.style = .spinning
+            spin.controlSize = .small
+            spin.widthAnchor.constraint(equalToConstant: 14).isActive = true
+            spin.heightAnchor.constraint(equalToConstant: 14).isActive = true
+            spin.startAnimation(nil)
+            parts.append(spin)
+        }
+        let stop = ActionButton("Stop", symbol: "stop.fill", size: 11) { [weak self] in self?.owner?.onStopTask?(id) }
+        stop.toolTip = "Stop \(l.name)'s part"
+        parts += [stop, NSView()]
+        let row = hstack(parts, spacing: 8)
+        row.alignment = .centerY
+        beside(l, side: 22, row)
+    }
+
+    private func beside(_ l: RoomLine, side: CGFloat, _ v: NSView) {
+        let row = hstack([FaceView(l.face ?? .made(from: l.bot), side: side), v], spacing: 10)
+        row.alignment = side > 24 ? .top : .centerY
+        row.distribution = .fill     // the words take the width that is left
+        pin(row, in: body)
     }
 
     private func buildText() {
@@ -1205,6 +1312,8 @@ final class RowView: NSView {
                 var path = target.replacingOccurrences(of: "#L[0-9-L]+$", with: "", options: .regularExpression)
                 path = path.removingPercentEncoding ?? path
                 if path.hasPrefix("~") { path = (path as NSString).expandingTildeInPath }
+                // In a room, the folder of the bot that wrote it.
+                if let f = item.line?.folder, !path.hasPrefix("/") { path = (f as NSString).appendingPathComponent(path) }
                 path = owner?.resolvePath?(path) ?? path
                 attrs[.link] = URL(fileURLWithPath: path) as Any
             }
@@ -1538,60 +1647,51 @@ final class AttachmentThumb: NSView {
     }
 }
 
-/// One presented file: icon, name, what it is, and Download with a menu of other ways
-/// to open it.
+/// One presented file: what it is at a glance, its name and its kind. A click opens it; the
+/// rest is in the menu (right click, or the button that shows under the pointer).
 final class DeliverableCard: NSView {
     private let path: String
     private let open: (String) -> Void
-    private var hovering = false { didSet { refresh() } }
+    private let more = ActionButton("", symbol: "ellipsis", size: 12) {}
+    private var hovering = false { didSet { more.alphaValue = hovering ? 1 : 0; refresh() } }
     private var area: NSTrackingArea?
 
-    init(path: String, description: String, open: @escaping (String) -> Void) {
+    init(path: String, open: @escaping (String) -> Void) {
         self.path = path
         self.open = open
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 12
+        layer?.cornerRadius = 14
         layer?.cornerCurve = .continuous
         layer?.borderWidth = 1
-        let exists = FileManager.default.fileExists(atPath: path)
-        // Slides are a presentation to the user, not a JSON file.
-        var name = (path as NSString).lastPathComponent, description = description
-        if deck, case .success(let d) = Deck.read(URL(fileURLWithPath: path)) {
-            let n = d.objs("slides").count
-            name = d.str("title").flatMap { $0.isEmpty ? nil : $0 } ?? Deck.name(URL(fileURLWithPath: path))
-            description = "Mieru Slides, \(n) slide\(n == 1 ? "" : "s")"
-        }
-        let icon = NSImageView(image: deck ? symbol("play.rectangle", "Slides", size: 22) : exists ? NSWorkspace.shared.icon(forFile: path) : fileIcon(name, isDir: false))
-        if !deck { icon.image?.size = NSSize(width: 32, height: 32) }
-        icon.widthAnchor.constraint(equalToConstant: 32).isActive = true
-        icon.heightAnchor.constraint(equalToConstant: 32).isActive = true
-        let title = makeLabel(name, size: 13, weight: .medium)
-        title.lineBreakMode = .byTruncatingMiddle
-        let sub = makeLabel(exists ? (description.isEmpty ? (path as NSString).deletingLastPathComponent : description) : "File no longer exists", size: 11.5, color: Theme.inkSoft)
-        sub.lineBreakMode = .byTruncatingTail
+        let name = Documents.title(path), kind = Documents.kind(path), tint = Documents.tint(path)
+        let line = FileManager.default.fileExists(atPath: path) ? kind : "File no longer exists"
+        let glyph = NSImageView(image: symbol(Documents.icon(path), kind, size: 17))
+        glyph.contentTintColor = tint
+        glyph.translatesAutoresizingMaskIntoConstraints = false
+        let tile = FillView(tint.withAlphaComponent(0.16), radius: 10)
+        tile.addSubview(glyph)
+        NSLayoutConstraint.activate([tile.widthAnchor.constraint(equalToConstant: 40), tile.heightAnchor.constraint(equalToConstant: 40),
+                                     glyph.centerXAnchor.constraint(equalTo: tile.centerXAnchor), glyph.centerYAnchor.constraint(equalTo: tile.centerYAnchor)])
+        let title = makeLabel(name, size: 13.5, weight: .medium)
+        title.lineBreakMode = .byTruncatingTail
+        let sub = makeLabel(line, size: 12, color: Theme.inkSoft)
         for l in [title, sub] { l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
-        let text = vstack([title, sub], spacing: 2)
-        let download = ActionButton("", symbol: "arrow.down.to.line", size: 12) { [weak self] in self?.download() }
-        download.toolTip = "Download to your Downloads folder"
-        download.isEnabled = exists
-        let more = ActionButton("", symbol: "chevron.down", size: 9) {}
         more.toolTip = "More"
-        more.setHandler { [weak self, weak more] in
-            guard let self = self, let b = more else { return }
-            self.actionsMenu(exists).popUp(positioning: nil, at: NSPoint(x: 0, y: b.bounds.height + 4), in: b)
-        }
-        let control = FillView(Theme.fill, radius: 7, border: Theme.hairline)
-        pin(hstack([download, more], spacing: 2), in: control, NSEdgeInsets(top: 4, left: 7, bottom: 4, right: 6))
-        let row = hstack([icon, text, NSView(), control], spacing: 10)
-        pin(row, in: self, NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 10))
+        more.alphaValue = 0
+        more.setHandler { [weak self] in self?.showMenu() }
+        pin(hstack([tile, vstack([title, sub], spacing: 3), NSView(), more], spacing: 12), in: self, NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 12))
         toolTip = path
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel(name + (description.isEmpty ? "" : ", " + description))
+        setAccessibilityLabel(name + ", " + line)
         refresh()
     }
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func menu(for event: NSEvent) -> NSMenu? { actionsMenu() }
+    private func showMenu() { actionsMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: more.bounds.height + 4), in: more) }
+    override func accessibilityPerformShowMenu() -> Bool { showMenu(); return true }
 
     private var deck: Bool { path.lowercased().hasSuffix(".deck.json") }
 
@@ -1610,8 +1710,8 @@ final class DeliverableCard: NSView {
         if let w = window { p.beginSheetModal(for: w, completionHandler: go) } else { go(p.runModal()) }
     }
 
-    private func actionsMenu(_ exists: Bool) -> NSMenu {
-        let p = path
+    private func actionsMenu() -> NSMenu {
+        let p = path, exists = FileManager.default.fileExists(atPath: path)
         let items: [NSMenuItem?] = (deck ? [
             ClosureMenuItem("Open", symbol: "eye") { [weak self] in self?.open(p) },
             ClosureMenuItem("Present", symbol: "play.rectangle") { [weak self] in self?.open("present:" + p) },

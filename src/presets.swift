@@ -401,7 +401,7 @@ enum Presets {
             }
         }
         // Read Only takes the file tools away; Bash cannot write either (sandbox-exec).
-        if sandbox == Sandbox.readOnly { exclude += ["Write", "Edit"] }
+        if sandbox == Sandbox.readOnly { exclude += ["Write", "Edit", SessionHost.creationEdit] }
         if let i = p.instructions, !i.isEmpty { prompt.append(i) }
         return (Array(Set(include)).sorted(), Array(Set(exclude)).sorted(), prompt.joined(separator: "\n\n"))
     }

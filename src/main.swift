@@ -28,6 +28,7 @@ struct RunResult {
 func runSync(_ exec: String, _ args: [String],
              env: [String: String]? = nil,
              cwd: String? = nil,
+             input: FileHandle? = nil,
              onStart: ((Process) -> Void)? = nil) -> RunResult {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: exec)
@@ -36,6 +37,7 @@ func runSync(_ exec: String, _ args: [String],
     if let env = env { for (k, v) in env { e[k] = v } }
     p.environment = e
     if let cwd = cwd { p.currentDirectoryURL = URL(fileURLWithPath: cwd) }
+    if let i = input { p.standardInput = i }
     let outPipe = Pipe()
     let errPipe = Pipe()
     p.standardOutput = outPipe
@@ -170,6 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         api?.close()
         backend?.shutdown()
+        unlink(BrowserAgentSocket.own)
         updates.installIfReady(serverPid: nil)
     }
 

@@ -258,17 +258,21 @@ extension Data {
     }
 }
 
-/// One-shot HTTP listener on 127.0.0.1 for the browser's return.
+/// Listens on 127.0.0.1: once for the browser's return, or for webhooks (hooks.swift).
 final class Loopback {
     private let fd: Int32
     let port: UInt16
 
-    init() throws {
+    init(port want: UInt16 = 0) throws {
         let sock = socket(AF_INET, SOCK_STREAM, 0)
         guard sock >= 0 else { throw McpAuth.Failure(message: "Mieru could not listen for the sign-in.") }
+        // A terminal or an engine that outlives Mieru must not keep the port.
+        _ = fcntl(sock, F_SETFD, FD_CLOEXEC)
+        var yes: Int32 = 1
+        if want != 0 { setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size)) }     // right after a restart
         var addr = sockaddr_in()
         addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = 0
+        addr.sin_port = want.bigEndian
         addr.sin_addr.s_addr = inet_addr("127.0.0.1")
         var len = socklen_t(MemoryLayout<sockaddr_in>.size)
         let size = len
@@ -279,6 +283,14 @@ final class Loopback {
         port = UInt16(bigEndian: addr.sin_port)
     }
     deinit { close(fd) }
+
+    /// Hands on every connection, for as long as Mieru runs.
+    func each(_ take: (Int32) -> Void) {
+        while true {
+            let c = accept(fd, nil, nil)
+            if c >= 0 { _ = fcntl(c, F_SETFD, FD_CLOEXEC); take(c) } else if errno == EMFILE { sleep(1) } else if errno == EBADF || errno == EINVAL { return }
+        }
+    }
 
     /// The path of the first request to /callback, after answering it with a page that
     /// says to go back to Mieru; nil after `timeout` seconds.

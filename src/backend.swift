@@ -220,6 +220,8 @@ final class Backend {
 
     func host(_ id: String) -> SessionHost? {
         if let h = hosts[id] { return h }
+        // Mieru's tools are told Ante's id for the session, which is not always ours.
+        if let h = hosts.values.first(where: { $0.anteId == id }) { return h }
         guard let m = disk[id] else { return nil }
         let h = SessionHost(backend: self, id: id, cwd: m.str("dir") ?? NSHomeDirectory(), meta: m)
         hosts[id] = h
@@ -297,6 +299,7 @@ final class Backend {
 
     func sessionChanged(_ id: String, running: Bool) {
         emit("api-session/status", [id, running])
+        Team.changed()
     }
 
     private func workspaceFrame() -> J {
@@ -422,6 +425,7 @@ final class Backend {
             createSession(cwd: path, workspace: wid, options: opts, done)
         case "session/prompt":
             guard let h = needHost(req.str("sessionId")) else { return }
+            if Team.bot(session: h.id) != nil { Team.sent = 0 }
             h.prompt(req.objs("content"), skill: req.str("skill"), done)
         case "session/cancel":
             hosts[req.str("sessionId") ?? ""]?.cancel()
@@ -508,11 +512,7 @@ final class Backend {
             let name = (req.str("name") ?? "file").replacingOccurrences(of: "/", with: "_")
             guard let d = req.str("data").flatMap({ Data(base64Encoded: $0) }) else { fail("bad-request", "The file could not be read."); return }
             let id = "up_" + ULID.make()
-            let dir = data + "/uploads/" + id
-            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-            let path = dir + "/" + name
-            do { try d.write(to: URL(fileURLWithPath: path)) } catch { fail("write-failed", error.localizedDescription); return }
-            uploads[id] = (path, name)
+            do { uploads[id] = (try keepUpload(d, name, id), name) } catch { fail("write-failed", error.localizedDescription); return }
             ok(["receiptId": id] as J)
         case "userQuestions/answer":
             guard let h = needHost(args.str("agentId")) else { return }
@@ -636,11 +636,46 @@ final class Backend {
         }
     }
 
+    // -- team -----------------------------------------------------------------------------
+
+    /// The Secretary's requests under way, by room task.
+    var planners: [String: Process] = [:]
+    func folder(of b: Bot) -> String? { workspaces.first { $0.str("workspaceId") == b.workspace }?.str("path") }
+    private var botStarts: [String: [(Result<SessionHost, APIError>) -> Void]] = [:]
+    /// The bot's conversation, started when it has none. One started for a teammate's task
+    /// gets the sender's access, so it can do no more than the sender.
+    func botHost(_ b: Bot, for sender: Team.Rights? = nil, _ done: @escaping (Result<SessionHost, APIError>) -> Void) {
+        if let s = Team.bot(id: b.id)?.session, let h = host(s) { return done(.success(h)) }
+        guard let path = folder(of: b) else {
+            return done(.failure(APIError(code: "not-found", message: "\(b.name)'s folder is no longer a workspace.")))
+        }
+        // Two tasks arriving at once share the one conversation being started.
+        if botStarts[b.id] != nil { botStarts[b.id]?.append(done); return }
+        botStarts[b.id] = [done]
+        let o = SessionHost.Options(preset: Presets.defaultId, plan: false,
+                                    approval: sender?.approval ?? defaultAccess, sandbox: sender?.sandbox ?? defaultSandbox)
+        createSession(cwd: path, workspace: b.workspace, options: o, bot: b) { [weak self] r in
+            let waiting = self?.botStarts.removeValue(forKey: b.id) ?? []
+            let result: Result<SessionHost, APIError>
+            switch r {
+            case .failure(let e): result = .failure(e)
+            case .success(let v):
+                if let h = self?.hosts[(v as? J)?.str("sessionId") ?? ""] { result = .success(h) }
+                else { result = .failure(APIError(code: "not-found", message: "The conversation did not start.")) }
+            }
+            for f in waiting { f(result) }
+        }
+    }
+
     // -- sessions -------------------------------------------------------------------------
 
-    private func createSession(cwd: String, workspace: String, options o: SessionHost.Options? = nil, _ done: @escaping (Result<Any, APIError>) -> Void) {
+    private func createSession(cwd: String, workspace: String, options o: SessionHost.Options? = nil, bot: Bot? = nil, _ done: @escaping (Result<Any, APIError>) -> Void) {
         let h = SessionHost(backend: self, cwd: cwd)
         if let o = o { h.configure(o) }
+        if let b = bot {
+            h.newBot = b.id
+            if b.model != nil || b.effort != nil { h.useModel(model(of: b)) }
+        }
         h.startNew { [weak self] r in
             guard let self = self else { return }
             switch r {
@@ -650,6 +685,7 @@ final class Backend {
                 self.sessionWorkspace[id] = workspace
                 self.options[id] = ["preset": h.preset, "approval": h.access, "sandbox": h.sandbox]
                 self.save()
+                if let b = bot { Team.update(b.id) { $0.session = id } }
                 self.emit("api-session/added", [self.summary(id)])
                 self.workspacesChanged()
                 done(.success(["sessionId": id] as J))
@@ -680,6 +716,13 @@ final class Backend {
         }
     }
 
+    /// Keeps an attached file, in a folder of its own. Returns where.
+    func keepUpload(_ d: Data, _ name: String, _ id: String) throws -> String {
+        let dir = data + "/uploads/" + id
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try d.write(to: URL(fileURLWithPath: dir + "/" + name))
+        return dir + "/" + name
+    }
     func upload(_ receipt: String) -> (path: String, name: String)? { uploads[receipt] }
 
     /// The end of every Ante process's stderr, for bug reports.
@@ -731,7 +774,7 @@ final class Backend {
             groups.append(["id": id, "name": p.str("display_name") ?? id, "models": models])
         }
         let d = defaultModel
-        return ["groups": groups, "default": ["provider": d.provider, "model": d.model] as J, "failures": [] as [J]]
+        return ["groups": groups, "default": ["provider": d.provider, "model": d.model, "effort": d.effort ?? NSNull()] as J, "failures": [] as [J]]
     }
 
     // -- commands and skills ----------------------------------------------------------------
@@ -746,9 +789,7 @@ final class Backend {
         if list.isEmpty { list = lastSkills }
         var names = Set(list.compactMap { $0.str("name") })
         // Skills on disk that no session has listed yet.
-        var dirs = [AnteEngine.home() + "/skills", NSHomeDirectory() + "/.claude/skills", NSHomeDirectory() + "/.agents/skills"]
-        if let c = scopePath(session) { dirs += [c + "/.ante/skills", c + "/.claude/skills", c + "/.agents/skills"] }
-        for d in dirs {
+        for d in Skills.dirs(scopePath(session)) {
             let cached: [J]
             if let c = skillDirCache[d], Date().timeIntervalSince(c.at) < 3 {
                 cached = c.list
@@ -924,6 +965,17 @@ final class Backend {
 }
 
 enum Skills {
+    /// Where skills are kept: for every session, then the folder's own.
+    static func dirs(_ folder: String?) -> [String] {
+        [AnteEngine.home() + "/skills", NSHomeDirectory() + "/.claude/skills", NSHomeDirectory() + "/.agents/skills"]
+            + (folder.map { c in [".ante", ".claude", ".agents"].map { c + "/" + $0 + "/skills" } } ?? [])
+    }
+    /// A skill's own file; also of those that come with Ante.
+    static func file(_ name: String, in folder: String?) -> String? {
+        guard !name.contains("/") else { return nil }
+        return (dirs(folder) + [AnteEngine.home() + "/.system/skills"]).map { $0 + "/" + name + "/SKILL.md" }.first { FileManager.default.fileExists(atPath: $0) }
+    }
+
     /// name/description from a SKILL.md front matter.
     static func frontMatter(_ text: String) -> [String: String] {
         var out: [String: String] = [:]
@@ -949,7 +1001,7 @@ final class SessionHost {
     private(set) var id: String
     let cwd: String
     private unowned let backend: Backend
-    private var records: [J] = []
+    private(set) var records: [J] = []
     private var seq = 0
     private var historyLoaded = false
     private var engine: AnteEngine?
@@ -959,7 +1011,87 @@ final class SessionHost {
     private var skipUntil: String?
     /// The id Ante saves this session under, when it differs from Mieru's: a session that was
     /// never saved is started afresh when it cannot be resumed, and Ante gives it a new id.
-    private var anteId: String?
+    private(set) var anteId: String?
+    /// The bot this session is being started for, until it has an id of its own.
+    var newBot: String?
+    /// The teammate waiting for the answer of the turn that is running.
+    private var teamFrom: String?
+    var bot: Bot? { id.isEmpty ? newBot.flatMap { Team.bot(id: $0) } : Team.bot(session: id) }
+    var waitingForUser: Bool { approvals != nil || question != nil }
+    var lastReply: String { translator.lastReply }
+    var rights: Team.Rights { Team.Rights(approval: access, sandbox: sandbox, folder: cwd, plan: planMode) }
+    /// A bot's model: unlike a choice in the composer, not the default for new sessions.
+    func useModel(_ m: (provider: String, model: String, effort: String?)) {
+        model = m
+        pendingModel = true
+        set("modelSelection", ["next": ["provider": m.provider, "model": m.model, "reasoningEffort": m.effort ?? NSNull()] as J] as J)
+        if engine != nil && ready && !running { applyModel() }
+    }
+    /// Files presented since the last turn began.
+    var lastFiles: [String] {
+        let turn = records.lastIndex { $0.str("type") == "turn/start" } ?? 0
+        return records[turn...].filter { $0.str("type") == "deliverables/presented" }.flatMap { $0.obj("data")?.objs("files") ?? [] }.compactMap { $0.str("path") }.map { p in
+            let p = (p as NSString).expandingTildeInPath
+            return p.hasPrefix("/") ? p : (cwd as NSString).appendingPathComponent(p)
+        }
+    }
+
+    /// Room tasks whose turn ended while something is still to come: teammates at work on parts
+    /// of it (how many), and the files made for it so far.
+    private var owed: [String: (helpers: Int, files: [String])] = [:]
+    /// The room task whose plan the user has not approved yet.
+    private var planFor: String?
+    /// The latest turn was a room's, which says itself when it is answered.
+    private(set) var forRoom = false
+    /// This turn handed a teammate a part of it. Returns the room task it is for, if it is for one.
+    func handedOver() -> String? {
+        guard let t = teamFrom, t.hasPrefix(Rooms.tag) else { return nil }
+        owed[t, default: (0, [])].helpers += 1
+        return t
+    }
+    /// A teammate is done with its part. False when the room no longer waits for the whole.
+    func helped(_ task: String, stopped: Bool) -> Bool {
+        guard let o = owed[task] else { return false }
+        owed[task]?.helpers -= 1
+        // Stopped, so no message comes to carry on from: the task ends here.
+        if stopped, o.helpers <= 1, teamFrom != task, !queue.contains(where: { $0.str("from") == task }) {
+            owed[task] = nil
+            backend.roomReply(self, task, ["kind": "interrupted"])
+        }
+        return true
+    }
+    /// A room no longer waits for `task`: what is lined up for it goes, and its turn stops.
+    func drop(_ task: String) {
+        func isIt(_ f: String?) -> Bool { f == task || f?.hasSuffix(">" + task) == true }
+        owed[task] = nil
+        if planFor == task { planFor = nil }
+        if queue.contains(where: { isIt($0.str("from")) }) { queue.removeAll { isIt($0.str("from")) }; publishQueue() }
+        if isIt(teamFrom) { teamFrom = nil; cancel() }
+    }
+    /// The answer to the turn that ended, unless more is to come first.
+    private func answerTeam(_ to: String, _ reason: J) {
+        guard to.hasPrefix(Rooms.tag) else { return backend.teamReply(self, to: to, reason) }
+        let done = reason.str("kind") == "completed", files = (owed[to]?.files ?? []) + lastFiles
+        let plan = done && planMode && !lastReply.isEmpty
+        if done, plan || (owed[to]?.helpers ?? 0) > 0 || queue.contains(where: { $0.str("from") == to }) {
+            owed[to] = (owed[to]?.helpers ?? 0, files)
+            if plan { planFor = to }
+            return
+        }
+        owed[to] = nil
+        backend.roomReply(self, to, reason, files: files)
+    }
+    /// The message could not be run at all.
+    private func notStarted(_ why: String) {
+        notice(why, error: true)
+        if let to = teamFrom { teamFrom = nil; answerTeam(to, ["kind": "error", "message": why]) }
+    }
+    func stopTeamWork() {
+        queue.removeAll { $0["team"] as? Bool == true }
+        publishQueue()
+        teamFrom = nil
+        cancel()
+    }
     /// Ante writes a session to disk with its first message; until then it cannot be resumed.
     private var saved: Bool { !id.isEmpty && FileManager.default.fileExists(atPath: backend.sessionsDir + "/" + (anteId ?? id)) }
     private var translator = AnteTranslator()
@@ -971,6 +1103,8 @@ final class SessionHost {
 
     var projections: J = [:]
     private var queue: [J] = []
+    var queued: Int { queue.count }
+    func isQueued(_ text: String) -> Bool { queue.contains { $0.objs("content").first?.str("text")?.hasSuffix(text) == true } }
     private var approvals: (turn: String, ids: [String], answers: [String: String])?
     private var question: (turn: String, callId: String)?
     /// Approval: strict (Always Ask), auto (Auto Mode) or yolo (Always Allow).
@@ -1210,6 +1344,7 @@ final class SessionHost {
         translator.onPause = { [weak self] turn, reason in self?.paused(turn, reason) }
         translator.onResume = { [weak self] in self?.clearQuestion() }
         translator.onNotice = { [weak self] text, error in self?.notice(text, error: error) }
+        translator.onCompacted = { [weak self] in self?.tellAgain() }
         translator.onTodos = { [weak self] todos in self?.set("todos", todos) }
         translator.beforeTurnEnd = { [weak self] in self?.presentFallback() }
         translator.onTurnEnd = { [weak self] reason in self?.turnEnded(reason) }
@@ -1261,7 +1396,7 @@ final class SessionHost {
         if !sk.isEmpty { skills = sk; backend.noteSkills(sk) }
         if let m = info.obj("model")?.str("id"), let p = info.obj("provider")?.str("id") {
             set("modelSelection", ["lastUsed": ["provider": p, "model": m, "reasoningEffort": model?.effort ?? NSNull()] as J,
-                                   "next": pendingModel ? ["provider": model?.provider ?? p, "model": model?.model ?? m] as J : NSNull()] as J)
+                                   "next": pendingModel ? ["provider": model?.provider ?? p, "model": model?.model ?? m, "reasoningEffort": model?.effort ?? NSNull()] as J : NSNull()] as J)
         }
         let u = translator.usage
         if !u.isEmpty {
@@ -1274,7 +1409,7 @@ final class SessionHost {
         if !id.isEmpty { backend.sessionChanged(id, running: running) }
     }
 
-    private func notice(_ text: String, error: Bool) {
+    func notice(_ text: String, error: Bool) {
         append(error ? "llm/error" : "notice", error ? ["error": ["message": text] as J] : ["message": text], nowMs())
     }
 
@@ -1296,7 +1431,7 @@ final class SessionHost {
             if !self.waiting.isEmpty {
                 self.waiting = []
                 self.inputWaiting = false
-                self.notice("Ante could not start this session (exit \(code)).\n" + tail, error: true)
+                self.notStarted("Ante could not start this session (exit \(code)).\n" + tail)
             }
             if !self.id.isEmpty { self.backend.sessionChanged(self.id, running: false) }
         }
@@ -1308,6 +1443,10 @@ final class SessionHost {
             throw APIError(code: "sandbox-unavailable", message: "Mieru could not set up the sandbox, so the session was not started.")
         }
         extra["ANTE_BASH"] = w
+        // Read by Mieru's tool server, which Ante starts: the team tools are a bot's only.
+        if let b = bot { extra["MIERU_BOT"] = b.id }
+        asksBash = bot != nil && access == Access.auto && SessionHost.bashRule()
+        if asksBash { extra["ANTE_PROFILE"] = SessionHost.botProfile }
         try e.start(cwd: cwd, extra: extra)
         engine = e
         return e
@@ -1325,23 +1464,42 @@ final class SessionHost {
 
     private var planTools: [String] { ["Read", "Glob", "Grep", "WebFetch", "WebSearch", "AskUser", "Agent", "TodoWrite"]
         // Planning may look at pages, not act on them.
-        + ["open", "read", "scroll", "wait", "screenshot", "tabs", "back"].map { "mcp__mieru__browser_" + $0 } + ["mcp__mieru__deck_preview"] }
+        + ["open", "read", "scroll", "wait", "screenshot", "tabs", "back"].map { "mcp__mieru__browser_" + $0 } + ["mcp__mieru__deck_preview", "mcp__mieru__creation_guide", "mcp__mieru__creation_read"] }
 
     /// Ante's permission mode for this approval and sandbox. Ante's yolo skips every ask
     /// rule, so it is used only when nothing is to be checked: Always Allow with Full Access.
     var anteMode: String {
-        if access == Access.ask { return Access.ask }
+        // A bot just set to Auto keeps the strict engine until that is replaced by one with the rule for commands.
+        if access == Access.ask || access == Access.auto && bot != nil && !asksBash { return Access.ask }
         if access == Access.full && sandbox == Sandbox.full { return Access.full }
         return Access.auto
+    }
+
+    private var botNote: String { bot.map { Team.note($0, folder: cwd) } ?? "" }
+
+    // Ante keeps the instructions a session began with, also when it is resumed with others. So what
+    // changed since (the sandbox; a bot's name, job or skills) goes along, unseen, with the next message.
+    private var standing: String { (sandbox == Sandbox.full ? "Sandbox: Full Access. Commands and file tools can write anywhere." : SessionHost.sandboxNote(sandbox, cwd)) + botNote }
+    private static func mark(_ s: String) -> String { String(s.utf8.reduce(UInt64(5381)) { $0 &* 33 &+ UInt64($1) }, radix: 36) }
+    private func began() { for k in ["standing", "began"] { backend.setOption(id, k, SessionHost.mark(standing)) } }
+    /// The message that told of a change may be gone (summed up, or taken back): it is told again.
+    private func tellAgain() { if let b = backend.options[id]?["began"] { backend.setOption(id, "standing", b) } }
+    private func news() -> String {
+        let now = SessionHost.mark(standing), told = backend.options[id]?["standing"] as? String
+        if told == now { return "" }
+        backend.setOption(id, "standing", now)
+        // A session from before this was kept track of: only skills are surely new to it.
+        if told == nil && bot?.skills == nil { return "" }
+        return UserText.hidden("Changed since this conversation began; it replaces what you were told before: " + standing.trimmingCharacters(in: .whitespacesAndNewlines)) + "\n"
     }
 
     /// The preset's tools and prompt, as StartSession and ResumeSession take them.
     private func toolOptions() -> J {
         let t = Presets.ante(Presets.preset(preset), sandbox: sandbox)
-        var r: J = ["append_system_prompt": SessionHost.mieruPrompt + SessionHost.sandboxNote(sandbox, cwd) + (t.prompt.isEmpty ? "" : "\n\n" + t.prompt)]
+        var r: J = ["append_system_prompt": SessionHost.mieruPrompt + SessionHost.sandboxNote(sandbox, cwd) + (t.prompt.isEmpty ? "" : "\n\n" + t.prompt) + botNote]
         if !t.include.isEmpty { r["include_tools"] = t.include }
         if !t.exclude.isEmpty { r["exclude_tools"] = t.exclude }
-        if planMode { r["tools"] = planTools.filter { !t.exclude.contains($0) } }
+        if planMode { r["tools"] = (planTools + (bot == nil ? [] : ["mcp__mieru__team_list"])).filter { !t.exclude.contains($0) } }
         return r
     }
 
@@ -1374,43 +1532,21 @@ final class SessionHost {
     `qlmanage` or launching Excel, Word, Numbers, Preview or a browser): that takes the user out of Mieru \
     while you work. Never run a script that puts a window on the screen either, such as Swift or Python drawing a \
     page to picture it. If you need to check a document you made, read it with a script instead. \
-    For a presentation, unless the user asks for PowerPoint, write a Mieru deck: a file named `<title>.deck.json` \
-    with your file tools, then present_files it. Mieru opens it in its slide editor, where the user edits, comments, \
-    presents and exports to PDF, PowerPoint and HTML; edit the same file for changes and it reloads. \
-    What follows is the whole format, and current: write the deck straight from it. Never study Mieru for it: do not \
-    open or grep deck.html, Mieru's app or source folder, or other decks to learn the format or what the renderer can do, \
-    even when a memory names such a file; that costs the user tokens and tells you nothing more. Read another deck only \
-    when the user asks to change it or to follow its look. Format: \
-    {"schema":1,"title":"…","size":{"w":1600,"h":900},"theme":{"fonts":{"head":"Avenir Next","body":"System"},\
-    "colors":{"bg":"#FFFFFF","ink":"#14181F","accent":"#4F6BFF"}},"slides":[{"id":"s1","bg":"bg","skip":false,"transition":"none","notes":"what to say","elements":[…]}]}. \
-    Elements are drawn in order, the last on top, and have id, x, y, w, h in px, opacity if wanted, and type: \
-    text {role title|subtitle|body, text with "- " lines as bullets (two spaces before the dash for a sub-bullet), \
-    style {size (32), weight bold|normal|100-900, color, align left|center|right, valign top|middle|bottom, font, italic, underline, lineHeight (1.25), tracking}}; \
-    shape {shape rect|roundedRect|oval|diamond|triangle|line|arrow, fill (accent; "transparent" for none), stroke, strokeWidth, radius, \
-    text (centred, in the bg color unless styled), style}, where a line or arrow runs from the box's top left to its bottom right, \
-    "flip": true from bottom left to top right, h 0 for a level one, colored by stroke; \
-    image {src relative to the deck, alt, fit contain|cover, radius}; \
-    chart {chart bar|line|pie, rows [["Month","Sales"],["Jan",12]] or dataRef "sales.csv", style.size}, which takes its colors from \
-    accent, ink and bg and draws its own axes and legend; table {rows, the first being the header, fill (header, accent), style {size (24), color, align, font}}. \
-    Colors are theme names or hex; add names of your own to theme.colors. Nothing can be rotated and there are no gradients or shadows: \
-    save an SVG beside the deck for those. Fonts: System, Lexend, Helvetica Neue, Avenir Next, Georgia, Palatino, Times New Roman, Arial, Verdana, Futura, Menlo. \
-    Keep text at 24 px or more, leave 80 px margins, check that nothing overlaps or overflows its box, and give every slide notes. \
+    For a presentation, unless the user asks for PowerPoint, write a Mieru deck (`<title>.deck.json`); for a diagram, \
+    map, plan or brainstorm the user will rearrange, a Mieru whiteboard (`<title>.board.json`). Before the first one \
+    you make, call mcp__mieru__creation_guide: its format is whole and current, so never study Mieru's app, source or \
+    other decks to learn it, even when a memory names such a file. Write the file with your file tools, then \
+    present_files it: it opens in Mieru Creation, where the user edits, comments and exports. Change one with \
+    mcp__mieru__creation_read and creation_edit, only what changes, never by writing it again or reading it whole. \
     The deck is the whole presentation: never make an HTML page beside it or instead of it, also when a skill, a \
     memory or an older file does so, unless the user asks for HTML in this conversation. A skill about animation or \
-    design is advice for the deck. Write the deck yourself, not through a subagent, which cannot look at it. Look at \
-    its slides with mcp__mieru__deck_preview and fix what you see; never draw them with a browser or a script of your own. \
-    A deck stands still unless the user asks for animation, motion or slides that build up: "transition":"none" on every \
-    slide (left out, it fades) and no "anim", "delay", "click", "until", "by" or "morph" at all. A skill, a memory, an older deck or a \
-    wish for a good-looking deck is not such a request. When they do ask, move only what carries the point of a slide, a few \
-    elements at most, never every one, unless they want more. What there is for that: a slide's transition is \
-    fade|slide|zoom|push|wipe|morph|none (morph is PowerPoint's Morph: an element of the same type with the same "morph" name or id on the slide before \
-    moves, resizes and recolors into its new place, so repeat the elements and change them), and an element may have "anim": fade|rise|zoom|wipe|draw (lines run, bars grow)|count (its \
-    numbers run up). Animated elements come in one after another in the order listed; give the same "delay" (seconds) to \
-    those that belong together. An animated SVG saved beside the deck and used as an image src also plays. \
-    To build a slide up as the speaker talks, give an element "click": 1, 2, … (it appears on that press), "until": n \
-    (it goes on press n, so highlights can swap), or "by": "line" (bullets or table rows one press each). Inside any \
-    text or cell, **bold** and {accent|coloured words} work (a theme color name or #hex before the bar), and \
-    style.tracking spaces letters (px), as for a small all-caps label over a title. \
+    design is advice for the deck. Write it yourself, not through a subagent, which cannot look at it. Look at \
+    slides with mcp__mieru__deck_preview and fix what you see; never draw them with a browser or a script of your own, \
+    also when it fails: then say that you could not look. If a command of yours must run Chrome for something else, \
+    leave HOME as it is and pass --use-mock-keychain and a --user-data-dir in a temporary folder, or macOS asks the \
+    user about their keychain. A deck stands still unless the user asks for animation, motion or slides that build \
+    up: "transition":"none" on every slide and no "anim", "delay", "click", "until", "by" or "morph" at all; a skill, \
+    a memory, an older deck or a wish for a good-looking deck is not such a request. \
     To run something later or on a schedule, use mcp__mieru__schedule_create. \
     Never search the whole home folder, its Library or the whole disk (Glob, Grep, find, grep -r, ls -R): macOS \
     would ask the user for their music, photos and contacts. Mieru refuses such searches itself, which reads as \
@@ -1434,6 +1570,7 @@ final class SessionHost {
         waiting.append { [weak self] in
             guard let self = self, !answered else { return }
             answered = true
+            self.began()
             done(.success(self.id))
         }
         send(["StartSession": sessionRequest()])
@@ -1454,7 +1591,7 @@ final class SessionHost {
         do { _ = try startEngine() } catch {
             waiting = []
             inputWaiting = false
-            notice((error as? APIError)?.message ?? error.localizedDescription, error: true)
+            notStarted((error as? APIError)?.message ?? error.localizedDescription)
             return
         }
         skipping = true
@@ -1462,6 +1599,7 @@ final class SessionHost {
         // A session Ante never saved cannot be resumed: start it afresh (nothing is lost, it has no history).
         if !saved {
             skipping = false
+            began()
             send(["StartSession": sessionRequest()])
             return
         }
@@ -1554,10 +1692,7 @@ final class SessionHost {
             case "image":
                 guard let d = b.str("data").flatMap({ Data(base64Encoded: $0) }) else { continue }
                 let name = (b.str("name") ?? "image.png").replacingOccurrences(of: "/", with: "_")
-                let dir = backend.data + "/uploads/" + "img_" + ULID.make()
-                try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-                let path = dir + "/" + name
-                if (try? d.write(to: URL(fileURLWithPath: path))) != nil { files.append(("image", path, name)) }
+                if let path = try? backend.keepUpload(d, name, "img_" + ULID.make()) { files.append(("image", path, name)) }
             case "file":
                 if let u = b.str("receiptId").flatMap({ backend.upload($0) }) {
                     let ext = (u.name as NSString).pathExtension.lowercased()
@@ -1572,7 +1707,8 @@ final class SessionHost {
     }
 
     /// `skill`: the message runs through this one.
-    func prompt(_ content: [J], skill: String? = nil, _ done: @escaping (Result<Any, APIError>) -> Void) {
+    /// `from` is the bot waiting for an answer; `team` marks what a bot, not the user, sent.
+    func prompt(_ content: [J], skill: String? = nil, from: String? = nil, team: Bool = false, _ done: @escaping (Result<Any, APIError>) -> Void) {
         let text = compose(content)
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { done(.success([:] as J)); return }
         blank = false
@@ -1581,12 +1717,14 @@ final class SessionHost {
         if running || approvals != nil || question != nil || starting {
             var q: J = ["itemId": "q_" + ULID.make(), "text": text, "content": [["type": "text", "text": text]]]
             if let k = skill { q["skill"] = k }
+            if let f = from { q["from"] = f }
+            if team { q["team"] = true }
             queue.append(q)
             publishQueue()
             done(.success(["queued": true] as J))
             return
         }
-        run(text, skill: skill)
+        run(text, skill: skill, from: from)
         done(.success([:] as J))
     }
 
@@ -1596,17 +1734,21 @@ final class SessionHost {
     /// A message is on its way but its turn has not started: the process must not be replaced now.
     private var starting: Bool { inputWaiting || Date().timeIntervalSince(sentAt) < 3 }
     private var stopOnStart = false
-    private func run(_ text: String, skill: String? = nil) {
+    private func run(_ text: String, skill: String? = nil, from: String? = nil) {
+        planRefused()       // another message instead of an answer to it
+        teamFrom = from
+        forRoom = from?.hasPrefix(Rooms.tag) == true && !Hooks.isKey(from)
         inputWaiting = true
         stopOnStart = false
         ensureEngine { [weak self] in
             guard let self = self else { return }
             self.inputWaiting = false
             self.sentAt = Date()
-            guard let k = skill else { self.send(["UserInput": text]); return }
-            // The skill's own name in front is not one of its arguments.
             let plan = text.hasPrefix(UserText.planLine + "\n") ? UserText.planLine + "\n" : "", rest = text.dropFirst(plan.count)
-            let args = plan + (rest.hasPrefix("/" + k) ? rest.dropFirst(k.count + 1).drop { $0 == " " } : rest)
+            let head = plan + self.news()
+            guard let k = skill else { self.send(["UserInput": head + rest]); return }
+            // The skill's own name in front is not one of its arguments.
+            let args = head + (rest.hasPrefix("/" + k) ? rest.dropFirst(k.count + 1).drop { $0 == " " } : rest)
             guard let op = self.send(["SlashCommand": ["name": k, "args": args] as J]) else { return }
             // Ante logs the turn, whose id is this operation's, and not what was typed.
             var all = self.backend.options[self.id]?["typed"] as? J ?? [:]
@@ -1614,7 +1756,7 @@ final class SessionHost {
             self.backend.setOption(self.id, "typed", all)
         }
     }
-    private func run(queued q: J) { run(q.str("text") ?? "", skill: q.str("skill")) }
+    private func run(queued q: J) { run(q.str("text") ?? "", skill: q.str("skill"), from: q.str("from")) }
 
     private func publishQueue() {
         set("inbox", ["next-turn": queue.map { q -> J in
@@ -1625,7 +1767,9 @@ final class SessionHost {
     func updateQueue(_ itemId: String, _ action: J) {
         guard let i = queue.firstIndex(where: { $0.str("itemId") == itemId }) else { return }
         switch action.str("kind") {
-        case "remove": queue.remove(at: i)
+        case "remove":
+            let q = queue.remove(at: i)
+            if let to = q.str("from") { backend.teamReply(self, to: to, ["kind": "interrupted"]) }
         case "edit":
             let t = action.objs("content").compactMap { $0.str("text") }.joined(separator: "\n")
             queue[i]["text"] = t
@@ -1655,6 +1799,8 @@ final class SessionHost {
 
     private func turnEnded(_ reason: J) {
         approvals = nil
+        allowedTasks = []
+        remoteAllowed = false
         clearQuestion()
         backend.dropAsks(agent: id)
         updatedAt = nowMs()
@@ -1662,6 +1808,10 @@ final class SessionHost {
         set("sessionStats", ["turns": turns, "toolCalls": translator.toolCalls] as J)
         if pendingModel { applyModel() }
         offered = false
+        if let back = teamFrom {
+            teamFrom = nil
+            answerTeam(back, reason)
+        }
         if let v = afterTurn { afterTurn = nil; applySandbox(v); notice("The sandbox is back to \(Sandbox.title(v)).", error: false) }
         var next: J?
         if planMode && reason.str("kind") == "completed" && !translator.lastReply.isEmpty {
@@ -1671,6 +1821,15 @@ final class SessionHost {
         } else if !queue.isEmpty, reason.str("kind") == "completed" {
             next = queue.removeFirst()
             publishQueue()
+        } else if queue.contains(where: { $0["team"] as? Bool == true && $0.str("from") != nil }) {
+            // Others wait for these also when this turn failed or was stopped. Not from inside the engine's own event.
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, !self.running, !self.starting, !self.waitingForUser,
+                      let i = self.queue.firstIndex(where: { $0["team"] as? Bool == true && $0.str("from") != nil }) else { return }
+                let q = self.queue.remove(at: i)
+                self.publishQueue()
+                self.run(queued: q)
+            }
         }
         // What waited for the turn's end (a preset, a plugin) is in place before the next message.
         guard reloadPending else { if let q = next { run(queued: q) } else { scheduleIdleStop() }; return }
@@ -1741,11 +1900,12 @@ final class SessionHost {
         if let a = reason.obj("Approval") {
             let tools = a.objs("tools")
             approvals = (turn, tools.compactMap { $0.str("id") }, [:])
+            Team.changed()
             // What the approval and sandbox settle by themselves is answered here; the rest waits for you.
             var asked: [(String, J)] = []
             for t in tools {
                 let tid = t.str("id") ?? ""
-                if SessionHost.fileTools.contains(t.str("name") ?? "") || t.str("name") == "Agent" { fileCalls.insert(tid) }
+                if SessionHost.fileTools.contains(t.str("name") ?? "") || t.str("name") == "Agent" || t.str("name") == SessionHost.creationEdit { fileCalls.insert(tid) }
                 if let d = decide(t.str("name") ?? "", t.obj("args") ?? [:]) { approvals?.answers[tid] = d } else { asked.append((tid, t)) }
             }
             if asked.isEmpty, let last = tools.last?.str("id"), let d = approvals?.answers[last] {
@@ -1761,11 +1921,41 @@ final class SessionHost {
                    !Sandbox.allows(sandbox, path: path, root: cwd) {
                     why = "This writes outside the workspace: \(path)"
                 }
+                let args = t.obj("args") ?? [:]
+                var title: String?, task: String?
+                if raw == SessionHost.teamSend {
+                    why = "Hands \(args.str("to") ?? "a teammate") a task"
+                    if let me = bot, let (to, x) = beyond(args) {
+                        title = "Let \(me.name) give \(to.name) a task?"
+                        why = x.limit == .folder ? "\(to.name) works in \((x.folder as NSString).abbreviatingWithTildeInPath), where \(me.name) cannot change files."
+                            : "\(to.name) may change more files, or ask you less, than \(me.name)."
+                        task = SessionHost.taskKey(args.str("to") ?? "", args.str("message") ?? "")
+                    }
+                }
+                let remote = raw == "Bash" && bot != nil && access == Access.auto && !remoteAllowed && SessionHost.remote(args.str("command") ?? "")
+                if remote {
+                    title = "Let \(bot?.name ?? "this bot") sign in to another computer?"
+                    why = "This uses your SSH login. Until this turn ends, \(bot?.name ?? "it") can then run any command there."
+                }
+                if raw == "Bash", let b = bot, access == Access.auto, !remote {
+                    title = "Let \(b.name) run this command?"
+                    why = "It can reach past \((cwd as NSString).abbreviatingWithTildeInPath), or do what cannot be undone."
+                }
+                if raw == SessionHost.creationEdit { why = "Changes \((t.obj("args") ?? [:]).str("path") ?? "a board or deck")" }
                 if raw == "Agent", sandbox != Sandbox.full, !bounded(t.obj("args") ?? [:]) {
                     why = "This agent comes from your own files or the project's, and can write anywhere without asking."
                 }
-                _ = backend.ask("approval/request", agent: id, request: ["toolName": name, "reason": why, "callId": tid,
-                                                                        "sessionId": id]) { [weak self] v in
+                var request: J = ["toolName": name, "reason": why, "callId": tid, "sessionId": id]
+                if let t = title { request["title"] = t }
+                // What is handed on, whole: the conversation may not be loaded where the card shows.
+                if raw == SessionHost.teamSend { request["detail"] = Team.clip(args.str("message") ?? "") }
+                if raw == "Bash", bot != nil { request["detail"] = Team.clip(args.str("command") ?? "") }
+                if remote { request["turn"] = true }
+                _ = backend.ask("approval/request", agent: id, request: request) { [weak self] v in
+                    if (v as? String)?.hasPrefix("allowed") == true {
+                        if let t = task { self?.allowedTasks.insert(t) }
+                        if remote { self?.remoteAllowed = true }
+                    }
                     self?.answerApproval(turn, tid, v as? String ?? "rejected")
                 }
             }
@@ -1773,6 +1963,7 @@ final class SessionHost {
         } else if let q = reason.obj("Question") {
             let callId = q.str("tool_use_id") ?? ""
             question = (turn, callId)
+            Team.changed()
             let qs: [J] = q.objs("questions").enumerated().map { i, x in
                 ["id": "q\(i)", "header": x.str("header") ?? "", "question": x.str("question") ?? "", "multiSelect": x.bool("multi_select"),
                  "options": x.objs("options").map { ["label": $0.str("label") ?? "", "description": $0.str("description") ?? ""] as J }]
@@ -1781,7 +1972,23 @@ final class SessionHost {
         }
     }
 
+    /// The teammate a team_send is for, when that one can do more than this bot.
+    private func beyond(_ args: J) -> (Bot, (limit: Team.Limit, folder: String))? {
+        guard let to = Team.named(args.str("to") ?? ""), let x = backend.handoff(from: self, to: to), x.limit != .plan else { return nil }
+        return (to, x)
+    }
+    /// Tasks the user let this bot hand on past its own access, each once, in this turn.
+    private var allowedTasks: Set<String> = []
+    private static func taskKey(_ to: String, _ message: String) -> String { to + "\n" + message }
+    func takeAllowed(_ to: String, _ message: String) -> Bool { allowedTasks.remove(SessionHost.taskKey(to, message)) != nil }
+
+    /// The user let this bot use their SSH login, until its turn ends.
+    private var remoteAllowed = false
+
     static let fileTools: Set<String> = ["Write", "Edit"]
+    /// Mieru's own tool that changes a board or deck: asked about as the file tools are.
+    static let creationEdit = "mcp__mieru__creation_edit"
+    static let teamSend = "mcp__mieru__team_send"
     private var fileCalls: Set<String> = []
 
     /// An answer the settings give without asking: "allowed-once", "rejected", or nil to ask.
@@ -1794,16 +2001,32 @@ final class SessionHost {
             // Outside the workspace: Always Allow never waits, so it is refused; otherwise you decide.
             return access == Access.full ? "rejected" : nil
         }
+        if tool == SessionHost.creationEdit {
+            // The app refuses what the sandbox does not allow; asking first would promise otherwise.
+            if !Sandbox.allows(sandbox, path: args.str("path") ?? "", root: cwd) { return "rejected" }
+            return access == Access.ask ? nil : "allowed-once"
+        }
         if tool == "Agent", sandbox != Sandbox.full {
             if bounded(args) { return access == Access.ask ? nil : "allowed-once" }
             return sandbox == Sandbox.readOnly || access == Access.full ? "rejected" : nil
         }
         if tool == "Agent" { return access == Access.ask ? nil : "allowed-once" }
+        // A teammate that can do no more than this bot is no risk of its own; any other takes the
+        // user's word, whatever the approval is set to.
+        if tool == "mcp__mieru__team_list" { return "allowed-once" }
+        if tool == SessionHost.teamSend { return access == Access.ask || beyond(args) != nil ? nil : "allowed-once" }
         if SessionHost.searchTools.contains(tool) { return SessionHost.searchesHome(tool, args, cwd: cwd) ? "rejected" : "allowed-once" }
         if access == Access.full { return "allowed-once" }
         // Auto Mode in a sandbox: commands can only write where the sandbox lets them, so they
         // go ahead; ones that reach past the folder (push, publish, remote shells) or wipe it still ask.
-        if tool == "Bash", access == Access.auto, sandbox != Sandbox.full, !SessionHost.risky(args.str("command") ?? "") { return "allowed-once" }
+        if tool == "Bash", access == Access.auto {
+            let command = args.str("command") ?? "", risky = SessionHost.risky(command)
+            // A bot also asks before it uses the user's SSH login; and in Full Access, before it deletes, as Ante does.
+            if bot != nil || asksBash {
+                return risky || !remoteAllowed && SessionHost.remote(command) || sandbox == Sandbox.full && SessionHost.deletes(command) ? nil : "allowed-once"
+            }
+            if sandbox != Sandbox.full, !risky { return "allowed-once" }
+        }
         return nil
     }
 
@@ -1826,6 +2049,7 @@ final class SessionHost {
     You have no Write or Edit tool: make and change files with Bash (a quoted heredoc, or a short python3 script). \
     Commands can write only inside the working folder and temporary folders; when one fails with \
     'Operation not permitted', do not look for a way around it, say so in your report.
+    Use ssh or sudo, push or publish anything, or use a login, key or password you come across, only when the task says the user allowed it.
     Never put a window on the user's screen: no `open`, and no script of your own that shows one to take a picture.
     Do the whole task, check the result, and end with a short report: what you did, the absolute paths of the \
     files you made or changed, and anything left undone.
@@ -1860,11 +2084,41 @@ final class SessionHost {
         return dir == "/" || dir == home + "/Library" || (home + "/").hasPrefix(dir + "/")
     }
 
+    /// A command that signs in to another computer.
+    /// ponytail: by name, so a script that does it itself is not seen; a helper agent's commands never are.
+    static func remote(_ command: String) -> Bool {
+        let c = bare(command), at = #"(^|[;&|(/`'"\s])"#
+        return c.range(of: at + #"(ssh|scp|sftp)\s"#, options: .regularExpression) != nil
+            || c.split { ";&|".contains($0) }.contains { s in
+                s.range(of: at + #"rsync\s"#, options: .regularExpression).map { s[$0.upperBound...].range(of: #"[\w.-]:"#, options: .regularExpression) != nil } ?? false }
+    }
+    static func deletes(_ command: String) -> Bool { bare(command).range(of: #"(^|[;&|(/`'"\s])rm\s"#, options: .regularExpression) != nil }
+    /// The command without the text it only writes to a file (a quoted heredoc of cat or tee): words
+    /// in a document are not commands. All of it when something in the command could run that text.
+    static func bare(_ command: String) -> String {
+        guard command.contains("<<") else { return command }
+        var kept: [Substring] = [], end: String?
+        for l in command.split(separator: "\n", omittingEmptySubsequences: false) {
+            if let e = end { if l.trimmingCharacters(in: .whitespaces) == e { end = nil }; continue }
+            kept.append(l)
+            guard !l.contains("|"), l.range(of: #"\b(cat|tee)\b"#, options: .regularExpression) != nil,
+                  let r = l.range(of: #"<<-?[ \t]*(['"])\w+\1"#, options: .regularExpression) else { continue }
+            end = String(l[r].drop { "<- \t".contains($0) }.dropFirst().dropLast())
+        }
+        let rest = kept.joined(separator: "\n")
+        let runs = #"(^|[;&|(\s/])((ba|z|da)?sh|source|\.|osascript|python[\d.]*|node|perl|ruby|chmod)\s|(^|[;&|(\n])[ \t]*\.{0,2}/"#
+        return rest.range(of: runs, options: .regularExpression) == nil ? rest : command
+    }
+    /// ponytail: by name too: what a script of its own does is not seen.
     static func risky(_ command: String) -> Bool {
-        let pattern = #"(^|[;&|(\s])(sudo|su|ssh|scp|rsync|sftp|kubectl|terraform|launchctl|osascript|open|security|diskutil|shutdown|reboot)(\s|$)"#
-            + #"|git\s+(push|reset\s+--hard|clean\s+-|filter-branch|branch\s+-D)|rm\s+-[a-zA-Z]*[rR]|(npm|pnpm|yarn|cargo|gem|twine)\s+publish"#
-            + #"|gh\s+(pr\s+(create|merge)|release|repo\s+(create|delete))|docker\s+push|curl[^|]*\|\s*(ba|z)?sh|wget[^|]*\|\s*(ba|z)?sh"#
-        return command.range(of: pattern, options: .regularExpression) != nil
+        // Names that are also plain words count only where a command stands.
+        let pattern = #"(^|[;&|(/`'"\s])(sudo|kubectl|terraform|launchctl|osascript|diskutil)(\s|$)"#
+            + #"|(^|[;&|(`{\n]|\s-\w*c\s+['"]|\b(then|do|else|exec|env|nohup|time|xargs|command)\s|-exec\s|(^|\s)\w+=\S*\s)[ \t]*(\S*/)?(su|open|security|shutdown|reboot)(\s|$)"#
+            + #"|git(\s+-[Cc]\s+("[^"]*"|'[^']*'|\S+)|\s+--?\S+)*\s+(push|reset\s+--hard|clean\s+-|filter-branch|branch\s+-D)|rm\s+-[a-zA-Z]*[rR]|(npm|pnpm|yarn|cargo|gem|twine)\s+publish"#
+            + #"|gh\s+(pr\s+(create|merge)|release|repo\s+(create|delete))|docker\s+push"#
+        let c = bare(command)
+        return c.range(of: pattern, options: .regularExpression) != nil
+            || (c.contains("curl") || c.contains("wget")) && c.range(of: #"\|\s*(\S*/)?(ba|z|da)?sh(\s|$)"#, options: .regularExpression) != nil
     }
 
     private func answerApproval(_ turn: String, _ tool: String, _ outcome: String) {
@@ -1911,14 +2165,24 @@ final class SessionHost {
                 self.carryOutPlan()
             } else {
                 self.set("plan", ["active": true] as J)
+                self.planRefused()
             }
         }
+    }
+
+    /// The room gets the plan itself: nothing more comes.
+    private func planRefused() {
+        guard let to = planFor else { return }
+        planFor = nil
+        backend.roomReply(self, to, ["kind": "completed"], files: owed.removeValue(forKey: to)?.files ?? [])
     }
 
     private func carryOutPlan() {
         // Plan mode also answers plain questions: those must not be "carried out".
         // The second line is for the agent only; the transcript shows the first.
-        setPlanMode(false) { self.run("Carry out the plan.\n" + UserText.context + " The plan is approved and plan mode is off: you have Write, Edit, Bash and your other tools again, so do the work yourself. Keep its steps as a TodoWrite list and update it as you go. If your last reply was not a plan, or it asked me something, do nothing and wait.") }
+        let to = planFor
+        planFor = nil
+        setPlanMode(false) { self.run("Carry out the plan.\n" + UserText.context + " The plan is approved and plan mode is off: you have Write, Edit, Bash and your other tools again, so do the work yourself. Keep its steps as a TodoWrite list and update it as you go. If your last reply was not a plan, or it asked me something, do nothing and wait.", from: to) }
     }
 
     /// Plan mode limits Ante to reading tools; switching restarts the process (not mid-turn).
@@ -1934,11 +2198,10 @@ final class SessionHost {
     // -- model, access, title -------------------------------------------------------------------
 
     func selectModel(provider: String, model m: String, effort: String?) {
-        model = (provider, m, effort)
-        pendingModel = true
-        backend.defaultModel = (provider, m, effort)
-        set("modelSelection", ["next": ["provider": provider, "model": m, "reasoningEffort": effort ?? NSNull()] as J] as J)
-        if engine != nil && ready && !running { applyModel() }
+        // In a bot's chat the choice is the bot's, for its next conversations too, and nobody else's.
+        if let b = bot { Team.update(b.id) { ($0.provider, $0.model, $0.effort) = (provider, m, effort) } }
+        else { backend.defaultModel = (provider, m, effort) }
+        useModel((provider, m, effort))
     }
 
     private func applyModel() {
@@ -1964,10 +2227,11 @@ final class SessionHost {
         backend.setOption(id, "approval", v)
         set("approval", ["currentValue": v] as J)
         if engine != nil && ready { send(["UpdateSession": ["permission_mode": anteMode] as J]) }
+        if bot != nil, asksBash != (v == Access.auto) { restartBetweenTurns() }
     }
 
     /// A new sandbox holds from the next command on, also in the middle of a turn; Ante restarts
-    /// between turns because its instructions name the sandbox.
+    /// between turns because Read Only also takes its file tools away.
     func setSandbox(_ v: String) {
         guard v != sandbox || afterTurn != nil else { return }
         afterTurn = nil
@@ -2021,12 +2285,13 @@ final class SessionHost {
 
     /// Ante asks before every Write and Edit (a rule in Mieru's own ANTE_HOME settings), so
     /// Mieru can hold file changes to the sandbox; it answers by itself where the sandbox allows.
-    /// And before a search, to refuse one through the whole home folder, and before a subagent.
+    /// And before a search, to refuse one through the whole home folder, before a subagent, and
+    /// before a bot hands a task on, which you allow when the other can do more (beyond).
     static func ensureFileRules() {
         ensureHelper()
         let s = AnteSettings.read()
         let ask = (s.obj("permissions")?["ask"] as? [String]) ?? []
-        let ours = fileTools.union(searchTools).union(["Agent"]).sorted()
+        let ours = fileTools.union(searchTools).union(["Agent", creationEdit, teamSend]).sorted()
         guard !ours.allSatisfy(ask.contains) else { return }
         AnteSettings.update { s in
             var p = s.obj("permissions") ?? [:]
@@ -2036,6 +2301,23 @@ final class SessionHost {
             s["permissions"] = p
         }
     }
+
+    /// Left to itself, Ante's auto mode asks about `rm` and nothing else. A bot works unwatched, so
+    /// its engine asks about every command, and Mieru answers unless you should (decide). For that it
+    /// gets a copy of the user's settings with one rule more, made anew at each start. False when
+    /// that failed.
+    private static func bashRule() -> Bool {
+        let path = AnteEngine.home() + "/\(botProfile).settings.json"
+        var s = AnteSettings.read(), p = s.obj("permissions") ?? [:]
+        p["ask"] = ((p["ask"] as? [String]) ?? []) + ["Bash"]
+        s["permissions"] = p
+        JSONFile.write(path, s)
+        return ((JSONFile.read(path) as? J)?.obj("permissions")?["ask"] as? [String])?.contains("Bash") == true
+    }
+    private static let botProfile = "mieru-bot"
+    /// The running engine was started with that rule. In Ask it is left out: Ante then asks about
+    /// all but commands that only read.
+    private var asksBash = false
 
     func rename(_ t: String) {
         title = t
@@ -2113,6 +2395,7 @@ final class SessionHost {
     }
 
     private func reloadAfterRewind() {
+        tellAgain()
         records = []
         seq = 0
         outline = []

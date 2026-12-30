@@ -28,7 +28,7 @@ final class PDFDocView: DocView, NSOutlineViewDataSource, NSOutlineViewDelegate,
     private let outline = NSOutlineView()
     private let outlineScroll = NSScrollView()
     private let side = NSView()
-    private let sideKind = NSSegmentedControl(labels: ["Pages", "Outline"], trackingMode: .selectOne, target: nil, action: nil)
+    private let sideKind = PillSwitch([("Pages", nil), ("Outline", nil)], label: "Pages or outline")
     private let pageField = NSTextField(string: "1")
     private let pageCount = makeLabel("", size: 12, color: Theme.inkSoft)
     private let status = makeLabel("", size: 11.5, color: Theme.inkSoft)
@@ -189,10 +189,7 @@ final class PDFDocView: DocView, NSOutlineViewDataSource, NSOutlineViewDelegate,
         outlineScroll.drawsBackground = false
         outlineScroll.hasVerticalScroller = true
         outlineScroll.isHidden = true
-        sideKind.selectedSegment = 0
-        sideKind.controlSize = .small
-        sideKind.target = self
-        sideKind.action = #selector(sideChanged)
+        sideKind.onPick = { [weak self] _ in self?.sideChanged() }
         for v in [sideKind, thumbs, outlineScroll] { v.translatesAutoresizingMaskIntoConstraints = false; side.addSubview(v) }
         var l = [side.widthAnchor.constraint(equalToConstant: 132), sideKind.topAnchor.constraint(equalTo: side.topAnchor, constant: 6), sideKind.centerXAnchor.constraint(equalTo: side.centerXAnchor)]
         for v in [thumbs, outlineScroll] { l += [v.topAnchor.constraint(equalTo: sideKind.bottomAnchor, constant: 6), v.leadingAnchor.constraint(equalTo: side.leadingAnchor), v.trailingAnchor.constraint(equalTo: side.trailingAnchor), v.bottomAnchor.constraint(equalTo: side.bottomAnchor)] }
@@ -282,7 +279,7 @@ final class PDFDocView: DocView, NSOutlineViewDataSource, NSOutlineViewDelegate,
     @objc private func pageChanged() { refresh() }
     @objc private func scaleChanged() { pdf.placeFrame() }
     private func toggleSide() { side.isHidden.toggle(); if !side.isHidden { thumbs.pdfView = pdf; order = pages } }
-    @objc private func sideChanged() { let o = sideKind.selectedSegment == 1; outlineScroll.isHidden = !o; thumbs.isHidden = o; if o, doc?.outlineRoot == nil { say("This PDF has no outline.") } }
+    private func sideChanged() { let o = sideKind.selectedSegment == 1; outlineScroll.isHidden = !o; thumbs.isHidden = o; if o, doc?.outlineRoot == nil { say("This PDF has no outline.") } }
 
     func outlineView(_ v: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int { ((item as? PDFOutline) ?? doc?.outlineRoot)?.numberOfChildren ?? 0 }
     func outlineView(_ v: NSOutlineView, child i: Int, ofItem item: Any?) -> Any { ((item as? PDFOutline) ?? doc?.outlineRoot)?.child(at: i) ?? PDFOutline() }

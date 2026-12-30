@@ -1,4 +1,5 @@
-// Automation tasks: prompts Mieru sends a session later, once or on a schedule.
+// Automation tasks: prompts Mieru sends a session, or one of the Mieru Teammates, later, once or on
+// a schedule. A bot's task names the bot, so it goes on in whichever conversation the bot has then.
 // They live in mieruDataDir()/schedules.json. The agent makes them through the Mieru MCP
 // server (Mieru --mcp-server, started by Ante for each session); the Automation window
 // edits, pauses and deletes them; the backend runs them while Mieru is open.
@@ -22,6 +23,8 @@ enum ScheduleStore {
         return list
     }
 
+    /// Every task's last runs, newest first, by the task's id.
+    static func history(_ data: String) -> [String: [J]] { JSONFile.read(historyPath(data)) as? [String: [J]] ?? [:] }
     static func read(_ data: String) -> [J] { (JSONFile.read(path(data)) as? [J]) ?? [] }
 
     private static let iso: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.timeZone = .current; f.formatOptions = [.withInternetDateTime]; return f }()
@@ -64,10 +67,14 @@ enum ScheduleStore {
         }
     }
 
+    /// The bot a task is for, or nil when it is for a session.
+    static func owner(_ e: J) -> String? { e.str("bot") ?? Team.bot(session: e.str("sessionId") ?? "")?.id }
+
     /// A new task from the agent's or the window's fields.
-    static func make(session: String, title: String, prompt: String, kind: String, at: String?, minutes: Double?, time: String?, weekdays: [Int]?) -> (J?, String?) {
+    static func make(session: String, bot: String? = nil, title: String, prompt: String, kind: String, at: String?, minutes: Double?, time: String?, weekdays: [Int]?) -> (J?, String?) {
         var e: J = ["id": "sch_" + ULID.make(), "sessionId": session, "title": title.isEmpty ? String(prompt.prefix(60)) : title,
                     "prompt": prompt, "status": "active", "createdAt": format(Date()), "timeZone": TimeZone.current.identifier]
+        if let b = bot { e["bot"] = b }
         switch kind {
         case "once", "at":
             guard let d = parse(at) else { return (nil, "Give `at` as a date and time, e.g. 2026-12-20T09:00.") }
@@ -94,10 +101,17 @@ final class Schedules {
     private unowned let backend: Backend
     private var timer: Timer?
     private var entries: [J] = []
+    func of(_ bot: String) -> [J] { entries.filter { ScheduleStore.owner($0) == bot } }
+    /// A deleted bot's tasks go with it.
+    func forget(bot: String) {
+        ScheduleStore.update(backend.data) { $0.removeAll { ScheduleStore.owner($0) == bot } }
+        reload()
+    }
 
     init(backend: Backend) {
         self.backend = backend
         entries = ScheduleStore.read(backend.data)
+        Hooks.serve(backend)
         timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.tick() }
     }
 
@@ -106,7 +120,8 @@ final class Schedules {
         backend.emit("schedule/changed", [])
     }
 
-    private func tick() {
+    func tick() {
+        Hooks.serve(backend)
         let fresh = ScheduleStore.read(backend.data)
         if jsonText(fresh) != jsonText(entries) { entries = fresh; backend.emit("schedule/changed", []) }
         let now = Date()
@@ -120,18 +135,53 @@ final class Schedules {
                 else { list[i]["status"] = "inactive"; list[i]["scheduledAt"] = "" }
             }
         }
-        guard !due.isEmpty else { return }
-        var history = JSONFile.read(ScheduleStore.historyPath(backend.data)) as? [String: [J]] ?? [:]
-        for e in due {
-            let id = e.str("id") ?? ""
-            history[id, default: []].insert(["deliveredAt": ScheduleStore.format(now), "prompt": e.str("prompt") ?? ""], at: 0)
-            history[id] = Array(history[id]!.prefix(50))
-            if let h = backend.host(e.str("sessionId") ?? "") {
-                h.prompt([["type": "text", "text": "[Scheduled task: \(e.str("title") ?? "")]\n" + (e.str("prompt") ?? "")]]) { _ in }
+        for e in due { run(e) { _ in } }
+    }
+
+    /// Sends a task now and writes down how that went. `done` is told why it did not go, or nil.
+    private func run(_ e: J, _ done: @escaping (String?) -> Void) {
+        let id = e.str("id") ?? "", at = ScheduleStore.format(Date())
+        deliver(e) { [weak self] why in
+            guard let self = self else { return }
+            var last: J = ["deliveredAt": at]
+            if let w = why { last["error"] = w }
+            ScheduleStore.update(self.backend.data) { list in
+                if let i = list.firstIndex(where: { $0.str("id") == id }) { list[i]["lastDelivery"] = last }
+            }
+            var history = ScheduleStore.history(self.backend.data)
+            last["prompt"] = e.str("prompt") ?? ""
+            history[id] = Array(([last] + (history[id] ?? [])).prefix(50))
+            JSONFile.write(ScheduleStore.historyPath(self.backend.data), history)
+            self.reload()
+            done(why)
+        }
+    }
+
+    private func deliver(_ e: J, _ done: @escaping (String?) -> Void) {
+        let text = "[Scheduled task: \(e.str("title") ?? "")]\n" + (e.str("prompt") ?? "")
+        // One that waits is enough: a bot held up all night must not come back to a pile of the same.
+        let waiting = "The run before it has not been taken up yet."
+        func send(_ h: SessionHost) {
+            if h.isQueued(text) { return done(waiting) }
+            h.prompt([["type": "text", "text": text]], from: ScheduleStore.owner(e).flatMap(Team.bot(id:)).flatMap(Hooks.key)) { _ in done(nil) }
+        }
+        guard let id = ScheduleStore.owner(e) else {
+            guard let h = backend.host(e.str("sessionId") ?? "") else { return done("Its session was deleted.") }
+            return send(h)
+        }
+        guard let b = Team.bot(id: id) else { return done("Its bot was deleted.") }
+        if id == Team.secretaryId {
+            guard Team.secretary != nil else { return done("\(b.name) is turned off.") }
+            if let r = Rooms.room(id), r.messages.contains(where: { m in m.text == text && r.tasks.contains { $0.message == m.id } }) { return done(waiting) }
+            return done(backend.post(id, text: text, auto: e.str("prompt") ?? ""))
+        }
+        Team.sent = 0       // as when the user writes: each run may hand on so many tasks, and no more
+        backend.botHost(b) { r in
+            switch r {
+            case .success(let h): send(h)
+            case .failure(let x): done(x.message)
             }
         }
-        JSONFile.write(ScheduleStore.historyPath(backend.data), history)
-        reload()
     }
 
     func call(_ method: String, _ req: J, _ done: @escaping (Result<Any, APIError>) -> Void) {
@@ -141,8 +191,7 @@ final class Schedules {
             entries = ScheduleStore.read(data)
             done(.success(entries))
         case "schedule/history":
-            let h = JSONFile.read(ScheduleStore.historyPath(data)) as? [String: [J]] ?? [:]
-            done(.success(["records": Array((h[req.str("id") ?? ""] ?? []).prefix(req.int("limit") ?? 20))] as J))
+            done(.success(["records": Array((ScheduleStore.history(data)[req.str("id") ?? ""] ?? []).prefix(req.int("limit") ?? 20))] as J))
         case "schedule/update":
             ScheduleStore.update(data) { list in
                 guard let i = list.firstIndex(where: { $0.str("id") == req.str("id") }) else { return }
@@ -151,12 +200,16 @@ final class Schedules {
             }
             reload()
             done(.success(["updated": true] as J))
+        case "schedule/run":
+            guard let e = ScheduleStore.read(data).first(where: { $0.str("id") == req.str("id") }) else { return done(.failure(APIError(code: "not-found", message: "This task was deleted."))) }
+            run(e) { why in done(why.map { .failure(APIError(code: "schedule", message: $0)) } ?? .success([:] as J)) }
         case "schedule/delete":
             ScheduleStore.update(data) { $0.removeAll { $0.str("id") == req.str("id") } }
             reload()
             done(.success([:] as J))
         case "schedule/create":
-            let (e, err) = ScheduleStore.make(session: req.str("sessionId") ?? "", title: req.str("title") ?? "", prompt: req.str("prompt") ?? "",
+            if let b = req.str("bot"), Team.bot(id: b) == nil { return done(.failure(APIError(code: "not-found", message: "This bot was deleted."))) }
+            let (e, err) = ScheduleStore.make(session: req.str("sessionId") ?? "", bot: req.str("bot"), title: req.str("title") ?? "", prompt: req.str("prompt") ?? "",
                                               kind: req.str("kind") ?? "", at: req.str("at"), minutes: req.num("minutes"), time: req.str("time"),
                                               weekdays: req["weekdays"] as? [Int])
             guard let entry = e else { done(.failure(APIError(code: "bad-request", message: err ?? "The task is incomplete."))); return }
@@ -179,8 +232,7 @@ enum MieruMCP {
          "description": "Show files you created or changed to the user as cards they can open, preview or download. Call it at the end of a turn for deliverables such as documents, PDFs, images, spreadsheets, slides or archives. Use absolute paths.",
          "inputSchema": ["type": "object", "required": ["files"], "properties": [
             "files": ["type": "array", "items": ["type": "object", "required": ["path"], "properties": [
-                "path": ["type": "string", "description": "Absolute path of the file"],
-                "description": ["type": "string", "description": "One short line on what the file is"]] as J] as J] as J] as J] as J],
+                "path": ["type": "string", "description": "Absolute path of the file"]] as J] as J] as J] as J] as J],
         ["name": "schedule_create",
          "description": "Schedule a prompt that Mieru sends to this session later: once, every N minutes, daily or weekly. It runs while Mieru is open. Times are in the user's local time zone.",
          "inputSchema": ["type": "object", "required": ["prompt", "kind"], "properties": [
@@ -200,6 +252,8 @@ enum MieruMCP {
     static func run(session: String) -> Int32 {
         let data = mieruDataDir()
         let out = FileHandle.standardOutput
+        let bot = ProcessInfo.processInfo.environment["MIERU_BOT"]
+        func mine(_ e: J) -> Bool { e.str("bot").map { $0 == bot } ?? (e.str("sessionId") == session) }
         func reply(_ id: Any, _ result: Any) {
             guard let d = try? JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": id, "result": result]) else { return }
             out.write(d + Data([0x0A]))
@@ -214,7 +268,8 @@ enum MieruMCP {
                 reply(id, ["protocolVersion": p.str("protocolVersion") ?? "2025-06-18", "capabilities": ["tools": [:] as J] as J,
                            "serverInfo": ["name": "mieru", "version": kAppVersion] as J])
             case "ping": reply(id, [:] as J)
-            case "tools/list": reply(id, ["tools": tools])
+            case "tools/list":
+                reply(id, ["tools": tools + (bot == nil ? [] : Team.tools)])
             case "tools/call":
                 let a = p.obj("arguments") ?? [:]
                 switch p.str("name") {
@@ -225,24 +280,29 @@ enum MieruMCP {
                     else if !missing.isEmpty { reply(id, text("Not found: " + missing.joined(separator: ", ") + ". Use absolute paths.", error: true)) }
                     else { reply(id, text("Shown to the user: \(files.count) file(s).")) }
                 case "schedule_create":
-                    let (e, err) = ScheduleStore.make(session: session, title: a.str("title") ?? "", prompt: a.str("prompt") ?? "", kind: a.str("kind") ?? "",
+                    let (e, err) = ScheduleStore.make(session: session, bot: bot, title: a.str("title") ?? "", prompt: a.str("prompt") ?? "", kind: a.str("kind") ?? "",
                                                       at: a.str("at"), minutes: a.num("minutes"), time: a.str("time"), weekdays: a["weekdays"] as? [Int])
                     if let e = e {
                         ScheduleStore.update(data) { $0.append(e) }
                         reply(id, text("Scheduled \"\(e.str("title") ?? "")\" (id \(e.str("id") ?? "")), next run \(e.str("scheduledAt") ?? ""). It shows in Mieru's Automation Tasks window."))
                     } else { reply(id, text(err ?? "The task is incomplete.", error: true)) }
                 case "schedule_list":
-                    let list = ScheduleStore.read(data).filter { $0.str("sessionId") == session }
+                    let list = ScheduleStore.read(data).filter(mine)
                     reply(id, text(list.isEmpty ? "No scheduled tasks." : list.map { "\($0.str("id") ?? "")  \($0.str("title") ?? "")  next: \($0.str("scheduledAt") ?? "—")  \($0.str("status") ?? "")" }.joined(separator: "\n")))
                 case "schedule_delete":
                     var found = false
                     ScheduleStore.update(data) { list in
                         let n = list.count
-                        list.removeAll { $0.str("id") == a.str("id") && $0.str("sessionId") == session }
+                        list.removeAll { $0.str("id") == a.str("id") && mine($0) }
                         found = list.count < n
                     }
                     reply(id, text(found ? "Deleted." : "No task with that id in this session.", error: !found))
-                case let n? where n.hasPrefix("browser_") || n == "deck_preview":
+                case "creation_guide":
+                    switch Kit.run(["creation-guide", a.str("type") ?? ""]) {
+                    case .success(let d): reply(id, text(String(decoding: d, as: UTF8.self)))
+                    case .failure(let f): reply(id, text(f.message, error: true))
+                    }
+                case let n? where n.hasPrefix("browser_") || n == "deck_preview" || n.hasPrefix("creation_") || n.hasPrefix("team_"):
                     let (t, bad) = BrowserAgentSocket.call(n, a, session: session)
                     reply(id, text(t, error: bad))
                 default:

@@ -23,7 +23,7 @@ struct DocComment {
 enum Documents {
     static func isDocument(_ path: String) -> Bool {
         let ext = (path as NSString).pathExtension.lowercased()
-        return ext == "pdf" || LocalViewer.word.contains(ext) || LocalViewer.sheets.contains(ext) || LocalViewer.media.contains(ext) || Deck.isDeck(path)
+        return ext == "pdf" || LocalViewer.word.contains(ext) || LocalViewer.sheets.contains(ext) || LocalViewer.media.contains(ext) || Deck.isDeck(path) || Creation.isBoard(path)
     }
     static let types = ["pdf", "docx", "doc", "rtf", "odt", "pptx", "json"] + LocalViewer.sheets.sorted() + LocalViewer.media.sorted()
 
@@ -32,7 +32,56 @@ enum Documents {
         if ext == "pdf" { return "doc.richtext" }
         if LocalViewer.sheets.contains(ext) { return "tablecells" }
         if LocalViewer.media.contains(ext) { return LocalViewer.audio.contains(ext) ? "waveform" : "film" }
-        return Deck.isDeck(path) ? "play.rectangle" : "doc.text"
+        if Creation.isBoard(path) { return "rectangle.3.group" }
+        if Deck.isDeck(path) { return "play.rectangle" }
+        switch kind(path) {
+        case "Image": return "photo"
+        case "Web page": return "globe"
+        case "Archive": return "archivebox"
+        case "File": return "doc"
+        default: return "doc.text"
+        }
+    }
+
+    /// What a file is, in the word a person would use for it.
+    static func kind(_ path: String) -> String {
+        let ext = (path as NSString).pathExtension.lowercased()
+        if Creation.isBoard(path) { return "Whiteboard" }
+        if Deck.isDeck(path) { return "Slides" }
+        if ext == "pdf" { return "PDF" }
+        if LocalViewer.word.contains(ext) { return "Document" }
+        if LocalViewer.sheets.contains(ext) { return "Spreadsheet" }
+        if LocalViewer.media.contains(ext) { return LocalViewer.audio.contains(ext) ? "Audio" : "Video" }
+        if Creation.pictureTypes.contains(ext) { return "Image" }
+        if LocalViewer.markdown.contains(ext) || ext == "txt" { return "Text" }
+        if LocalViewer.html.contains(ext) { return "Web page" }
+        return ["zip", "tar", "gz", "tgz", "7z", "rar", "dmg"].contains(ext) ? "Archive" : "File"
+    }
+
+    static func tint(_ path: String) -> NSColor {
+        switch kind(path) {
+        case "Whiteboard": return .systemPink
+        case "Slides": return .systemOrange
+        case "Document", "Text": return .systemBlue
+        case "Spreadsheet": return .systemGreen
+        case "PDF": return .systemRed
+        case "Image", "Video", "Audio", "Web page": return .systemPurple
+        default: return .systemGray
+        }
+    }
+
+    /// The name without the machinery: no ".board.json", and no extension the kind already says.
+    static func stem(_ path: String) -> String {
+        let name = (path as NSString).lastPathComponent
+        if Creation.isBoard(path) { return Creation.name(URL(fileURLWithPath: path)) }
+        if Deck.isDeck(path) { return Deck.name(URL(fileURLWithPath: path)) }
+        return kind(path) == "File" ? name : (name as NSString).deletingPathExtension
+    }
+
+    /// The title a board or a deck gives itself, else `stem`.
+    static func title(_ path: String) -> String {
+        if Creation.editable(path), let t = Creation.read(URL(fileURLWithPath: path))?.str("title"), !t.isEmpty { return t }
+        return stem(path)
     }
 
     static func view(_ file: URL) -> DocView { file.pathExtension.lowercased() == "pdf" ? PDFDocView(file) : WebDoc(file) }
@@ -56,6 +105,7 @@ enum Documents {
             guard let doc = PDFDocument(url: file) else { return .failure("This PDF is damaged or empty and could not be opened.") }
             return PDFText.read(doc, name: name, from: page)
         }
+        if Creation.isBoard(file.path) { return Creation.run("read", file).map { "Whiteboard: \(name). Change it with mcp__mieru__creation_edit.\n" + $0 }.mapError { BrowserRefusal(stringLiteral: $0.message) } }
         if Deck.isDeck(file.path) { return Deck.read(file).map { Deck.text($0, name: name, from: page) }.mapError { BrowserRefusal(stringLiteral: $0.message) } }
         if LocalViewer.media.contains(ext) { return .success("\(name) plays in a tab of its own, which the user sees. It holds no text; browser_screenshot shows what is on screen now.") }
         let lines: [String]
@@ -179,7 +229,8 @@ class DocView: NSView {
         // Slides follow their file by themselves (DeckBridge).
         guard !url.path.lowercased().hasSuffix(".deck.json"), let was = seen, let d = Documents.modified(url), d != was else { return }
         seen = d
-        if dirty { theirs = true; banner.isHidden = false } else { reload() }
+        if Creation.isBoard(url.path), let board = self as? WebDoc, board.loaded { board.boardReload() }
+        else if dirty { theirs = true; banner.isHidden = false } else { reload() }
     }
     /// Asked before writing over the file: true when someone else wrote it and the person has
     /// not been told. A tab that is not on screen does not look, so this looks itself. Once per
@@ -211,6 +262,9 @@ final class WebDoc: DocView, WKScriptMessageHandler, WKNavigationDelegate, WKUID
     private var waiting: [(Bool) -> Void] = []
     private var scroll = 0.0
     private var renderer: DeckRenderer?
+    /// The pictures the whiteboard's page already holds (creation.swift).
+    var shown = Set<String>()
+    private var isBoard: Bool { Creation.isBoard(url.path) }
     private var isWord: Bool { LocalViewer.word.contains(url.pathExtension.lowercased()) }
     private var isSheet: Bool { LocalViewer.sheets.contains(url.pathExtension.lowercased()) }
     /// The sheet, cells and scrolling to go back to after a reload.
@@ -219,6 +273,7 @@ final class WebDoc: DocView, WKScriptMessageHandler, WKNavigationDelegate, WKUID
     override func reload() {
         loads += 1
         loaded = false
+        shown = []
         let n = loads, file = url
         seen = Documents.modified(file)
         if web == nil { show([centered(makeLabel("Opening \(file.lastPathComponent)…", size: 12, color: Theme.inkSoft))]) }
@@ -296,12 +351,13 @@ final class WebDoc: DocView, WKScriptMessageHandler, WKNavigationDelegate, WKUID
     }
     /// Slides save a moment after a change: that moment is now. The closure keeps the page until it has.
     override func closing() {
-        guard Deck.isDeck(url.path), let w = web else { return }
+        guard Deck.isDeck(url.path) || Creation.isBoard(url.path), let w = web else { return }
         w.evaluateJavaScript("mieruFlush()") { _, _ in DispatchQueue.main.asyncAfter(deadline: .now() + 1) { _ = w } }
     }
     /// Slides, full screen: now, or once the page is there.
     func present() { if loaded { run("present()") } else { presents = true } }
-    private var presents = false, loaded = false
+    private var presents = false
+    private(set) var loaded = false
     func run(_ js: String) { web?.evaluateJavaScript(js) }
     // For the document test (testkit.swift).
     func ask(_ js: String, _ done: @escaping (Any?) -> Void) { if let w = web { w.evaluateJavaScript(js) { r, _ in done(r) } } else { done(nil) } }
@@ -344,7 +400,7 @@ final class WebDoc: DocView, WKScriptMessageHandler, WKNavigationDelegate, WKUID
 
     func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let text = message.body as? String, let m = parseJSON(text) as? J, LocalViewer.file(message, m.str("path")) == url else { return }
-        if isSheet { sheet(m, text) } else { word(m) }
+        if isBoard { if let w = message.webView { board(m, w) } } else if isSheet { sheet(m, text) } else { word(m) }
     }
 
     private func say(_ t: String) { run("mieruSay(\(jsonString(t)))") }

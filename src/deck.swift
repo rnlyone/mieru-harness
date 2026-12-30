@@ -127,6 +127,7 @@ final class DeckBridge: NSObject, WKScriptMessageHandler {
             pages.append(p)
             watch()
         case "change": save(m.str("json") ?? "", to: file, web)
+        case "history": Creation.versions(file, in: web, at: NSPoint(x: m.num("x") ?? 0, y: (m.num("y") ?? 0) + 4)) { [weak self, weak web] failed in if let f = failed { self?.say(web, f) } }
         case "comment":
             save(m.str("json") ?? "", to: file, web)
             guard let k = m.obj("comment") else { return }
@@ -181,7 +182,10 @@ final class DeckBridge: NSObject, WKScriptMessageHandler {
         guard file.pathExtension.lowercased() == "json", !json.isEmpty else { return }
         disk.async { [weak self] in
             let failed: String?
-            do { try json.write(to: file, atomically: true, encoding: .utf8); failed = nil } catch { failed = error.localizedDescription }
+            // Through mieru-kit, which keeps the earlier version; written directly if it will not,
+            // because what the user typed must not be lost for the history's sake.
+            if Kit.path != nil, case .success = Creation.run("save", file, [Creation.history], input: json) { failed = nil }
+            else { do { try json.write(to: file, atomically: true, encoding: .utf8); failed = nil } catch { failed = error.localizedDescription } }
             let date = self?.modified(file)
             DispatchQueue.main.async {
                 self?.pages.first { $0.web === web }?.seen = date

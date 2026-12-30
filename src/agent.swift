@@ -14,15 +14,28 @@ import WebKit
 // ---------------------------------------------------------------------------
 
 enum BrowserAgentSocket {
+    /// Where this app listens. Each running copy has its own: with one for all, a second copy
+    /// took the first one's away and left it without these tools once it quit.
     /// In the data folder, or in /tmp when that path is too long for a socket address
-    /// (104 bytes); the /tmp name carries a hash of the data folder, so a preview copy with
-    /// its own data never answers for the real app.
-    static var path: String {
-        let p = mieruDataDir() + "/browser.sock"
+    /// (104 bytes); the /tmp name carries a hash of the data folder.
+    static let own: String = {
+        let p = mieruDataDir() + "/browser-\(getpid()).sock"
         if p.utf8.count < 100 { return p }
         var h: UInt64 = 5381
         for b in mieruDataDir().utf8 { h = (h &* 33) ^ UInt64(b) }
-        return "/tmp/mieru-\(getuid())-\(String(h, radix: 36)).sock"
+        return "/tmp/mieru-\(getuid())-\(String(h, radix: 36))-\(getpid()).sock"
+    }()
+    /// The app that started this MCP server, named in the environment Ante passes on
+    /// (up to 1.5.0 Preview 0.8 the app does not say, and listens at browser.sock).
+    private static var path: String { ProcessInfo.processInfo.environment["MIERU_SOCK"] ?? mieruDataDir() + "/browser.sock" }
+
+    /// Sockets whose app is gone: `<name>-<pid>.sock`.
+    private static func sweep() {
+        let dir = (own as NSString).deletingLastPathComponent, me = (own as NSString).lastPathComponent
+        let head = String(me.dropLast("\(getpid()).sock".count))
+        for f in (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? [] where f.hasPrefix(head) && f.hasSuffix(".sock") {
+            if let pid = Int32(f.dropFirst(head.count).dropLast(5)), pid > 0, kill(pid, 0) != 0, errno == ESRCH { unlink(dir + "/" + f) }
+        }
     }
 
     private static func address(_ path: String) -> sockaddr_un? {
@@ -64,7 +77,8 @@ enum BrowserAgentSocket {
 
     /// Listens for the MCP server's requests; each is answered by `handle` on the main thread.
     static func serve(_ handle: @escaping (J, @escaping (J) -> Void) -> Void) {
-        let path = self.path
+        let path = own
+        sweep()
         unlink(path)
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0, var a = address(path) else { return }
@@ -134,12 +148,18 @@ enum BrowserAgentSocket {
         tool("browser_back", "Go back to the previous page in your tab."),
         tool("deck_preview", "Draw a deck's slides out of sight, exactly as Mieru shows them, and get a picture of each to look at. Use it to check every deck you make or change.",
              ["path": says(str, "Absolute path of the .deck.json"), "slides": ["type": "array", "items": int, "description": "Slide numbers from 1; the first 20 if left out"] as J], required: ["path"]),
+        tool("creation_guide", "How to write a Mieru whiteboard or slide deck. Read it once, before the first you make.",
+             ["type": ["type": "string", "enum": ["board", "slides"]]], required: ["type"]),
+        tool("creation_read", "A .board.json or .deck.json as a line per element, or the elements with the given ids in full. Much cheaper than reading the file.",
+             ["path": str, "ids": ["type": "array", "items": str] as J], required: ["path"]),
+        tool("creation_edit", "Change a .board.json or .deck.json by ops (see creation_guide) without writing it again. Answers with what overlaps or does not fit.",
+             ["path": str, "ops": ["type": "array", "items": ["type": "object"]] as J], required: ["path", "ops"]),
     ]
 
     /// MieruMCP's handler for the browser_* tools.
     static func call(_ name: String, _ args: J, session: String) -> (String, Bool) {
         guard let r = ask(["tool": name, "args": args, "session": session]) else {
-            return ("Mieru's window is not open, so its browser cannot be used right now.", true)
+            return ("Mieru's window did not answer, so this tool cannot be used right now. Do not look for another way (no Chrome, no script that draws the page or the slides): go on without it, and tell the user what you could not check.", true)
         }
         if let e = r.str("error") { return (e, true) }
         return (r.str("text") ?? "", false)
@@ -163,7 +183,15 @@ final class BrowserAgent {
 
     private func handle(_ req: J, _ done: @escaping (J) -> Void) {
         guard let w = window else { return done(["error": "Mieru's window is not open."]) }
+        // The id the tool server was given may be Ante's own: the window knows the session by ours.
+        var req = req
+        if let s = req.str("session"), let h = w.api?.backend.host(s) { req["session"] = h.id }
+        if req.str("tool")?.hasPrefix("team_") == true {
+            guard let backend = w.api?.backend else { return done(["error": "Mieru is not ready."]) }
+            return backend.teamCall(req, done)
+        }
         if req.str("tool") == "deck_preview" { return preview(req.obj("args") ?? [:], session: req.str("session") ?? "", w, done) }
+        if let t = req.str("tool"), t.hasPrefix("creation_") { return creation(t, req.obj("args") ?? [:], session: req.str("session") ?? "", w, done) }
         if Date() < stoppedUntil {
             return done(["error": "The user stopped you from using the browser. Ask them before you use it again."])
         }
@@ -233,6 +261,25 @@ final class BrowserAgent {
         case "browser_tabs": done(["text": b.agentTabs(pick: a.int("select"))])
         case "browser_back": b.agentBack { page(nil) }
         default: done(["error": "Unknown browser tool \(tool)."])
+        }
+    }
+
+    /// Reads or changes a board or deck. The app writes outside the shell's sandbox, so it holds
+    /// to the sandbox's rules itself: what Write may not touch, this does not either.
+    private func creation(_ tool: String, _ a: J, session: String, _ w: MainWindow, _ done: @escaping (J) -> Void) {
+        let root = w.folder(of: session)
+        guard let f = BrowserAgent.localFile(a.str("path") ?? "", root: root), Creation.editable(f.path) else { return done(["error": "Give the path of a .board.json or .deck.json file that exists."]) }
+        let edits = tool == "creation_edit"
+        if edits {
+            guard let h = w.api?.backend.host(session), Sandbox.allows(h.sandbox, path: f.path, root: h.cwd) else { return done(["error": "The sandbox does not let you change that file."]) }
+        } else {
+            guard BrowserAgent.mayShow(f, root: root) else { return done(["error": "That file is outside this session's folder."]) }
+        }
+        let ops = (a["ops"] as? String) ?? jsonText(a["ops"])
+        let ids = (a["ids"] as? [Any])?.map { "\($0)" }.joined(separator: ",") ?? ""
+        Creation.queue.async {
+            let r = edits ? Creation.run("edit", f, [Creation.history], input: ops) : Creation.run("read", f, ids.isEmpty ? [] : [ids])
+            DispatchQueue.main.async { switch r { case .success(let t): done(["text": t]); case .failure(let e): done(["error": e.message]) } }
         }
     }
 

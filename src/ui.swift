@@ -233,6 +233,54 @@ final class ClosureButton: NSButton {
     func setHandler(_ f: @escaping () -> Void) { handler = f; target = self; action = #selector(fire) }
 }
 
+/// A switch between a few views: one capsule, with the chosen part a smaller one inside it.
+final class PillSwitch: NSView {
+    private var parts: [(pill: FillView, button: NSButton)] = []
+    var onPick: ((Int) -> Void)?
+    var selectedSegment = 0 { didSet { show() } }
+
+    /// An item with an icon shows that in place of its words, which become its tip.
+    init(_ items: [(title: String, icon: String?)], label: String) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        let height: CGFloat = 26, gap: CGFloat = 2
+        for (i, item) in items.enumerated() {
+            let b = ActionButton(item.icon == nil ? item.title : "", symbol: item.icon, size: 12) { [weak self] in
+                guard let self = self, self.selectedSegment != i else { return }
+                self.selectedSegment = i
+                self.onPick?(i)
+            }
+            b.toolTip = item.icon == nil ? nil : item.title
+            b.setAccessibilityLabel(item.title)
+            b.setAccessibilityRole(.radioButton)
+            b.widthAnchor.constraint(greaterThanOrEqualToConstant: b.intrinsicContentSize.width + 12).isActive = true
+            b.setContentCompressionResistancePriority(.required, for: .horizontal)
+            let pill = FillView(.clear, radius: height / 2 - gap)
+            pill.heightAnchor.constraint(equalToConstant: height - 2 * gap).isActive = true
+            pin(b, in: pill)
+            parts.append((pill, b))
+        }
+        let row = hstack(parts.map { $0.pill }, spacing: 0), track = FillView(Theme.rowHover, radius: height / 2)
+        row.distribution = .fillEqually
+        pin(row, in: track, NSEdgeInsets(top: gap, left: gap, bottom: gap, right: gap))
+        pin(track, in: self)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.radioGroup)
+        setAccessibilityLabel(label)
+        setAccessibilityChildren(parts.map { $0.button })
+        show()
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    private func show() {
+        for (i, p) in parts.enumerated() {
+            p.pill.fill = i == selectedSegment ? Theme.pill : .clear
+            p.button.contentTintColor = i == selectedSegment ? Theme.ink : Theme.inkSoft
+            p.button.setAccessibilityValue(i == selectedSegment ? 1 : 0)
+        }
+    }
+}
+
 /// A menu item that runs a closure.
 final class ClosureMenuItem: NSMenuItem {
     private var handler: (() -> Void)?

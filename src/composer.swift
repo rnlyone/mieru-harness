@@ -4,14 +4,15 @@
 import AppKit
 import UniformTypeIdentifiers
 
-struct Suggestion { let title: String; let detail: String; let insert: String; let replaceFrom: Int }
+struct Suggestion { let title: String; let detail: String; let insert: String; let replaceFrom: Int; var image: NSImage? = nil }
 
 final class ComposerText: NSTextView {
     var onSend: (() -> Void)?
     var onChange: (() -> Void)?
     var onPasteFiles: (([URL]) -> Void)?
     var onPasteImage: ((Data) -> Void)?
-    var placeholder = "Describe what you want to build, / commands, @ files or sessions"
+    static let usual = "Describe what you want to build, / commands, @ files or sessions"
+    var placeholder = usual
     /// While suggestions show, arrows and Return/Tab drive them.
     var suggestionKeys: ((UInt16) -> Bool)?
     /// Up in an empty box brings back earlier messages of this session, Down the later ones.
@@ -122,8 +123,13 @@ final class ComposerView: NSView {
 
     var running = false { didSet { if oldValue != running { refreshSend() } } }
     /// The message, its attachments, and notes only the agent reads.
-    var onSend: ((String, [Attachment], [String]) -> Void)?
+    /// False when it cannot go: it stays in the box.
+    var onSend: ((String, [Attachment], [String]) -> Bool)?
+    /// Return in an empty box: true when a card took it.
+    var onReturn: ((NSEvent) -> Bool)?
     var onStop: (() -> Void)?
+    /// A meeting room's box: a message goes out at once, and each bot has its own model.
+    var inRoom = false { didSet { model.isHidden = inRoom } }
     var onUpload: ((URL, @escaping (String?) -> Void) -> Void)?
     var suggest: ((String, Int, @escaping ([Suggestion]) -> Void) -> Void)?
 
@@ -137,7 +143,12 @@ final class ComposerView: NSView {
         text.setUp()
         text.registerForDraggedTypes([.fileURL])
         text.setAccessibilityLabel("Message")
-        text.onSend = { [weak self] in self?.sendOrStop() }
+        text.onSend = { [weak self] in
+            guard let self = self else { return }
+            // Return in an empty box answers the card that waits ("Return allows"); it must not stop the work.
+            if self.empty, let e = NSApp.currentEvent, self.onReturn?(e) == true { return }
+            self.sendOrStop()
+        }
         text.onChange = { [weak self] in self?.textChanged() }
         text.onPasteFiles = { [weak self] urls in urls.forEach { self?.attach($0) } }
         text.onPasteImage = { [weak self] data in self?.attachImage(data, name: "Pasted image.png", type: "image/png") }
@@ -225,16 +236,17 @@ final class ComposerView: NSView {
 
     // -- sending ------------------------------------------------------------------
 
+    private var empty: Bool { text.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty && quotes.isEmpty }
+
     @objc func sendOrStop() {
         var value = text.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        if running && value.isEmpty && attachments.isEmpty && quotes.isEmpty { onStop?(); return }
-        guard !value.isEmpty || !attachments.isEmpty || !quotes.isEmpty else { return }
+        if empty { if running { onStop?() }; return }
         guard !attachments.contains(where: { $0.uploading }) else { NSSound.beep(); return }
         if !quotes.isEmpty {
             let quoted = quotes.map { $0.sent }.joined(separator: "\n\n")
             value = value.isEmpty ? quoted : quoted + "\n\n" + value
         }
-        onSend?(value, attachments, quotes.compactMap { $0.context })
+        guard onSend?(value, attachments, quotes.compactMap { $0.context }) == true else { return }
         text.string = ""
         attachments = []
         quotes = []
@@ -315,7 +327,7 @@ final class ComposerView: NSView {
         guard key != lastSendKey else { return }
         lastSendKey = key
         send.image = symbol(stop ? "stop.fill" : "arrow.up", stop ? "Stop" : "Send", size: stop ? 11 : 14, weight: .bold)
-        send.toolTip = stop ? "Stop" : running ? "Queue this message" : "Send"
+        send.toolTip = stop ? "Stop" : running && !inRoom ? "Queue this message" : "Send"
         send.setAccessibilityLabel(send.toolTip)
         send.isEnabled = stop || hasText
     }
@@ -434,6 +446,7 @@ final class ComposerView: NSView {
             let t = NSMutableAttributedString(attributedString: plain(s.title, size: 13, weight: .medium))
             if !s.detail.isEmpty { t.append(plain("   " + s.detail, size: 12, color: Theme.inkSoft)) }
             row.attributedTitle = t
+            if let p = s.image { row.image = p; row.imagePosition = .imageLeading }
             row.lineBreakMode = .byTruncatingTail
             row.wantsLayer = true
             row.layer?.cornerRadius = 7

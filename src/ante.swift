@@ -52,6 +52,7 @@ enum Keys {
     static func set(_ name: String, _ value: String?) {
         guard !name.isEmpty else { return }
         lock.lock(); defer { lock.unlock() }
+        cache = nil         // another copy of Mieru may have written since
         var all = load()
         if let v = value?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty { all[name] = v } else { all[name] = nil }
         cache = all
@@ -173,6 +174,7 @@ final class AnteEngine {
         try? FileManager.default.createDirectory(atPath: AnteEngine.home(), withIntermediateDirectories: true)
         var env = ProcessInfo.processInfo.environment
         for (k, v) in AnteEngine.environment() { env[k] = v }
+        env["MIERU_SOCK"] = BrowserAgentSocket.own
         for (k, v) in extra { env[k] = v }
         process.executableURL = URL(fileURLWithPath: bin)
         process.arguments = ["serve", "--stdio"]
@@ -235,8 +237,15 @@ final class AnteEngine {
 
     var isRunning: Bool { process.isRunning }
 
-    /// At quit there is no time for a polite Shutdown.
-    func terminate() { if process.isRunning { process.terminate() } }
+    /// Ends it now. Killed within some milliseconds of a turn's end it had not saved that turn, and the
+    /// model forgot it when the session was resumed: so it is told first, which takes about 5 ms.
+    func terminate() {
+        guard process.isRunning else { return }
+        send("Shutdown")
+        let until = Date().addingTimeInterval(0.3)      // one that is stuck does not hold the app
+        while process.isRunning, Date() < until { usleep(2000) }
+        if process.isRunning { process.terminate() }
+    }
 
     func stop() {
         guard process.isRunning else { return }

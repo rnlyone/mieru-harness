@@ -104,6 +104,13 @@ final class RightPanel: NSView {
         addMenu.addItem(.separator())
         addMenu.addItem(ClosureMenuItem("New Browser Tab") { [weak self] in self?.show(.browser); self?.browser.newTab() })
         addMenu.addItem(ClosureMenuItem("Open Document…") { [weak self] in self?.chooseDocument() })
+        let make = NSMenu()
+        for (title, icon, kind) in [("Whiteboard", "rectangle.3.group", "board"), ("Slides", "play.rectangle", "slides"), ("Document", "doc.text", "document"), ("Spreadsheet", "tablecells", "sheet")] {
+            make.addItem(ClosureMenuItem(title, symbol: icon) { [weak self] in self?.create(kind) })
+        }
+        let creation = NSMenuItem(title: "New Creation", action: nil, keyEquivalent: "")
+        creation.submenu = make
+        addMenu.addItem(creation)
         add.translatesAutoresizingMaskIntoConstraints = false
 
         host.translatesAutoresizingMaskIntoConstraints = false
@@ -234,12 +241,20 @@ final class RightPanel: NSView {
     }
     private func fileTab(_ file: URL, _ path: String) -> Tab {
         let doc = Documents.isDocument(file.path), s = session ?? ""
-        return Tab(id: "preview:" + file.standardizedFileURL.path, kind: .preview, title: Deck.isDeck(file.path) ? Deck.name(file) : file.lastPathComponent, icon: doc ? Documents.icon(file.path) : Pictures.isPicture(file.path) ? "photo" : nil, file: file) { [weak self] in
+        return Tab(id: "preview:" + file.standardizedFileURL.path, kind: .preview, title: Creation.isBoard(file.path) ? Creation.name(file) : Deck.isDeck(file.path) ? Deck.name(file) : file.lastPathComponent, icon: doc ? Documents.icon(file.path) : Pictures.isPicture(file.path) ? "photo" : nil, file: file) { [weak self] in
             if Pictures.isPicture(file.path) { return ImageDoc(file) }
             guard doc else { return FilePreview(api: self?.api, scope: s, path: path) }
             let v = Documents.view(file)
             v.onDirty = { [weak self] in self?.markDirty() }
             return v
+        }
+    }
+    /// Mieru Creation: a new, empty one in the session's folder, opened.
+    private func create(_ kind: String) {
+        guard session != nil, let root = workspaceRoot?() else { return NSSound.beep() }
+        switch Creation.new(kind, in: URL(fileURLWithPath: root)) {
+        case .success(let f): openDocument(f)
+        case .failure(let f): showError(f.message, in: window)
         }
     }
     private func chooseDocument() {

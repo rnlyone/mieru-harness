@@ -30,6 +30,8 @@ enum Theme {
     static let sidebar = color(rgb(0xF4F5F7), rgb(0x2B2F30))
     static let sidebarRim = color(rgb(0x14181F, 0.10), rgb(0xFFFFFF, 0.07))
     static let rowSelected = color(rgb(0x14181F, 0.10), rgb(0xFFFFFF, 0.11))
+    /// The chosen part of a PillSwitch, on its track.
+    static let pill = color(.white, rgb(0xFFFFFF, 0.20))
     static let rowHover = color(rgb(0x14181F, 0.06), rgb(0xFFFFFF, 0.07))
     /// The user's messages and their attachments, as in Claude: a soft grey, not the ink.
     static let bubble = color(rgb(0x14181F, 0.07), rgb(0xFFFFFF, 0.10))

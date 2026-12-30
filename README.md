@@ -25,7 +25,6 @@ OpenAI-compatible providers.
 |---|---|
 | Apple silicon (M1 and later) | `Mieru-<version>-macos-arm64.dmg` |
 | Intel | `Mieru-<version>-macos-x64.dmg` |
-| Either (both in one, about twice the size) | `Mieru-<version>-macos.dmg` |
 
 Get them from [Releases](https://github.com/rnlyone/mieru-harness/releases) or the
 [website](https://harness.mieru.or.id), which picks the right one for your Mac. Not sure
@@ -57,6 +56,11 @@ After that, Mieru updates itself: **Mieru → Check for Updates…**.
 - **A right panel for the work itself.** Files, Terminal (a real PTY), Jobs, Info and
   Browser tabs. Markdown notes the agent writes open there *while they are written*, and
   you can edit and save them. Each session keeps its own tabs, pages and open panel.
+- **Mieru Teammates.** The switch at the top of the sidebar opens a team of bots, each with a
+  name, a pixel face, a job, a folder and its own model, thinking level and skills. The
+  Secretary shares out what you ask and brings back the answers; in a meeting room you write
+  to several bots at once, or pick one with `@`. Each can have automation tasks and a webhook,
+  and asks before commands such as `sudo` or `git push`.
 - **Documents in tabs of their own.** PDF, Word, spreadsheets, slides, pictures, video and
   audio open beside Files and Browser. Spreadsheets: formulas that recalculate, formats,
   borders, merged cells, rows and columns, sort, filter, freeze, charts, several sheets, find
@@ -65,6 +69,9 @@ After that, Mieru updates itself: **Mieru → Check for Updates…**.
   stays in the file as it was. PDF: highlight, notes, text, shapes, drawing, pictures and
   signatures, forms, search, and pages you can move, turn, insert, delete and extract.
   Pictures zoom, and arrows go through all those of the session.
+- **Whiteboards.** Shapes, arrows, notes, tables, drawing and comments on a canvas that you
+  and the agent both change, and that can become slides or a document. A board is a readable
+  `.board.json` file, and earlier versions can be brought back.
 - **Mieru Slides.** Ask for a presentation and edit it beside the chat: text, shapes,
   pictures, tables, charts from a CSV, speaker notes and layouts. Comment on an element to
   have the agent change it, present full screen with a notes window, and export to
@@ -175,6 +182,9 @@ is answered inside the app.
 | `src/mcpauth.swift` | OAuth sign-in for remote MCP servers (PKCE, loopback callback) |
 | `src/services.swift` | files, folder watching, Office previews, terminals, background jobs |
 | `src/schedules.swift` | automation tasks, and the Mieru MCP server Ante calls |
+| `src/team.swift`, `src/room.swift` | Mieru Teammates: bots, the Secretary and meeting rooms |
+| `src/avatar.swift`, `src/hooks.swift` | the bots' pixel faces; their webhooks |
+| `src/creation.swift` | whiteboards, and the versions kept of boards and decks |
 | `src/session.swift` | workspaces, sessions, projections, the turn model |
 | `src/app.swift` | main window: header, chat, footer, approvals, side panels |
 | `src/sidechat.swift` | Side Chat |
@@ -195,7 +205,6 @@ is answered inside the app.
 ## Notes and limits
 
 - **Not notarized.** Gatekeeper needs the one-time override above.
-- **Session search** matches titles only.
 - **Browser** opens web pages and local files; a site that needs features WebKit withholds
   can be opened in your default browser from the toolbar. The agent can use it too
   (`browser_open`, `browser_read`, `browser_click`, `browser_type`, `browser_scroll`, `browser_back`),

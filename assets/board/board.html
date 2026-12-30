@@ -1,0 +1,684 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:">
+<meta name="viewport" content="width=device-width">
+<title>Whiteboard</title>
+<!-- Mieru Creation, whiteboard: draws and edits a *.board.json. BOOT is filled in by
+     src/creation.swift. Changes leave as ops that mieru-kit applies, the same ops the agent
+     writes, so what the two do at the same time merges element by element. -->
+<style>
+:root{color-scheme:light dark;--ink:#1e2126;--soft:#6a6f78;--line:rgba(20,24,31,.12);--panel:#fff;--hover:rgba(20,24,31,.07);--sel:#2b6cb0}
+@media (prefers-color-scheme:dark){:root{--ink:#edebe6;--soft:#a29e95;--line:rgba(255,255,255,.14);--panel:#2a2926;--hover:rgba(255,255,255,.09);--sel:#6fa8dc}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;font:13px -apple-system,system-ui,sans-serif;color:var(--ink)}
+button,input,textarea{font:inherit;color:inherit}
+button{border:0;background:none;border-radius:8px;padding:6px 9px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
+button:hover{background:var(--hover)}button.on{background:var(--sel);color:#fff}
+:focus-visible{outline:2px solid var(--sel);outline-offset:1px}
+svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+#board{position:fixed;inset:0;width:100%;height:100%;touch-action:none;user-select:none;-webkit-user-select:none}
+.float{position:fixed;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 4px 18px rgba(0,0,0,.16);padding:4px;display:flex;align-items:center;gap:2px}
+#pages{top:10px;left:10px}#top{top:10px;right:10px}#zoom{right:10px;bottom:12px}
+#tools{left:10px;right:10px;margin:auto;width:max-content;max-width:calc(100% - 20px);bottom:12px;flex-wrap:wrap;justify-content:center}
+#tools .pair{display:inline-flex}
+#tools .sep{width:1px;height:20px;background:var(--line);margin:0 4px}
+@media (max-width:940px){#zoom{bottom:106px}}
+#pop{flex-direction:column;align-items:stretch;min-width:200px;max-width:300px;max-height:60vh;overflow:auto;z-index:3}
+#pop button{justify-content:flex-start;white-space:normal;text-align:left}
+#pop hr{border:0;border-top:1px solid var(--line);width:100%;margin:4px 0}
+#pop input,#pop textarea{background:transparent;border:1px solid var(--line);border-radius:8px;padding:6px 8px;min-width:240px;resize:vertical}
+#pop p{margin:4px 8px;color:var(--soft)}
+#pop .row{display:flex;gap:2px;flex-wrap:wrap;justify-content:flex-end}
+#bar{z-index:2}
+#bar i{width:16px;height:16px;border-radius:50%;border:1px solid var(--line);display:block}
+#bar button{padding:5px}
+#over{pointer-events:none}
+#edit{position:fixed;border:2px solid var(--sel);border-radius:6px;background:var(--panel);padding:4px 6px;resize:none;overflow:hidden;z-index:2;line-height:1.3}
+#say{position:fixed;left:50%;top:12px;transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 12px;max-width:80%;z-index:4}
+#say:empty{display:none}
+</style></head><body>
+<svg id="board" role="application" aria-label="Whiteboard">
+  <defs><pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse"><circle id="dot" cx="1.2" cy="1.2" r="1.2"/></pattern></defs>
+  <rect id="paper" width="100%" height="100%"/><rect id="grid" width="100%" height="100%" fill="url(#dots)"/>
+  <g id="world"><g id="els"></g><g id="over"></g></g>
+</svg>
+<div id="pages" class="float"></div><div id="top" class="float"></div><div id="tools" class="float" role="toolbar" aria-label="Tools"></div><div id="zoom" class="float"></div>
+<div id="say" role="status"></div>
+<script>
+const BOOT = /*BOOT*/null;
+const post = m => { try { webkit.messageHandlers.mieruDoc.postMessage(JSON.stringify({ path: BOOT.path, ...m })); } catch (e) {} };
+const NS = 'http://www.w3.org/2000/svg', FONT = '-apple-system, system-ui, sans-serif';
+const $ = s => document.querySelector(s);
+const make = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e; };
+const svg = (tag, attrs = {}, ...kids) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) if (v != null) e.setAttribute(k, v); e.append(...kids.filter(k => k != null)); return e; };
+const clone = v => JSON.parse(JSON.stringify(v));
+const num = (v, d = 0) => typeof v === 'number' && isFinite(v) ? v : d;
+const uid = p => p + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 5);
+const list = v => Array.isArray(v) ? v : [];
+
+// -- the document and what changed in it --------------------------------------------------
+
+function norm(d) {
+  d = d && typeof d === 'object' ? d : {};
+  d.elements = list(d.elements).filter(e => e && typeof e === 'object');
+  d.elements.forEach((e, n) => { if (e.id == null) e.id = 'e' + n + 'x'; });
+  d.pages = list(d.pages).filter(p => p && p.id);
+  if (!d.pages.length) d.pages = [{ id: 'p1', name: 'Page 1' }];
+  d.comments = list(d.comments).filter(c => c && c.id);
+  return d;
+}
+const changes = (a, b) => { const out = {}; for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) out[k] = b[k] === undefined ? null : b[k]; return Object.keys(out).length ? out : null; };
+/** The ops that turn a into b. */
+function diff(a, b) {
+  const ops = [], A = new Map(a.elements.map(e => [e.id, e])), B = new Map(b.elements.map(e => [e.id, e]));
+  for (const e of a.elements.filter(e => !B.has(e.id)).sort((x, y) => (y.type === 'arrow') - (x.type === 'arrow'))) ops.push({ del: e.id, soft: true });
+  for (const p of b.pages) { const o = a.pages.find(x => x.id === p.id); if (!o || o.name !== p.name) ops.push({ page: { id: p.id, name: p.name } }); }
+  b.elements.forEach((e, n) => {
+    const o = A.get(e.id);
+    if (!o) { const next = b.elements.slice(n + 1).find(x => A.has(x.id)); ops.push({ add: clone(e), soft: true, ...(next ? { before: next.id } : {}) }); }
+    else { const set = changes(o, e); if (set) ops.push({ set: e.id, soft: true, ...clone(set) }); }
+  });
+  for (const p of a.pages) if (!b.pages.some(x => x.id === p.id)) ops.push({ delpage: p.id, soft: true });
+  for (const c of b.comments) { const o = a.comments.find(x => x.id === c.id), set = changes(o || {}, c); if (set) { delete set.id; ops.push({ comment: c.id, ...clone(set) }); } }
+  return ops;
+}
+function apply(d, ops) {
+  for (const { soft, ...op } of ops) {
+    if (op.del != null) d.elements = d.elements.filter(e => e.id !== op.del && !(e.type === 'arrow' && (e.from === op.del || e.to === op.del)));
+    else if (op.add) { if (!d.elements.some(e => e.id === op.add.id)) { const n = d.elements.findIndex(e => e.id === op.before); d.elements.splice(n < 0 ? d.elements.length : n, 0, clone(op.add)); } }
+    else if (op.set != null) { const e = d.elements.find(e => e.id === op.set); if (e) for (const [k, v] of Object.entries(op)) if (k !== 'set') v === null ? delete e[k] : e[k] = clone(v); }
+    else if (op.comment != null) { let c = d.comments.find(c => c.id === op.comment); if (!c) d.comments.push(c = { id: op.comment, done: false }); for (const [k, v] of Object.entries(op)) if (k !== 'comment') v === null ? delete c[k] : c[k] = v; }
+    else if (op.delpage != null) {
+      if (d.pages.length > 1 && d.pages.some(p => p.id === op.delpage)) {
+        const first = d.pages[0].id;
+        d.elements = d.elements.filter(e => (e.page || first) !== op.delpage);
+        if (op.delpage === first) d.pages.shift(); else d.pages = d.pages.filter(p => p.id !== op.delpage);
+      }
+    }
+    else if (op.page) { const p = d.pages.find(p => p.id === op.page.id); p ? p.name = op.page.name : d.pages.push(clone(op.page)); }
+  }
+  return d;
+}
+
+let doc = norm(clone(BOOT.doc)), base = clone(doc), pictures = BOOT.pictures || {};
+let page = doc.pages[0].id, sel = new Set(), tool = 'select', shapeKind = 'rounded', stickerIs = '👍';
+let px = 80, py = 80, z = 1, drag = null, later = null, before = null, undo = [], redo = [], editing = null, box = {};
+const pageOf = e => e.page || doc.pages[0].id;
+const el = id => doc.elements.find(e => e.id === id);
+const here = () => doc.elements.filter(e => pageOf(e) === page);
+const onPage = e => (page === doc.pages[0].id ? e : { ...e, page });
+
+function flush() { const ops = diff(base, doc); if (!ops.length) return; post({ op: 'edit', ops }); base = clone(doc); }
+const begin = () => { before = clone(doc); };
+/** One step the user can undo: only their own, so the agent's work stays. */
+function end() {
+  if (!before) return;
+  const fwd = diff(before, doc);
+  if (fwd.length) { undo.push({ fwd, back: diff(doc, before) }); if (undo.length > 100) undo.shift(); redo = []; }
+  before = null; flush();
+}
+function change(fn) { begin(); fn(); end(); render(); }
+function step(from, to, key) { commitText(); const s = from.pop(); if (!s) return; apply(doc, s[key]); to.push(s); flush(); if (!doc.pages.some(p => p.id === page)) page = doc.pages[0].id; sel = new Set([...sel].filter(el)); render(); }
+
+window.mieruLoad = (next, pics) => {
+  Object.assign(pictures, pics || {});
+  if (drag) { later = next; return; }
+  const mine = diff(base, doc);
+  base = norm(clone(next)); doc = apply(norm(next), mine); flush();
+  if (!doc.pages.some(p => p.id === page)) page = doc.pages[0].id;
+  sel = new Set([...sel].filter(el)); render();
+};
+window.mieruFlush = () => { commitText(); flush(); return true; };
+window.mieruSay = t => { $('#say').textContent = t; clearTimeout(window.quiet); window.quiet = setTimeout(() => $('#say').textContent = '', 5000); };
+
+// -- looks ---------------------------------------------------------------------------------
+
+const scheme = matchMedia('(prefers-color-scheme: dark)');
+const PAL = { gray: [['#eceae6', '#9b968c'], ['#3b3a36', '#8d897f']], yellow: [['#fbefc0', '#bf991f'], ['#4a3e18', '#cfac3a']], orange: [['#fbdfc6', '#d27a22'], ['#4b2f1c', '#dd8436']], pink: [['#fadbe6', '#c8557f'], ['#482431', '#da7298']], green: [['#d8eed8', '#439250'], ['#1f3b27', '#5cab6c']], blue: [['#d7e7fa', '#3a78c8'], ['#1c314e', '#5f99e2']], purple: [['#e8dffa', '#7a5bc8'], ['#312950', '#9f86e2']] };
+let T;
+const theme = () => scheme.matches ? { n: 1, bg: '#1e1d1b', ink: '#edebe6', soft: '#a29e95', dot: '#3c3a35', terracotta: '#e08a68', sel: '#6fa8dc' } : { n: 0, bg: '#faf9f7', ink: '#1e2126', soft: '#6a6f78', dot: '#d8d5ce', terracotta: '#bd5c37', sel: '#2b6cb0' };
+const isHex = c => /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(c || '');
+const pal = (c, d) => (Object.hasOwn(PAL, c) ? PAL[c] : PAL[d])[T.n];
+const fillOf = (c, d) => isHex(c) ? c : pal(c, d)[0];
+const lineOf = (c, d) => isHex(c) ? c : c === 'ink' ? T.ink : c === 'terracotta' ? T.terracotta : Object.hasOwn(PAL, c) ? PAL[c][T.n][1] : d;
+/** Words on a fill. */
+const on = c => { const h = c.length === 4 ? c.replace(/[0-9a-f]/gi, '$&$&') : c, [r, g, b] = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)); return (r * 299 + g * 587 + b * 114) / 1000 > 140 ? '#1e2126' : '#f4f2ee'; };
+const SIZES = { small: 14, body: 16, large: 28, title: 48, huge: 96 };
+const sizeOf = (e, d) => Object.hasOwn(SIZES, e.size) ? SIZES[e.size] : Math.min(400, Math.max(6, num(e.size, d)));
+
+const ruler = document.createElement('canvas').getContext('2d');
+/** Words and their marks, in lines no wider than width. */
+function layout(str, size, width, bold) {
+  const lines = [];
+  for (let raw of String(str).split('\n')) {
+    raw = raw.replace(/^(\s*)- /, '$1• ');
+    let runs = [], w = 0;
+    const end = () => { lines.push({ runs, w }); runs = []; w = 0; };
+    for (const p of raw.split(/(\*\*[^*]+\*\*|\*[^*\s][^*]*\*)/).filter(Boolean)) {
+      const strong = p.length > 4 && p.startsWith('**') && p.endsWith('**'), i = !strong && p.length > 2 && p[0] === '*' && p.endsWith('*'), b = bold || strong;
+      ruler.font = `${i ? 'italic ' : ''}${b ? 700 : 400} ${size}px ${FONT}`;
+      for (let bit of (strong ? p.slice(2, -2) : i ? p.slice(1, -1) : p).split(/(\s+)/).filter(Boolean)) {
+        let bw = ruler.measureText(bit).width;
+        if (w + bw > width && w > 0 && bit.trim()) end();
+        while (bw > width && bit.length > 1) { let n = bit.length - 1; while (n > 1 && ruler.measureText(bit.slice(0, n)).width > width) n--; runs.push({ t: bit.slice(0, n), b, i }); w = width; end(); bit = bit.slice(n); bw = ruler.measureText(bit).width; }
+        if (!w && !bit.trim()) continue;
+        runs.push({ t: bit, b, i }); w += bw;
+      }
+    }
+    end();
+  }
+  return lines;
+}
+function words(lines, x, y, size, color, anchor = 'start', bold) {
+  // Laid out once, at its own size, and scaled with the board. Otherwise WebKit sets the font
+  // again for its size on screen, where small type is wider than what layout() measured.
+  const g = svg('text', { fill: color, 'font-family': FONT, 'font-size': size, 'text-anchor': anchor, style: 'white-space:pre', 'text-rendering': 'geometricPrecision' });
+  lines.forEach((l, n) => (l.runs.length ? l.runs : [{ t: '' }]).forEach((r, k) => {
+    const s = svg('tspan', { x: k ? null : x, y: k ? null : y + n * size * 1.3 + size, 'font-weight': r.b || bold ? 700 : null, 'font-style': r.i ? 'italic' : null });
+    s.textContent = r.t; g.append(s);
+  }));
+  return g;
+}
+const tableWidths = e => { const rows = list(e.rows).filter(Array.isArray), cols = Math.max(1, ...rows.map(r => r.length)), w = num(e.w, 420); return { rows, cols, w, cw: w / cols }; };
+
+function draw(e) {
+  const g = svg('g', { 'data-id': e.id }), x = num(e.x), y = num(e.y);
+  let w = num(e.w), h = num(e.h);
+  if (e.type === 'shape' || e.type === 'note') {
+    const note = e.type === 'note', d = note ? 'yellow' : 'gray', f = fillOf(e.color, d), kind = note ? 'note' : e.kind || 'rounded';
+    const a = { fill: f, stroke: note ? 'none' : isHex(e.color) ? e.color : pal(e.color, d)[1], 'stroke-width': 1.5 };
+    g.append(kind === 'ellipse' ? svg('ellipse', { ...a, cx: x + w / 2, cy: y + h / 2, rx: w / 2, ry: h / 2 })
+      : kind === 'diamond' ? svg('polygon', { ...a, points: `${x + w / 2},${y} ${x + w},${y + h / 2} ${x + w / 2},${y + h} ${x},${y + h / 2}` })
+      : svg('rect', { ...a, x, y, width: w, height: h, rx: kind === 'pill' ? h / 2 : kind === 'rounded' ? 14 : 3 }));
+    if (e.text) { const size = sizeOf(e, 15), l = layout(e.text, size, Math.max(size, w - 16)); g.append(words(l, x + w / 2, y + h / 2 - l.length * size * .65, size, on(f), 'middle')); }
+  } else if (e.type === 'section') {
+    const s = isHex(e.color) ? e.color : pal(e.color, 'gray')[1];
+    g.append(svg('rect', { x, y, width: w, height: h, rx: 12, fill: fillOf(e.color, 'gray'), 'fill-opacity': .25, stroke: s, 'stroke-width': 1.5 }));
+    if (e.text) g.append(words(layout(e.text, 14, Math.max(40, w), true).slice(0, 1), x + 2, y - 24, 14, T.ink, 'start', true));
+  } else if (e.type === 'text') {
+    const size = sizeOf(e, 16), l = layout(e.text || '', size, num(e.wrap) || 1e5);
+    w = num(e.wrap) || Math.max(20, ...l.map(l => l.w)); h = l.length * size * 1.3;
+    g.append(svg('rect', { x, y, width: w, height: h, fill: 'transparent' }), words(l, x, y, size, lineOf(e.color, T.ink), 'start', size >= 28));
+  } else if (e.type === 'sticker') {
+    const size = sizeOf(e, 44);
+    w = h = size * 1.2;
+    g.append(svg('rect', { x, y, width: w, height: h, fill: 'transparent' }), words([{ runs: [{ t: String(e.text || '👍') }], w }], x + w / 2, y, size, T.ink, 'middle'));
+  } else if (e.type === 'table') {
+    const t = tableWidths(e);
+    let at = y;
+    w = t.w;
+    t.rows.forEach((r, n) => {
+      const cells = Array.from({ length: t.cols }, (_, c) => layout(r[c] ?? '', 14, Math.max(14, t.cw - 16), !n));
+      const rh = Math.max(...cells.map(c => c.length)) * 18.2 + 12;
+      cells.forEach((l, c) => g.append(svg('rect', { x: x + c * t.cw, y: at, width: t.cw, height: rh, fill: n ? T.bg : pal(e.color, 'gray')[0], stroke: pal(e.color, 'gray')[1], 'stroke-width': 1 }),
+        words(l, x + c * t.cw + 8, at + 5, 14, n ? T.ink : on(pal(e.color, 'gray')[0]), 'start', !n)));
+      at += rh;
+    });
+    h = at - y || 30;
+  } else if (e.type === 'image') {
+    const src = typeof e.src === 'string' && e.src.startsWith('data:image/') ? e.src : Object.hasOwn(pictures, e.src) ? pictures[e.src] : null;
+    g.append(src ? svg('image', { x, y, width: w, height: h, href: src, preserveAspectRatio: 'xMidYMid meet' }) : svg('rect', { x, y, width: w, height: h, fill: 'none', stroke: T.soft, 'stroke-dasharray': '4 4' }));
+    if (!src) g.append(words(layout(e.alt || 'Picture not found', 13, Math.max(40, w - 16)), x + 8, y + 8, 13, T.soft));
+  } else if (e.type === 'stroke') {
+    const p = list(e.points).map(v => num(v)), pts = [];
+    for (let i = 0; i + 1 < p.length; i += 2) pts.push([x + p[i], y + p[i + 1]]);
+    const d = 'M' + pts.map(p => p.join(' ')).join(' L');
+    const width = Math.min(40, Math.max(1, num(e.width, 3)));
+    g.append(svg('path', { d, fill: 'none', stroke: 'transparent', 'stroke-width': Math.max(14, width) }), svg('path', { d, fill: 'none', stroke: lineOf(e.color, T.ink), 'stroke-width': width, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+    box[e.id] = bounds(pts);
+    return g;
+  }
+  box[e.id] = { x, y, w, h };
+  return g;
+}
+const bounds = pts => { if (!pts.length) return { x: 0, y: 0, w: 0, h: 0 }; const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), x = Math.min(...xs), y = Math.min(...ys); return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y }; };
+const boxOf = v => Array.isArray(v) ? { x: num(v[0]), y: num(v[1]), w: 0, h: 0 } : box[v];
+/** Right angles: out of the side that faces the other end, straight when the two nearly line up. */
+function route(a, b) {
+  const ax = a.x + a.w / 2, ay = a.y + a.h / 2, bx = b.x + b.w / 2, by = b.y + b.h / 2;
+  const gapX = Math.max(b.x - a.x - a.w, a.x - b.x - b.w), gapY = Math.max(b.y - a.y - a.h, a.y - b.y - b.h);
+  if (gapX >= gapY) {
+    const s = bx > ax ? [a.x + a.w, ay] : [a.x, ay], t = bx > ax ? [b.x, by] : [b.x + b.w, by], m = (s[0] + t[0]) / 2;
+    if (Math.abs(ay - by) < 44) { const y = a.h && b.h ? (Math.max(a.y, b.y) + Math.min(a.y + a.h, b.y + b.h)) / 2 : a.h ? by : ay; return [[s[0], y], [t[0], y]]; }
+    return [s, [m, s[1]], [m, t[1]], t];
+  }
+  const s = by > ay ? [ax, a.y + a.h] : [ax, a.y], t = by > ay ? [bx, b.y] : [bx, b.y + b.h], m = (s[1] + t[1]) / 2;
+  if (Math.abs(ax - bx) < 44) { const x = a.w && b.w ? (Math.max(a.x, b.x) + Math.min(a.x + a.w, b.x + b.w)) / 2 : a.w ? bx : ax; return [[x, s[1]], [x, t[1]]]; }
+  return [s, [s[0], m], [t[0], m], t];
+}
+function head(tip, from, color) {
+  const a = Math.atan2(tip[1] - from[1], tip[0] - from[0]), p = d => `${tip[0] - 10 * Math.cos(a + d)},${tip[1] - 10 * Math.sin(a + d)}`;
+  return svg('polygon', { points: `${tip.join(',')} ${p(.45)} ${p(-.45)}`, fill: color });
+}
+function drawArrow(e) {
+  const g = svg('g', { 'data-id': e.id }), a = boxOf(e.from), b = boxOf(e.to);
+  if (!a || !b) return g;
+  const pts = route(a, b), color = lineOf(e.color, T.soft), d = 'M' + pts.map(p => p.join(' ')).join(' L');
+  g.append(svg('path', { d, fill: 'none', stroke: 'transparent', 'stroke-width': 14 }), svg('path', { d, fill: 'none', stroke: color, 'stroke-width': 1.8, 'stroke-dasharray': e.dash ? '6 5' : null }));
+  if (e.head !== 'none') g.append(head(pts[pts.length - 1], pts[pts.length - 2], color));
+  if (e.head === 'both') g.append(head(pts[0], pts[1], color));
+  if (e.label) {
+    const k = pts.length > 2 ? 1 : 0, mx = (pts[k][0] + pts[k + 1][0]) / 2, my = (pts[k][1] + pts[k + 1][1]) / 2, l = layout(e.label, 13, 200), lw = Math.max(...l.map(l => l.w)) + 12, lh = l.length * 17 + 4;
+    g.append(svg('rect', { x: mx - lw / 2, y: my - lh / 2, width: lw, height: lh, rx: 5, fill: T.bg }), words(l, mx, my - lh / 2, 13, T.ink, 'middle'));
+  }
+  box[e.id] = bounds(pts);
+  return g;
+}
+
+// ponytail: the whole page is drawn again at each change; draw only what moved if boards get past a few hundred elements.
+function render() {
+  T = theme(); box = {};
+  const items = here(), drawn = items.map(e => e.type === 'arrow' ? null : draw(e));
+  items.forEach((e, n) => { drawn[n] = drawn[n] || drawArrow(e); });
+  $('#els').replaceChildren(...drawn);
+  $('#paper').setAttribute('fill', T.bg); $('#dot').setAttribute('fill', T.dot);
+  marks(); view(); chrome();
+}
+function view() {
+  $('#world').setAttribute('transform', `translate(${px} ${py}) scale(${z})`);
+  $('#dots').setAttribute('patternTransform', `translate(${px % (24 * z)} ${py % (24 * z)}) scale(${z})`);
+  $('#zoom .pct') && ($('#zoom .pct').textContent = Math.round(z * 100) + '%');
+  place();
+}
+const corners = b => [[b.x, b.y, 'nw'], [b.x + b.w, b.y, 'ne'], [b.x, b.y + b.h, 'sw'], [b.x + b.w, b.y + b.h, 'se']];
+const sized = ['shape', 'note', 'section', 'image', 'table', 'text', 'sticker'];
+function marks() {
+  const out = [], u = 1 / z;
+  for (const id of sel) {
+    const b = box[id];
+    if (b) out.push(svg('rect', { x: b.x - 3 * u, y: b.y - 3 * u, width: b.w + 6 * u, height: b.h + 6 * u, fill: 'none', stroke: T.sel, 'stroke-width': 1.5 * u, 'pointer-events': 'none' }));
+  }
+  if (sel.size === 1) {
+    const id = [...sel][0], e = el(id);
+    if (e && box[id] && sized.includes(e.type) && !e.locked) for (const [x, y, c] of corners(box[id])) { const h = svg('rect', { x: x - 4.5 * u, y: y - 4.5 * u, width: 9 * u, height: 9 * u, rx: 2 * u, fill: T.bg, stroke: T.sel, 'stroke-width': 1.5 * u, style: `cursor:${c}-resize;pointer-events:all` }); h.dataset.h = c; out.push(h); }
+  }
+  if (drag?.kind === 'marquee' || drag?.kind === 'make') { const b = bounds([[drag.p.x, drag.p.y], [drag.q.x, drag.q.y]]); out.push(svg('rect', { x: b.x, y: b.y, width: b.w, height: b.h, fill: T.sel, 'fill-opacity': .08, stroke: T.sel, 'stroke-width': u })); }
+  if (drag?.kind === 'draw') out.push(svg('polyline', { points: drag.pts.join(' '), fill: 'none', stroke: T.ink, 'stroke-width': 3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+  if (drag?.kind === 'arrow') { const a = boxOf(drag.from), pts = route(a, { x: drag.q.x, y: drag.q.y, w: 0, h: 0 }); out.push(svg('polyline', { points: pts.join(' '), fill: 'none', stroke: T.sel, 'stroke-width': 2 * u })); }
+  for (const c of doc.comments) {
+    const at = pinAt(c);
+    if (!at) continue;
+    const g = svg('g', { 'data-pin': c.id, style: 'cursor:pointer;pointer-events:all', transform: `translate(${at.x} ${at.y}) scale(${u})` }, svg('circle', { r: 11, fill: '#7a5bc8', stroke: T.bg, 'stroke-width': 2 }));
+    g.append(words([{ runs: [{ t: String(c.by || BOOT.me || 'M').slice(0, 1) }], w: 0 }], 0, -8, 12, '#fff', 'middle', true));
+    out.push(g);
+  }
+  $('#over').replaceChildren(...out);
+}
+function pinAt(c) {
+  if (c.done) return null;
+  if (c.on && box[c.on]) return { x: box[c.on].x + box[c.on].w, y: box[c.on].y };
+  return !c.on && (c.page || doc.pages[0].id) === page ? { x: num(c.x), y: num(c.y) } : null;
+}
+
+// -- the floating controls -------------------------------------------------------------------
+
+const ICONS = { select: 'M5 3l13 7.5-5.6 1.4L9.6 17.5z', hand: 'M8 12V6a1.5 1.5 0 013 0v5V4.5a1.5 1.5 0 013 0V11V6a1.5 1.5 0 013 0v8a6 6 0 01-6 6h-1a5 5 0 01-4-2l-3-4a1.5 1.5 0 012.400-1.8L8 14z', text: 'M5 7V5h14v2M12 5v14M9 19h6', note: 'M4 4h16v10l-6 6H4zM14 20v-6h6', draw: 'M4 20l1.200-4.200L16 5l3 3L8.200 18.800zM14 7l3 3', shape: 'M4 4h16v16H4z', arrow: 'M5 19L19 5M10 5h9v9', table: 'M4 5h16v14H4zM4 10h16M10 5v14', section: 'M4 8h16v12H4zM4 4h8', sticker: 'M12 3a9 9 0 109 9c-5 0-9-4-9-9zM12 3l9 9', comment: 'M4 5h16v11H9l-5 4z', history: 'M4 12a8 8 0 108-8 8 8 0 00-6 3M4 4v4h4M12 8v5l3 2', share: 'M12 15V4M8 8l4-4 4 4M5 13v7h14v-7', ask: 'M12 3l2 6 6 2-6 2-2 7-2-7-6-2 6-2z', more: 'M6 10l6 6 6-6', fit: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5' };
+const icon = n => svg('svg', { class: 'i', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: ICONS[n] }));
+function button(label, hint, run, ic, pressed) {
+  const b = make('button', { title: hint, onclick: ev => run(ev.currentTarget) }, ic ? icon(ic) : null, label || null);
+  b.setAttribute('aria-label', hint);
+  if (pressed !== undefined) { b.classList.toggle('on', pressed); b.setAttribute('aria-pressed', pressed); }
+  return b;
+}
+const TOOLS = [['select', 'Select (V)'], ['hand', 'Move around (H)'], ['text', 'Text (T)'], ['note', 'Sticky note (N)'], ['draw', 'Draw (P)'], ['shape', 'Block (R)'], ['arrow', 'Arrow (A)'], ['table', 'Table'], ['section', 'Section (S)'], ['sticker', 'Sticker'], ['comment', 'Comment (C)']];
+const pick = t => { tool = t; closePop(); chrome(); };
+function chrome() {
+  const open = doc.comments.filter(c => !c.done).length;
+  $('#pages').replaceChildren(button(doc.pages.find(p => p.id === page)?.name || 'Page', 'Pages', pageMenu), icon('more'));
+  $('#pages').lastChild.style.marginRight = '6px';
+  $('#top').replaceChildren(button('', 'Earlier versions', v => { const r = v.getBoundingClientRect(); post({ op: 'history', x: r.left, y: r.bottom }); }, 'history'),
+    button(open ? String(open) : '', 'Comments', commentMenu, 'comment'), button('Share', 'Share or export', shareMenu, 'share'));
+  const tools = [];
+  for (const [t, hint] of TOOLS) {
+    const main = button('', hint, () => pick(t), t, tool === t), more = t === 'shape' ? button('', 'Kind of block', shapeMenu, 'more') : t === 'sticker' ? button('', 'Kind of sticker', stickerMenu, 'more') : null;
+    // A tool and its list of kinds wrap together.
+    tools.push(more ? make('span', { className: 'pair' }, main, more) : main);
+  }
+  $('#tools').replaceChildren(...tools, make('span', { className: 'sep' }), button('Ask Mieru', 'Ask Mieru about this board', askBox, 'ask'));
+  $('#zoom').replaceChildren(button('−', 'Zoom out (⌘−)', () => zoomTo(z / 1.2)), make('button', { className: 'pct', title: 'Actual size (⌘0)', textContent: Math.round(z * 100) + '%', onclick: () => zoomTo(1) }), button('+', 'Zoom in (⌘+)', () => zoomTo(z * 1.2)), button('', 'Show everything (⇧1)', fit, 'fit'));
+  $('#board').style.cursor = tool === 'hand' ? 'grab' : tool === 'select' ? 'default' : 'crosshair';
+  selBar();
+}
+function selBar() {
+  $('#bar')?.remove();
+  if (!sel.size || drag || editing) return;
+  const items = [...sel].map(el).filter(Boolean), dot = c => { const b = button('', c, () => change(() => items.forEach(e => e.color = c))); b.append(make('i', { style: `background:${PAL[c][T.n][1]}` })); return b; };
+  const bar = make('div', { id: 'bar', className: 'float' }, ...Object.keys(PAL).map(dot));
+  if (items.some(e => e.type === 'arrow')) bar.append(button('Dashed', 'Dashed line', () => change(() => items.filter(e => e.type === 'arrow').forEach(e => e.dash = !e.dash))));
+  bar.append(button('Duplicate', 'Duplicate (⌘D)', duplicate), button('Delete', 'Delete (⌫)', remove));
+  document.body.append(bar);
+  place();
+}
+function place() {
+  const bar = $('#bar'), bs = [...sel].map(i => box[i]).filter(Boolean);
+  if (!bar || !bs.length) return;
+  const x = px + z * (Math.min(...bs.map(b => b.x)) + Math.max(...bs.map(b => b.x + b.w))) / 2, y = py + z * Math.min(...bs.map(b => b.y));
+  bar.style.left = Math.max(8, Math.min(innerWidth - bar.offsetWidth - 8, x - bar.offsetWidth / 2)) + 'px';
+  bar.style.top = Math.max(56, Math.min(innerHeight - 110, y - 52)) + 'px';
+}
+
+let opener = null;
+function closePop() { $('#pop')?.remove(); opener = null; }
+function pop(at, ...kids) {
+  const again = opener && opener === at.title;
+  closePop();
+  if (again) return;
+  opener = at.title;
+  const p = make('div', { id: 'pop', className: 'float' }, ...kids);
+  p.setAttribute('role', 'menu');
+  document.body.append(p);
+  const r = at.getBoundingClientRect();
+  p.style.left = Math.max(8, Math.min(innerWidth - p.offsetWidth - 8, r.left)) + 'px';
+  p.style.top = (r.top > innerHeight / 2 ? Math.max(8, r.top - p.offsetHeight - 8) : r.bottom + 8) + 'px';
+  return p;
+}
+const item = (label, run, keep) => make('button', { textContent: label, onclick: () => { if (!keep) closePop(); run(); } });
+function ask(placeholder, value, label, done, at) {
+  const field = make('textarea', { rows: 2, placeholder, value }), go = () => { const t = field.value.trim(); if (t) { closePop(); done(t); } };
+  field.setAttribute('aria-label', placeholder);
+  field.onkeydown = v => { if (v.key === 'Enter' && !v.shiftKey) { v.preventDefault(); go(); } if (v.key === 'Escape') closePop(); };
+  opener = null;
+  pop(at, field, make('div', { className: 'row' }, item('Cancel', () => {}), item(label, go, true)));
+  field.focus();
+}
+function pageMenu(at) {
+  pop(at, ...doc.pages.map(p => item((p.id === page ? '✓ ' : '   ') + p.name, () => goPage(p.id))), make('hr'),
+    item('New page', () => { const id = uid('p'); change(() => doc.pages.push({ id, name: 'Page ' + (doc.pages.length + 1) })); goPage(id); }),
+    item('Rename page…', () => ask('Name of the page', doc.pages.find(p => p.id === page).name, 'Rename', t => change(() => doc.pages.find(p => p.id === page).name = t.slice(0, 60)), at)),
+    ...(doc.pages.length > 1 ? [item('Delete page', () => { change(() => apply(doc, [{ delpage: page }])); goPage(doc.pages[0].id); })] : []));
+}
+function goPage(id) { commitText(); page = id; sel = new Set(); render(); fit(); }
+const shapeMenu = at => pop(at, ...[['rounded', 'Rounded'], ['rect', 'Rectangle'], ['ellipse', 'Ellipse'], ['diamond', 'Diamond'], ['pill', 'Pill']].map(([k, l]) => item((k === shapeKind ? '✓ ' : '   ') + l, () => { shapeKind = k; pick('shape'); })));
+const stickerMenu = at => pop(at, make('div', { className: 'row' }, ...['👍', '❤️', '⭐️', '✅', '❓', '🔥', '💡', '⚠️', '🎯', '🚀'].map(s => item(s, () => { stickerIs = s; pick('sticker'); }))));
+const quoteOf = ids => ids.map(el).filter(Boolean).map(e => e.text || e.label || e.alt || e.type).join(', ').slice(0, 160);
+function sendComment(c) { post({ op: 'comment', id: c.id, text: c.text, on: c.on || null, page: doc.pages.find(p => p.id === (c.on && el(c.on) ? pageOf(el(c.on)) : c.page || doc.pages[0].id))?.name || '', quote: c.on ? quoteOf([c.on]) : '' }); mieruSay('Added to your message.'); }
+function openComment(id, at) {
+  const c = doc.comments.find(c => c.id === id);
+  if (!c) return;
+  opener = null;
+  pop(at, make('p', { textContent: String(c.text || '') }), ...(c.reply ? [make('p', { textContent: 'Mieru: ' + c.reply })] : []),
+    make('div', { className: 'row' }, item('Resolve', () => change(() => c.done = true)), item('Ask Mieru', () => sendComment(c))));
+}
+function commentMenu(at) {
+  const open = doc.comments.filter(c => !c.done);
+  pop(at, ...(open.length ? open.map(c => item(String(c.text || '').slice(0, 80), () => {
+    const e = c.on && el(c.on), p = e ? pageOf(e) : c.page || doc.pages[0].id;
+    if (p !== page) goPage(p);
+    const t = pinAt(c);
+    if (t) { px = innerWidth / 2 - t.x * z; py = innerHeight / 2 - t.y * z; view(); }
+    openComment(c.id, $('#top'));
+  })) : [make('p', { textContent: 'No open comments. Pick the comment tool and click the board.' })]));
+}
+function shareMenu(at) {
+  pop(at, item('Export as PNG…', () => exportAs('png')), item('Export as SVG…', () => exportAs('svg')), make('hr'),
+    item('Turn into slides', () => { post({ op: 'turn', into: 'slides' }); mieruSay('Added to your message.'); }),
+    item('Turn into a document', () => { post({ op: 'turn', into: 'document' }); mieruSay('Added to your message.'); }), make('hr'),
+    item('Copy file path', () => post({ op: 'copy' })), item('Show in Finder', () => post({ op: 'reveal' })));
+}
+function askBox(at) {
+  const ids = [...sel];
+  ask(ids.length ? `Ask Mieru about the ${ids.length} selected…` : 'Ask Mieru about this board…', '', 'Add to message', t => {
+    post({ op: 'ask', text: t, ids, page: doc.pages.find(p => p.id === page)?.name || '', quote: quoteOf(ids) });
+    mieruSay('Added to your message.');
+  }, at);
+}
+
+// -- the file as a picture ---------------------------------------------------------------------
+
+function picture() {
+  const bs = here().map(e => box[e.id]).filter(Boolean);
+  if (!bs.length) return null;
+  const x = Math.min(...bs.map(b => b.x)) - 48, y = Math.min(...bs.map(b => b.y)) - 48, w = Math.max(...bs.map(b => b.x + b.w)) + 48 - x, h = Math.max(...bs.map(b => b.y + b.h)) + 48 - y;
+  const out = svg('svg', { width: w, height: h, viewBox: `${x} ${y} ${w} ${h}` }, svg('rect', { x, y, width: w, height: h, fill: T.bg }), $('#els').cloneNode(true));
+  return { svg: new XMLSerializer().serializeToString(out), w, h };
+}
+async function exportAs(kind) {
+  const p = picture();
+  if (!p) return mieruSay('This page is empty.');
+  if (kind === 'svg') return post({ op: 'export', kind, data: btoa(unescape(encodeURIComponent(p.svg))) });
+  try {
+    const img = new Image();
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(p.svg);
+    await img.decode();
+    const k = Math.min(2, Math.sqrt(16e6 / (p.w * p.h))), c = make('canvas', { width: p.w * k, height: p.h * k });
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    post({ op: 'export', kind, data: c.toDataURL('image/png').split(',')[1] });
+  } catch (e) { mieruSay('The picture could not be drawn. Export as SVG instead.'); }
+}
+
+// -- writing on the board ------------------------------------------------------------------------
+
+const textKey = e => e.type === 'arrow' ? 'label' : e.type === 'image' ? 'alt' : 'text';
+function editText(id) {
+  commitText();
+  const e = el(id), b = box[id];
+  if (!e || !b || e.locked || e.type === 'stroke' || e.type === 'sticker') return;
+  const table = e.type === 'table', size = table ? 14 : e.type === 'arrow' ? 13 : sizeOf(e, e.type === 'text' ? 16 : 15);
+  const field = make('textarea', { id: 'edit', maxLength: 16000, value: table ? list(e.rows).map(r => list(r).join(' | ')).join('\n') : String(e[textKey(e)] || '') });
+  field.setAttribute('aria-label', table ? 'Table, a row to a line, cells separated by |' : 'Words');
+  const grow = () => { field.style.height = 'auto'; field.style.height = field.scrollHeight + 4 + 'px'; };
+  Object.assign(field.style, { left: px + z * b.x - 6 + 'px', top: py + z * b.y - 4 + 'px', width: Math.max(160, z * b.w + 12) + 'px', fontSize: Math.max(11, size * z) + 'px' });
+  field.oninput = grow;
+  field.onkeydown = v => { if (v.key === 'Escape' || v.key === 'Enter' && (v.metaKey || e.type !== 'table' && !v.shiftKey && e.type !== 'text')) { v.preventDefault(); commitText(); } v.stopPropagation(); };
+  field.onblur = () => commitText();
+  document.body.append(field);
+  editing = { id, field };
+  selBar(); grow(); field.focus(); field.select();
+}
+function commitText() {
+  if (!editing) return;
+  const { id, field } = editing, e = el(id), value = field.value;
+  editing = null; field.remove();
+  if (!e) return;
+  change(() => {
+    if (e.type === 'table') e.rows = value.split('\n').filter(l => l.trim()).map(l => l.split('|').map(c => c.trim()));
+    else if (e.type === 'text' && !value.trim()) apply(doc, [{ del: id }]);
+    else if (value) e[textKey(e)] = value; else delete e[textKey(e)];
+  });
+}
+
+// -- hands on the board ----------------------------------------------------------------------------
+
+const board = $('#board');
+const at = v => ({ x: (v.clientX - px) / z, y: (v.clientY - py) / z });
+const snap = v => Math.round(v / 4) * 4;
+const hitAt = v => v.target.closest?.('[data-id]')?.dataset.id;
+const joinable = id => id && !['arrow', 'stroke'].includes(el(id)?.type);
+let space = false, last = { x: 200, y: 200 };
+board.onpointerdown = v => {
+  closePop(); commitText();
+  v.preventDefault();
+  board.setPointerCapture?.(v.pointerId);
+  const p = at(v), hit = hitAt(v), handle = v.target.dataset?.h, pin = v.target.closest('[data-pin]')?.dataset.pin;
+  if (pin) return openComment(pin, v.target.closest('[data-pin]'));
+  if (tool === 'hand' || space || v.button === 1) drag = { kind: 'pan', x: v.clientX - px, y: v.clientY - py };
+  else if (v.button !== 0) return;
+  else if (handle) { begin(); const id = [...sel][0]; drag = { kind: 'size', id, h: handle, p, from: clone(el(id)), b: { ...box[id] } }; }
+  else if (tool === 'select') {
+    if (hit) {
+      if (v.shiftKey) sel.has(hit) ? sel.delete(hit) : sel.add(hit); else if (!sel.has(hit)) sel = new Set([hit]);
+      // A section carries what stands inside it.
+      const ids = new Set(sel);
+      for (const s of [...sel].filter(i => el(i)?.type === 'section')) for (const e of here()) { const a = box[e.id], b = box[s]; if (a && a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h) ids.add(e.id); }
+      begin();
+      drag = { kind: 'move', p, from: [...ids].map(el).filter(e => e && !e.locked).map(clone) };
+    } else { if (!v.shiftKey) sel = new Set(); drag = { kind: 'marquee', p, q: p, keep: [...sel] }; }
+  } else if (tool === 'draw') drag = { kind: 'draw', pts: [p.x, p.y] };
+  else if (tool === 'arrow') drag = { kind: 'arrow', from: joinable(hit) ? hit : [snap(p.x), snap(p.y)], p, q: p };
+  else if (tool === 'comment') { const spot = { getBoundingClientRect: () => ({ left: v.clientX, top: v.clientY, bottom: v.clientY }), title: '' }; ask('Comment', '', 'Comment', t => { const c = { id: uid('c'), text: t.slice(0, 4000), done: false, by: BOOT.me || 'M', ...(hit ? { on: hit } : { x: snap(p.x), y: snap(p.y), page }) }; change(() => doc.comments.push(c)); sendComment(c); pick('select'); }, spot); return; }
+  else drag = { kind: 'make', p, q: p };
+  marks(); selBar();
+};
+board.onpointermove = v => {
+  last = at(v);
+  if (!drag) return;
+  const p = last;
+  if (drag.kind === 'pan') { px = v.clientX - drag.x; py = v.clientY - drag.y; return view(); }
+  if (drag.kind === 'move') {
+    const dx = snap(p.x - drag.p.x), dy = snap(p.y - drag.p.y);
+    for (const was of drag.from) {
+      const e = el(was.id);
+      if (!e) continue;
+      if (e.type === 'arrow') { for (const k of ['from', 'to']) if (Array.isArray(was[k])) e[k] = [was[k][0] + dx, was[k][1] + dy]; }
+      else if (dx || dy || e.x !== was.x || e.y !== was.y) { e.x = num(was.x) + dx; e.y = num(was.y) + dy; }
+    }
+    return render();
+  }
+  if (drag.kind === 'size') {
+    const e = el(drag.id), b = drag.b, west = drag.h[1] === 'w', north = drag.h[0] === 'n';
+    if (!e) return;
+    const dx = snap(p.x - drag.p.x), dy = snap(p.y - drag.p.y), w = Math.max(24, b.w + (west ? -dx : dx)), h = Math.max(24, b.h + (north ? -dy : dy));
+    if (e.type === 'sticker') e.size = Math.round(Math.max(16, w / 1.2));
+    else {
+      e.x = west ? b.x + b.w - w : b.x;
+      if (e.type === 'text') e.wrap = Math.round(w);
+      else { e.w = Math.round(w); if (e.type !== 'table') { e.h = Math.round(h); e.y = north ? b.y + b.h - h : b.y; } }
+    }
+    return render();
+  }
+  if (drag.kind === 'draw') { drag.pts.push(Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10); return marks(); }
+  drag.q = p;
+  if (drag.kind === 'marquee') {
+    const m = bounds([[drag.p.x, drag.p.y], [p.x, p.y]]);
+    sel = new Set([...drag.keep, ...here().filter(e => { const b = box[e.id]; return b && b.x < m.x + m.w && b.x + b.w > m.x && b.y < m.y + m.h && b.y + b.h > m.y; }).map(e => e.id)]);
+  }
+  marks();
+};
+board.onpointerup = board.onpointercancel = v => {
+  const d = drag;
+  if (!d) return;
+  drag = null;
+  if (d.kind === 'move' || d.kind === 'size') end();
+  else if (d.kind === 'draw' && d.pts.length >= 4) {
+    const xy = [];
+    for (let i = 0; i + 1 < d.pts.length && xy.length < 4000; i += 2) xy.push([d.pts[i], d.pts[i + 1]]);
+    const b = bounds(xy);
+    change(() => doc.elements.push(onPage({ id: uid('u'), type: 'stroke', x: b.x, y: b.y, points: xy.flatMap(p => [Math.round((p[0] - b.x) * 10) / 10, Math.round((p[1] - b.y) * 10) / 10]), width: 3 })));
+  } else if (d.kind === 'arrow') {
+    const under = document.elementFromPoint(v.clientX, v.clientY)?.closest('[data-id]')?.dataset.id;
+    const to = joinable(under) && under !== d.from ? under : [snap(d.q.x), snap(d.q.y)];
+    if (joinable(under) && under !== d.from || Math.hypot(d.q.x - d.p.x, d.q.y - d.p.y) > 12) {
+      const id = uid('u');
+      change(() => doc.elements.push(onPage({ id, type: 'arrow', from: d.from, to })));
+      sel = new Set([id]); tool = 'select';
+    }
+  } else if (d.kind === 'make') make_(tool, d.p, d.q);
+  if (later) { const next = later; later = null; mieruLoad(next); }
+  render();
+};
+function make_(kind, p, q) {
+  const b = bounds([[snap(p.x), snap(p.y)], [snap(q.x), snap(q.y)]]), drawn = b.w > 24 && b.h > 24, id = uid('u');
+  const sizes = { shape: [200, 80], note: [180, 180], section: [480, 320] };
+  let e;
+  if (sizes[kind]) { const [w, h] = drawn ? [b.w, b.h] : sizes[kind]; e = { id, type: kind, x: b.x, y: b.y, w, h, ...(kind === 'shape' ? { kind: shapeKind } : {}) }; }
+  else if (kind === 'text') e = { id, type: 'text', x: b.x, y: b.y - 10, text: 'Text', ...(drawn ? { wrap: b.w } : {}) };
+  else if (kind === 'sticker') e = { id, type: 'sticker', x: b.x - 26, y: b.y - 26, text: stickerIs };
+  else if (kind === 'table') e = { id, type: 'table', x: b.x, y: b.y, w: drawn ? b.w : 420, rows: [['Column', 'Column'], ['', '']] };
+  else return;
+  tool = 'select';
+  change(() => kind === 'section' ? doc.elements.unshift(onPage(e)) : doc.elements.push(onPage(e)));
+  sel = new Set([id]);
+  if (kind !== 'sticker') { render(); editText(id); }
+}
+board.ondblclick = v => {
+  if (tool !== 'select') return;
+  // The page was drawn again since the first click: ask what is under the pointer now.
+  const hit = document.elementFromPoint(v.clientX, v.clientY)?.closest('[data-id]')?.dataset.id;
+  if (hit) editText(hit); else make_('text', at(v), at(v));
+};
+
+function zoomTo(k, cx = innerWidth / 2, cy = innerHeight / 2) {
+  commitText();
+  k = Math.min(4, Math.max(.1, k));
+  px = cx - (cx - px) * k / z; py = cy - (cy - py) * k / z; z = k;
+  marks(); view();
+}
+let fitted = false;
+function fit() {
+  if (innerWidth < 100 || innerHeight < 100) return;
+  fitted = true;
+  const bs = here().map(e => box[e.id]).filter(Boolean);
+  if (!bs.length) { z = 1; px = 80; py = 80; return render(); }
+  const x = Math.min(...bs.map(b => b.x)), y = Math.min(...bs.map(b => b.y)), w = Math.max(...bs.map(b => b.x + b.w)) - x, h = Math.max(...bs.map(b => b.y + b.h)) - y;
+  z = Math.min(1, Math.max(.1, Math.min((innerWidth - 80) / w, (innerHeight - 150) / h)));
+  px = (innerWidth - w * z) / 2 - x * z; py = 60 + (innerHeight - 140 - h * z) / 2 - y * z;
+  render();
+}
+addEventListener('wheel', v => {
+  if (v.target.closest?.('#pop')) return;
+  v.preventDefault(); commitText();
+  if (v.ctrlKey || v.metaKey) zoomTo(z * Math.exp(-v.deltaY * .01), v.clientX, v.clientY); else { px -= v.deltaX; py -= v.deltaY; view(); }
+}, { passive: false });
+let pinch = 1;
+addEventListener('gesturestart', v => { v.preventDefault(); pinch = z; });
+addEventListener('gesturechange', v => { v.preventDefault(); zoomTo(pinch * v.scale, v.clientX, v.clientY); });
+
+function remove() { const ids = [...sel].filter(i => !el(i)?.locked); sel = new Set(); change(() => apply(doc, ids.map(del => ({ del })))); }
+const taken = () => [...sel].map(el).filter(Boolean);
+function paste(items, dx = 24, dy = 24) {
+  const ids = new Map(items.map(e => [e.id, uid('u')]));
+  const end_ = v => Array.isArray(v) ? [v[0] + dx, v[1] + dy] : ids.get(v) || (el(v) && pageOf(el(v)) === page ? v : null);
+  const out = items.map(e => { const c = { ...clone(e), id: ids.get(e.id) }; delete c.page; delete c.locked; if (c.type === 'arrow') { c.from = end_(c.from); c.to = end_(c.to); } else { c.x = num(c.x) + dx; c.y = num(c.y) + dy; } return onPage(c); }).filter(c => c.type !== 'arrow' || c.from && c.to);
+  change(() => doc.elements.push(...out));
+  sel = new Set(out.map(e => e.id)); render();
+}
+function duplicate() { paste(taken()); }
+const typing = () => editing || /INPUT|TEXTAREA/.test(document.activeElement?.tagName);
+addEventListener('copy', v => { if (typing() || !sel.size) return; v.clipboardData.setData('text/plain', 'mieru-board:' + JSON.stringify(taken())); v.preventDefault(); });
+addEventListener('cut', v => { if (typing() || !sel.size) return; v.clipboardData.setData('text/plain', 'mieru-board:' + JSON.stringify(taken())); v.preventDefault(); remove(); });
+addEventListener('paste', v => {
+  if (typing()) return;
+  v.preventDefault();
+  const file = [...v.clipboardData.files].find(f => /^image\//.test(f.type)), t = v.clipboardData.getData('text');
+  if (file) return takePicture(file, last);
+  if (t.startsWith('mieru-board:')) { try { paste(list(JSON.parse(t.slice(12)))); } catch (e) {} return; }
+  if (!t.trim()) return;
+  const id = uid('u'), rows = t.replace(/\r/g, '').replace(/\n+$/, '').split('\n').slice(0, 500).map(l => l.split('\t'));
+  change(() => doc.elements.push(onPage(rows[0].length > 1 ? { id, type: 'table', x: snap(last.x), y: snap(last.y), w: Math.min(900, rows[0].length * 160), rows } : { id, type: 'text', x: snap(last.x), y: snap(last.y), text: t.slice(0, 16000), ...(t.length > 60 ? { wrap: 420 } : {}) })));
+  sel = new Set([id]); render();
+});
+const waiting = {};
+function takePicture(file, p) {
+  const r = new FileReader();
+  r.onload = () => {
+    const probe = new Image();
+    probe.onload = () => { const id = uid('a'), k = Math.min(1, 480 / Math.max(probe.width, probe.height)); waiting[id] = { x: snap(p.x), y: snap(p.y), w: Math.round(probe.width * k) || 240, h: Math.round(probe.height * k) || 180, page }; post({ op: 'asset', id, name: file.name || 'picture.png', data: String(r.result).split(',')[1] }); };
+    probe.src = r.result;
+  };
+  r.readAsDataURL(file);
+}
+window.mieruAsset = (id, src, data) => {
+  const w = waiting[id];
+  if (!w) return;
+  delete waiting[id];
+  pictures[src] = data; page = w.page;
+  const e = { id: uid('u'), type: 'image', x: w.x, y: w.y, w: w.w, h: w.h, src };
+  change(() => doc.elements.push(onPage(e)));
+  sel = new Set([e.id]); render();
+};
+board.ondragover = v => v.preventDefault();
+board.ondrop = v => { v.preventDefault(); [...v.dataTransfer.files].filter(f => /^image\//.test(f.type)).forEach(f => takePicture(f, at(v))); };
+
+addEventListener('keydown', v => {
+  if (typing()) return;
+  const k = v.key.toLowerCase();
+  if (v.metaKey || v.ctrlKey) {
+    if (k === 'z') v.shiftKey ? step(redo, undo, 'fwd') : step(undo, redo, 'back');
+    else if (k === 'a') { sel = new Set(here().map(e => e.id)); render(); }
+    else if (k === 'd') duplicate();
+    else if (k === '=' || k === '+') zoomTo(z * 1.2); else if (k === '-') zoomTo(z / 1.2); else if (k === '0') zoomTo(1);
+    else return;
+  } else if (k === ' ') { space = true; }
+  else if (k === 'escape') { closePop(); sel = new Set(); tool = 'select'; render(); }
+  else if (k === 'backspace' || k === 'delete') remove();
+  else if (k === 'enter' && sel.size === 1) editText([...sel][0]);
+  else if (k.startsWith('arrow') && sel.size) { const n = v.shiftKey ? 16 : 1, dx = k === 'arrowleft' ? -n : k === 'arrowright' ? n : 0, dy = k === 'arrowup' ? -n : k === 'arrowdown' ? n : 0; change(() => taken().filter(e => !e.locked && e.type !== 'arrow').forEach(e => { e.x = num(e.x) + dx; e.y = num(e.y) + dy; })); }
+  else if (v.code === 'Digit1' && v.shiftKey) fit();
+  else { const t = { v: 'select', h: 'hand', t: 'text', n: 'note', p: 'draw', r: 'shape', a: 'arrow', s: 'section', c: 'comment' }[k]; if (!t) return; pick(t); }
+  v.preventDefault();
+});
+addEventListener('keyup', v => { if (v.key === ' ') space = false; });
+addEventListener('resize', () => fitted ? view() : fit());
+scheme.addEventListener ? scheme.addEventListener('change', render) : scheme.addListener(render);
+render(); fit();
+</script></body></html>

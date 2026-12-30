@@ -3,7 +3,8 @@
 import AppKit
 
 final class SidebarNode: NSObject {
-    enum Kind { case section, workspace, session }
+    /// `group`: the bots of one workspace.
+    enum Kind { case section, workspace, session, bot, room, group }
     let kind: Kind
     let id: String
     var title: String
@@ -77,6 +78,45 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
     var onWorkspaceMenu: ((String) -> NSMenu)?
     var onNav: ((String) -> Void)?
 
+    // Mieru Teammates: the list is the Secretary, the meeting rooms and the bots.
+    var onMode: ((Bool) -> Void)?
+    var onBot: ((String) -> Void)?
+    /// With the workspace it is to work in, when that is known.
+    var onNewBot: ((String?) -> Void)?
+    var onBotMenu: ((String) -> NSMenu)?
+    var onStopTeam: (() -> Void)?
+    var onRoom: ((String) -> Void)?
+    var onNewRoom: (() -> Void)?
+    var onRoomMenu: ((String) -> NSMenu)?
+    var onSecretary: ((Bool) -> Void)?
+    var botStatus: ((Bot) -> Backend.BotStatus)?
+    private(set) var teamMode = mieruDefaults.bool(forKey: "teamMode")
+    let modeSwitch = PillSwitch([("Mieru Desk", "desktopcomputer"), ("Mieru Teammates", "person.2")], label: "Sidebar: Mieru Desk or Mieru Teammates")
+    private var newSessionRow: SidebarRow!, newBotRow: SidebarRow!
+    private var noBotsTop: NSLayoutConstraint!
+    private let listTitle = makeLabel("Mieru Desk", size: 11, weight: .semibold, color: Theme.inkSoft)
+    private var addButton: ActionButton!, stopButton: ActionButton!, viewOptions: NSPopUpButton!
+    let noBots = makeLabel("No bots yet. A bot is a teammate with a name and a job, which you message like a chat.", size: 12, color: Theme.inkSoft)
+
+    /// `tell` false when the caller shows its own conversation next.
+    func setTeamMode(_ on: Bool, tell: Bool = true) {
+        modeSwitch.selectedSegment = on ? 1 : 0
+        guard on != teamMode else { return }
+        teamMode = on
+        mieruDefaults.set(on, forKey: "teamMode")
+        showMode()
+        reload()
+        if tell { onMode?(on) }
+    }
+    private func showMode() {
+        newSessionRow.isHidden = teamMode
+        newBotRow.isHidden = !teamMode
+        listTitle.stringValue = teamMode ? "Mieru Teammates" : "Mieru Desk"
+        search.what = teamMode ? "Search bots and rooms" : "Search sessions"
+        addButton.isHidden = teamMode       // its sections have their own
+        archiveRow?.isHidden = teamMode
+    }
+
     /// Folders put away with Archive Folder: hidden from the list, kept by the harness.
     static var archivedWorkspaces: Set<String> {
         get { Set(UserDefaults.standard.stringArray(forKey: "archivedWorkspaces") ?? []) }
@@ -115,16 +155,22 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
         addSubview(logo)
 
         search.onChange = { [weak self] in self?.reload() }
+        newSessionRow = SidebarRow("New Session", symbol: "square.and.pencil") { [weak self] in self?.onNewSession?(nil) }
+        newBotRow = SidebarRow("New Bot", symbol: "person.badge.plus") { [weak self] in self?.onNewBot?(nil) }
         let navs = vstack([
-            SidebarRow("New Session", symbol: "square.and.pencil") { [weak self] in self?.onNewSession?(nil) },
+            newSessionRow, newBotRow,
             search,
             SidebarRow("Plugins", symbol: "puzzlepiece.extension") { [weak self] in self?.onNav?("plugins") },
             SidebarRow("Automation Tasks", symbol: "clock.arrow.circlepath") { [weak self] in self?.onNav?("automation") },
         ], spacing: 0)
 
-        let wsTitle = makeLabel("Workspaces", size: 11, weight: .semibold, color: Theme.inkSoft)
-        let addWs = ActionButton("", symbol: "plus", size: 12) { [weak self] in self?.onAddWorkspace?() }
-        addWs.toolTip = "Add a workspace folder"
+        addButton = ActionButton("", symbol: "plus", size: 12) { [weak self] in
+            self?.onAddWorkspace?()
+        }
+        addButton.toolTip = "Add a workspace folder"
+        stopButton = ActionButton("", symbol: "stop.circle", size: 12) { [weak self] in self?.onStopTeam?() }
+        stopButton.toolTip = "Stop all bots"
+        stopButton.isHidden = true
         let view = NSPopUpButton(frame: .zero, pullsDown: true)
         view.isBordered = false
         view.addItem(withTitle: "")
@@ -142,9 +188,15 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
             guard let self = self else { return }
             self.collapsed = Set(self.roots.map { $0.id }); self.reload()
         })
+        view.menu?.addItem(ClosureMenuItem(SidebarView.useSecretary) { [weak self] in self?.onSecretary?(Team.secretary == nil) })
         view.menu?.delegate = self
         view.toolTip = "View options"
-        let wsBar = hstack([wsTitle, NSView(), view, addWs], spacing: 6)
+        viewOptions = view
+        let wsBar = hstack([listTitle, NSView(), stopButton, view, addButton], spacing: 6)
+
+        modeSwitch.selectedSegment = teamMode ? 1 : 0
+        modeSwitch.onPick = { [weak self] i in self?.setTeamMode(i == 1) }
+        addSubview(modeSwitch)
 
 
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("c"))
@@ -153,6 +205,7 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
         // One column, always as wide as the list: rows never run past its right edge.
         outline.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         outline.outlineTableColumn = col
+        outline.autoresizesOutlineColumn = false      // it would grow by each level's indent
         outline.headerView = nil
         outline.backgroundColor = .clear
         outline.dataSource = self
@@ -195,8 +248,19 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
         rule.boxType = .separator
 
         let i = SidebarView.inset
-        for v in [navs, wsBar, scroll, archiveRow, rule, foot] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        noBots.maximumNumberOfLines = 0
+        noBots.lineBreakMode = .byWordWrapping
+        noBots.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        noBots.isHidden = true
+        for v in [navs, wsBar, scroll, archiveRow, rule, foot, noBots] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        showMode()
+        noBotsTop = noBots.topAnchor.constraint(equalTo: scroll.topAnchor, constant: 4)
         NSLayoutConstraint.activate([
+            modeSwitch.centerYAnchor.constraint(equalTo: logo.centerYAnchor),
+            modeSwitch.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -i),
+            noBotsTop,
+            noBots.leadingAnchor.constraint(equalTo: leadingAnchor, constant: i + 2),
+            noBots.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(i + 2)),
             logoLead,
             logoY,
             logo.heightAnchor.constraint(equalToConstant: 17),
@@ -294,7 +358,34 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
                 self.reload()
             }
         }
+        if teamMode {
+            func hit(_ s: String...) -> Bool { q.isEmpty || s.contains { $0.lowercased().contains(q) } }
+            let rooms = SidebarNode(.section, SidebarView.roomsId, "Meeting Rooms"), bots = SidebarNode(.section, SidebarView.botsId, "Teammates")
+            rooms.children = Rooms.all.filter { r in hit(r.name) || r.messages.contains { hit($0.text) } }.map { SidebarNode(.room, $0.id, $0.name) }
+            let folders = ws.ordered.map { (id: $0.id, title: $0.title.isEmpty ? ($0.path as NSString).lastPathComponent : $0.title) }
+            for f in Team.byFolder(Team.bots, folders) {
+                let g = SidebarNode(.group, SidebarView.botsId + f.id, f.title)
+                g.workspaceId = f.id
+                g.children = f.bots.filter { hit($0.name, $0.job, f.title) }.map { SidebarNode(.bot, $0.id, $0.name) }
+                if !g.children.isEmpty { bots.children.append(g) }
+            }
+            noBots.isHidden = !Team.bots.isEmpty
+            stopButton.isHidden = !Team.bots.contains { (botStatus?($0) ?? .idle) != .idle }
+            roots = [Team.secretary].compactMap { $0 }.filter { hit($0.name) }.map { SidebarNode(.bot, $0.id, $0.name) }
+                + [rooms, bots].filter { q.isEmpty || !$0.children.isEmpty }
+            syncing = true
+            outline.reloadData()
+            for r in roots where !q.isEmpty || !collapsed.contains(r.id) { outline.expandItem(r); expandGroups(r, all: !q.isEmpty) }
+            select(selectedSession)
+            syncing = false
+            noBotsTop.constant = outline.numberOfRows > 0 ? outline.rect(ofRow: outline.numberOfRows - 1).maxY + 6 : 4
+            return
+        }
+        noBots.isHidden = true
+        stopButton.isHidden = true
         func keep(_ id: String) -> Bool {
+            // A bot's conversation is listed under Mieru Teammates.
+            if Team.bot(session: id) != nil { return false }
             if !showArchived && ws.archived.contains(id) { return false }
             if let s = ss.sessions[id], s.subagent || s.parent != nil { return false }
             return q.isEmpty || ss.title(id).lowercased().contains(q) || found[id] != nil
@@ -329,10 +420,23 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
         syncing = false
     }
 
+    private func expandGroups(_ n: SidebarNode, all: Bool = false) {
+        for g in n.children where g.kind == .group && (all || !collapsed.contains(g.id)) { outline.expandItem(g) }
+    }
+
     func select(_ id: String?) {
         selectedSession = id
         syncing = true
         defer { syncing = false }
+        if teamMode {
+            // A room by its own id, a bot by its conversation's.
+            let want = id.flatMap { Team.bot(session: $0)?.id } ?? id
+            var all: [SidebarNode] = roots
+            for r in roots { all += r.children; for g in r.children { all += g.children } }
+            let row = all.first { $0.id == want }.map { outline.row(forItem: $0) } ?? -1
+            if row >= 0 { outline.selectRowIndexes([row], byExtendingSelection: false) } else { outline.deselectAll(nil) }
+            return
+        }
         for r in roots { for c in r.children where c.id == id {
             let row = outline.row(forItem: c)
             if row >= 0 { outline.selectRowIndexes([row], byExtendingSelection: false); outline.scrollRowToVisible(row) }
@@ -344,19 +448,37 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
 
     func outlineView(_ o: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int { (item as? SidebarNode)?.children.count ?? roots.count }
     func outlineView(_ o: NSOutlineView, child index: Int, ofItem item: Any?) -> Any { (item as? SidebarNode)?.children[index] ?? roots[index] }
-    func outlineView(_ o: NSOutlineView, isItemExpandable item: Any) -> Bool { (item as? SidebarNode)?.kind != .session }
-    func outlineView(_ o: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat { 28 }
-    func outlineView(_ o: NSOutlineView, shouldSelectItem item: Any) -> Bool { (item as? SidebarNode)?.kind == .session }
+    func outlineView(_ o: NSOutlineView, isItemExpandable item: Any) -> Bool { let k = (item as? SidebarNode)?.kind; return k == .section || k == .workspace || k == .group }
+    func outlineView(_ o: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat { { let k = (item as? SidebarNode)?.kind; return k == .bot || k == .room ? 42 : 28 }() }
+    func outlineView(_ o: NSOutlineView, shouldSelectItem item: Any) -> Bool { let k = (item as? SidebarNode)?.kind; return k == .session || k == .bot || k == .room }
     func outlineViewItemDidCollapse(_ n: Notification) { if !syncing, let i = n.userInfo?["NSObject"] as? SidebarNode { collapsed.insert(i.id) } }
-    func outlineViewItemDidExpand(_ n: Notification) { if !syncing, let i = n.userInfo?["NSObject"] as? SidebarNode { collapsed.remove(i.id) } }
+    func outlineViewItemDidExpand(_ n: Notification) { if !syncing, let i = n.userInfo?["NSObject"] as? SidebarNode { collapsed.remove(i.id); expandGroups(i) } }
 
     func outlineView(_ o: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { SidebarRowView() }
 
     func outlineView(_ o: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let n = item as? SidebarNode else { return nil }
         switch n.kind {
+        case .bot:
+            return Team.bot(id: n.id).map(botCell)
+        case .room:
+            return Rooms.room(n.id).map(roomCell)
+        case .group:
+            let l = makeLabel(n.title, size: 11.5, weight: .medium, color: Theme.inkSoft)
+            l.lineBreakMode = .byTruncatingMiddle
+            l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            let icon = NSImageView(image: symbol("folder", n.title, size: 11.5))
+            icon.contentTintColor = Theme.inkSoft
+            let plus = ActionButton("", symbol: "plus", size: 10) { [weak self] in self?.onNewBot?(n.workspaceId) }
+            plus.toolTip = "New bot in \(n.title)"
+            plus.setAccessibilityLabel(plus.toolTip)
+            plus.isHidden = n.workspaceId?.isEmpty != false
+            let cell = NSTableCellView()
+            pin(hstack([icon, l, NSView(), plus], spacing: 6), in: cell, NSEdgeInsets(top: 4, left: 2, bottom: 4, right: 0))
+            cell.toolTip = workspaces?.workspaces[n.workspaceId ?? ""]?.path
+            return cell
         case .section, .workspace:
-            let icon = NSImageView(image: symbol(n.kind == .section ? "pin" : "folder", n.title, size: 15))
+            let icon = NSImageView(image: symbol(n.kind == .workspace ? "folder" : n.id == SidebarView.roomsId ? "person.3" : n.id == SidebarView.botsId ? "person.2" : "pin", n.title, size: n.id == SidebarView.roomsId ? 12 : 15))
             icon.contentTintColor = Theme.inkSoft
             icon.widthAnchor.constraint(equalToConstant: 20).isActive = true
             let l = makeLabel(n.title, size: 13, weight: .medium, color: Theme.ink)
@@ -367,11 +489,17 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
                 let plus = ActionButton("", symbol: "plus", size: 11) { [weak self] in self?.onNewSession?(n.id) }
                 plus.toolTip = "New session in \(n.title)"
                 views.append(plus)
+            } else if n.id == SidebarView.roomsId || n.id == SidebarView.botsId {
+                let rooms = n.id == SidebarView.roomsId
+                let plus = ActionButton("", symbol: "plus", size: 11) { [weak self] in rooms ? self?.onNewRoom?() : self?.onNewBot?(nil) }
+                plus.toolTip = rooms ? "New meeting room" : "New bot"
+                plus.setAccessibilityLabel(plus.toolTip)
+                views.append(plus)
             }
             let row = hstack(views, spacing: 8)
             let cell = NSTableCellView()
             // Ends inside the selection lane (8pt in from the list's edge), as the left side does.
-            pin(row, in: cell, NSEdgeInsets(top: 4, left: 0, bottom: 4, right: 14))
+            pin(row, in: cell, NSEdgeInsets(top: 4, left: 0, bottom: 4, right: 0))
             return cell
         case .session:
             let s = sessions?.sessions[n.id]
@@ -404,20 +532,66 @@ final class SidebarView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate 
             let row = hstack(parts, spacing: 7)
             row.alignment = .centerY
             let cell = NSTableCellView()
-            pin(row, in: cell, NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 18))
+            pin(row, in: cell, NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 4))
             cell.setAccessibilityLabel(n.title + (n.archived ? ", archived" : "") + ((s?.running ?? false) ? ", working" : ""))
             return cell
         }
     }
 
+    static let roomsId = "§rooms", botsId = "§bots", useSecretary = "Use the Secretary"
+
+    /// A bot: its picture, name, job, and a dot while it works (blue) or waits for you (orange).
+    private func botCell(_ b: Bot) -> NSView {
+        let own = b.id == Team.secretaryId, status = botStatus?(b) ?? .idle
+        let job = b.job.split(separator: "\n").first.map(String.init)
+        let cell = SidebarView.faceCell(FaceView(b.look, side: 28), b.name, own ? "Shares out the work" : job ?? "No job written", status, unread: own && Rooms.unread.contains(b.id))
+        cell.toolTip = status == .idle ? (b.job.isEmpty ? nil : b.job) : status.rawValue
+        return cell
+    }
+
+    /// A meeting room: up to four of its bots, its name, and who is in it.
+    private func roomCell(_ r: Room) -> NSView {
+        let bots = Rooms.members(r), faces = bots.prefix(4).map { FaceView($0.look, side: bots.count == 1 ? 28 : 13) as NSView }
+        let grid = vstack(stride(from: 0, to: faces.count, by: 2).map { hstack(Array(faces[$0..<min($0 + 2, faces.count)]), spacing: 2) }, spacing: 2)
+        let box = NSView()
+        box.translatesAutoresizingMaskIntoConstraints = false
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(grid)
+        NSLayoutConstraint.activate([box.widthAnchor.constraint(equalToConstant: 28), box.heightAnchor.constraint(equalToConstant: 28),
+                                     grid.centerXAnchor.constraint(equalTo: box.centerXAnchor), grid.centerYAnchor.constraint(equalTo: box.centerYAnchor)])
+        let busy = r.tasks.filter { $0.started }.compactMap { Team.bot(id: $0.bot) }.map { botStatus?($0) ?? .idle }
+        let status: Backend.BotStatus = busy.contains(.waiting) ? .waiting : r.tasks.isEmpty ? .idle : .working
+        return SidebarView.faceCell(box, r.name, bots.isEmpty ? "No bots yet" : bots.map { $0.name }.joined(separator: ", "), status, unread: Rooms.unread.contains(r.id))
+    }
+
+    static func faceCell(_ face: NSView, _ title: String, _ under: String, _ status: Backend.BotStatus = .idle, unread: Bool = false) -> NSView {
+        let name = makeLabel(title, size: 13, weight: unread ? .bold : .medium)
+        let job = makeLabel(under, size: 11, color: Theme.inkSoft)
+        for l in [name, job] { l.lineBreakMode = .byTruncatingTail; l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
+        let dot = FillView(status == .working ? .systemBlue : status == .waiting ? .systemOrange : unread ? Theme.ink : .clear, radius: 3.5)
+        dot.widthAnchor.constraint(equalToConstant: 7).isActive = true
+        dot.heightAnchor.constraint(equalToConstant: 7).isActive = true
+        dot.isHidden = status == .idle && !unread       // its room goes to the words
+        let text = vstack([name, job], spacing: 1)
+        let row = hstack([face, text, NSView(), dot], spacing: 8)
+        row.alignment = .centerY
+        let cell = NSTableCellView()
+        pin(row, in: cell, NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 4))
+        cell.setAccessibilityLabel(title + ", " + (status == .idle && unread ? "new answers" : status.rawValue))
+        return cell
+    }
+
     func outlineViewSelectionDidChange(_ notification: Notification) {
-        guard !syncing, let n = outline.item(atRow: outline.selectedRow) as? SidebarNode, n.kind == .session else { return }
+        guard !syncing, let n = outline.item(atRow: outline.selectedRow) as? SidebarNode else { return }
+        if n.kind == .bot { onBot?(n.id); return }
+        if n.kind == .room { onRoom?(n.id); return }
+        guard n.kind == .session else { return }
         selectedSession = n.id
         onSelect?(n.id)
     }
 
     @objc private func doubleClick() {
-        guard let n = outline.item(atRow: outline.clickedRow) as? SidebarNode, n.kind != .session else { return }
+        guard let n = outline.item(atRow: outline.clickedRow) as? SidebarNode, n.kind == .section || n.kind == .workspace || n.kind == .group else { return }
         if outline.isItemExpanded(n) { outline.collapseItem(n) } else { outline.expandItem(n) }
     }
 }
@@ -431,12 +605,16 @@ extension SidebarView: NSMenuDelegate {
             switch n.kind {
             case .session: built = onSessionMenu?(n.id)
             case .workspace: built = onWorkspaceMenu?(n.id)
-            case .section: built = nil
+            case .section, .group: built = nil
+            case .bot: built = onBotMenu?(n.id)
+            case .room: built = onRoomMenu?(n.id)
             }
             for item in built?.items ?? [] { built?.removeItem(item); menu.addItem(item) }
         } else {
-            // The view-options menu: tick the archived toggle.
+            // The view-options menu: only what this list has, with what is on ticked.
+            for i in menu.items.dropFirst() { i.isHidden = (i.title == SidebarView.useSecretary) != teamMode }
             menu.items.first { $0.title == "Show Archived Sessions" }?.state = showArchived ? .on : .off
+            menu.items.first { $0.title == SidebarView.useSecretary }?.state = Team.secretary == nil ? .off : .on
         }
     }
 }
@@ -539,6 +717,13 @@ final class SidebarSearchRow: NSView, NSTextFieldDelegate {
     private var area: NSTrackingArea?
     var onChange: (() -> Void)?
     var text: String { field.stringValue }
+    /// What it searches, shown while empty.
+    var what = "" {
+        didSet {
+            field.placeholderAttributedString = NSAttributedString(string: what, attributes: [.foregroundColor: Theme.inkSoft, .font: NSFont.systemFont(ofSize: 13)])
+            field.setAccessibilityLabel(what)
+        }
+    }
 
     override init(frame: NSRect) {
         clear = ActionButton("", symbol: "xmark.circle.fill", size: 12) {}
@@ -550,11 +735,10 @@ final class SidebarSearchRow: NSView, NSTextFieldDelegate {
         field.drawsBackground = false
         field.focusRingType = .none
         field.font = .systemFont(ofSize: 13)
-        field.placeholderAttributedString = NSAttributedString(string: "Search sessions", attributes: [.foregroundColor: Theme.inkSoft, .font: NSFont.systemFont(ofSize: 13)])
         field.delegate = self
         field.cell?.isScrollable = true
         field.cell?.wraps = false
-        field.setAccessibilityLabel("Search sessions")
+        what = "Search sessions"
         clear.toolTip = "Clear"
         clear.isHidden = true
         clear.setHandler { [weak self] in self?.reset() }

@@ -111,7 +111,12 @@ enum LocalViewer {
         let html: String
         guard let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int else { return .failure(Kit.Failure(message: "There is no file at \(file.path).")) }
         if size == 0 { return .failure(Kit.Failure(message: "\(file.lastPathComponent) is empty.")) }
-        if Deck.isDeck(file.path) {
+        if Creation.isBoard(file.path) {
+            switch Creation.page(for: file) {
+            case .success(let h): html = h
+            case .failure(let f): return .failure(f)
+            }
+        } else if Deck.isDeck(file.path) {
             switch Deck.page(for: file) {
             case .success(let h): html = h
             case .failure(let f): return .failure(f)

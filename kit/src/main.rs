@@ -12,9 +12,19 @@
 //!   mieru-kit pptx-deck <path> <dir>   a PowerPoint file as deck JSON, its pictures written to <dir>
 //!   mieru-kit deck-pptx <out>      deck JSON on stdin (picture paths absolute), written as PowerPoint
 //!
+//!
+//!   mieru-kit creation-guide <board|slides>      what the agent is told to write one
+//!   mieru-kit creation-new <path>                an empty .board.json or .deck.json
+//!   mieru-kit creation-read <path> [<ids>]       its outline, or the elements with those ids
+//!   mieru-kit creation-edit <path> <history> [editor]   ops on stdin, applied all or none
+//!   mieru-kit creation-save <path> <history>     the slide editor's copy on stdin, written over the file
+//!   mieru-kit creation-history <path> <history>  the versions kept, newest first
+//!   mieru-kit creation-restore <path> <history> <id>    puts one of them back
+//!
 //! Errors go to stderr with a non-zero exit, in words a person can act on.
 
 mod annotate;
+mod creation;
 mod deck;
 mod docx;
 mod sheet;
@@ -36,6 +46,13 @@ fn main() {
         Some("deck-pptx") => args.get(1).ok_or("Where to?".to_string()).and_then(|p| stdin().and_then(|t| deck::export(&t, Path::new(p)))),
         Some("docx-read") => args.get(1).zip(args.get(2)).ok_or("Which file, and which folder for its pictures?".to_string()).and_then(|(p, d)| docx::read(Path::new(p), (d != "-").then(|| Path::new(d)))),
         Some("docx-write") => args.get(1).zip(args.get(2)).ok_or("From which file, and where to?".to_string()).and_then(|(p, o)| stdin().and_then(|t| docx::write(Path::new(p), &t, Path::new(o)))),
+        Some("creation-guide") => args.get(1).ok_or("Which type?".to_string()).and_then(|k| creation::guide(k)),
+        Some("creation-new") => args.get(1).ok_or("Which file?".to_string()).and_then(|p| creation::new(Path::new(p))),
+        Some("creation-read") => args.get(1).ok_or("Which file?".to_string()).and_then(|p| creation::outline(Path::new(p), args.get(2).map(String::as_str))),
+        Some("creation-edit") => args.get(1).zip(args.get(2)).ok_or("Which file, and where are its versions?".to_string()).and_then(|(p, h)| stdin().and_then(|t| creation::edit(Path::new(p), &t, Path::new(h), args.get(3).is_some_and(|a| a == "editor")))),
+        Some("creation-save") => args.get(1).zip(args.get(2)).ok_or("Which file, and where are its versions?".to_string()).and_then(|(p, h)| stdin().and_then(|t| creation::save(Path::new(p), &t, Path::new(h)))),
+        Some("creation-history") => args.get(1).zip(args.get(2)).ok_or("Which file, and where are its versions?".to_string()).and_then(|(p, h)| creation::history(Path::new(p), Path::new(h))),
+        Some("creation-restore") => args.get(1).zip(args.get(2)).zip(args.get(3)).ok_or("Which version?".to_string()).and_then(|((p, h), i)| creation::restore(Path::new(p), Path::new(h), i)),
         Some("--version") => Ok(env!("CARGO_PKG_VERSION").to_string()),
         _ => Err("usage: mieru-kit sheet-read <path> [<dir>] | sheet-write <path> <out> | annotate <path> | pptx-deck <path> <dir> | deck-pptx <out> | docx-read <path> <dir> | docx-write <path> <out> | md | md-blocks".into()),
     };

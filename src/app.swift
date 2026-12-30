@@ -11,7 +11,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     let right = RightPanel()
     private let titleLabel = makeLabel("Mieru", size: 14, weight: .semibold)
     private let subtitle = makeLabel("", size: 11.5, color: Theme.inkSoft)
-    private let tabs = NSSegmentedControl(labels: ["Chat", "Trajectory"], trackingMode: .selectOne, target: nil, action: nil)
+    private let tabs = PillSwitch([("Chat", nil), ("Trajectory", nil)], label: "What is shown")
     /// "in Mieru Workspace ⌄" under New Session: a quiet line of text that opens the folders.
     private let workspacePicker = NSButton()
     private let statusText = makeLabel("", size: 11.5, color: Theme.inkSoft)
@@ -20,6 +20,15 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private let statusIcon = NSImageView()
     private let usageText = makeLabel("", size: 11.5, color: Theme.inkSoft)
     private let contextMeter = ContextMeter()
+    /// The bot whose page this is, beside its name.
+    private let titleFace = FaceView(Face.made(from: ""), side: 30)
+    /// A bot's automation tasks, on its own page.
+    private lazy var tasksButton: ActionButton = ActionButton("Tasks", symbol: "clock.arrow.circlepath") { [weak self] in
+        guard let self = self, let b = self.pageBot else { return }
+        self.taskMenu(b).popUp(positioning: nil, at: NSPoint(x: 0, y: self.tasksButton.bounds.height + 4), in: self.tasksButton)
+    }
+    /// In a room: whether the Secretary shares out what names nobody.
+    private lazy var secretarySwitch = ActionButton("Secretary", symbol: "person.crop.circle.badge.checkmark", size: 11.5) { [weak self] in self?.toggleSecretary() }
     private lazy var footerFolder = ActionButton("Folder", symbol: "folder", size: 11.5) { [weak self] in self?.folderClicked() }
     private let footerBranch = ActionButton("main", symbol: "arrow.triangle.branch", size: 11.5) {}
     private var contextPopover: NSPopover?
@@ -53,11 +62,17 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private var projections: ProjectionStore?
     private var model: SessionModel?
     private var currentId: String?
+    /// The meeting room shown (room.swift); then there is no session.
+    private var roomId: String?
     /// A new session not created yet: the workspace it will go in.
     private var draft = false
     private var draftWorkspace: String?
     private var draftPreset: String?
     private var draftModel: (provider: String, model: String, effort: String?)?
+    private var roomScheduled = false
+    /// What the cards in a room are about, and the conversations of the bots that ask.
+    private var roomCards: String?
+    private var askModels: [String: SessionModel] = [:]
     private var draftAccess: String?
     private var draftSandbox: String?
     private var draftPlan: Bool?
@@ -185,11 +200,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         back.addSubview(main)
 
         // Header
-        tabs.selectedSegment = 0
-        tabs.target = self
-        tabs.action = #selector(switchView)
-        tabs.segmentStyle = .texturedRounded
-        tabs.controlSize = .small
+        tabs.onPick = { [weak self] _ in self?.switchView() }
         let more = NSPopUpButton(frame: .zero, pullsDown: true)
         more.isBordered = false
         more.addItem(withTitle: "")
@@ -217,7 +228,9 @@ final class MainWindow: NSObject, NSWindowDelegate {
         titleLabel.toolTip = "Double-click to rename"
         let titles = vstack([titleLabel, subtitle], spacing: 1)
         titles.detachesHiddenViews = true
-        let header = hstack([sideToggle, titles, NSView(), tabs, more, toggle], spacing: 10)
+        tasksButton.isHidden = true
+        titleFace.isHidden = true
+        let header = hstack([sideToggle, titleFace, titles, NSView(), tasksButton, tabs, more, toggle], spacing: 10)
         titles.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(250), for: .horizontal)
         titleLabel.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(250), for: .horizontal)
         subtitle.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(250), for: .horizontal)
@@ -285,7 +298,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
             spinner.centerXAnchor.constraint(equalTo: status.centerXAnchor), spinner.centerYAnchor.constraint(equalTo: status.centerYAnchor),
         ])
         footerStatus = status
-        let footer = hstack([status, footerFolder, footerBranch, composer.access, composer.sandbox, NSView(), contextMeter], spacing: 4)
+        secretarySwitch.isHidden = true
+        let footer = hstack([status, secretarySwitch, footerFolder, footerBranch, composer.access, composer.sandbox, NSView(), contextMeter], spacing: 4)
         main.addSubview(footer)
         main.addSubview(composer)
         buildNewSessionHero(in: main)
@@ -295,9 +309,15 @@ final class MainWindow: NSObject, NSWindowDelegate {
         overlay.maximumNumberOfLines = 6
         main.addSubview(overlay)
 
-        composer.onSend = { [weak self] text, att, notes in self?.send(text, att, kept: notes.map { ["type": "context", "text": $0] }) }
+        composer.onSend = { [weak self] text, att, notes in
+            guard let self = self else { return false }
+            if self.roomId != nil { return self.sendToRoom(text, att, notes) }
+            self.send(text, att, kept: notes.map { ["type": "context", "text": $0] })
+            return true
+        }
         composer.text.recall = { [weak self] in self?.history() ?? [] }
         composer.onStop = { [weak self] in self?.stop(nil) }
+        composer.onReturn = { [weak self] e in self?.transcript.answerCard(e) ?? false }
         composer.onUpload = { [weak self] url, done in self?.upload(url, done) }
         composer.suggest = { [weak self] token, start, done in self?.suggest(token, start, done) }
         composer.access.target = self
@@ -345,6 +365,29 @@ final class MainWindow: NSObject, NSWindowDelegate {
         sidebar.onNav = { [weak self] key in self?.nav(key) }
         sidebar.onSessionMenu = { [weak self] id in self?.sessionMenu(id) ?? NSMenu() }
         sidebar.onWorkspaceMenu = { [weak self] id in self?.workspaceMenu(id) ?? NSMenu() }
+        sidebar.onMode = { [weak self] team in self?.switchMode(team) }
+        sidebar.onBot = { [weak self] id in self?.openBot(id) }
+        sidebar.onNewBot = { [weak self] ws in self?.editBot(nil, in: ws) }
+        sidebar.onRoom = { [weak self] id in self?.openRoom(id) }
+        sidebar.onNewRoom = { [weak self] in self?.editRoom(nil) }
+        sidebar.onRoomMenu = { [weak self] id in self?.roomMenu(id) ?? NSMenu() }
+        sidebar.onSecretary = { [weak self] on in self?.useSecretary(on) }
+        sidebar.onBotMenu = { [weak self] id in self?.botMenu(id) ?? NSMenu() }
+        sidebar.onStopTeam = { [weak self] in self?.api?.backend.stopTeam() }
+        sidebar.botStatus = { [weak self] b in self?.api?.backend.status(of: b) ?? .idle }
+        Team.onChange = { [weak self] in
+            guard let self = self, self.sidebar.teamMode else { return }
+            self.sidebarSoon()
+            self.roomSoon()
+        }
+        Rooms.onReply = { room, name in Rooms.room(room).map { Notify.post("\(name) replied", Rooms.title($0), session: room) } }
+        transcript.onStopTask = { [weak self] task in self?.roomId.map { self?.api?.backend.stopRoom($0, task: task) } }
+        transcript.onBot = { [weak self] id in self?.openBot(id) }
+        transcript.onAnswer = { [weak self] name in
+            guard let self = self else { return }
+            self.window.makeFirstResponder(self.composer.text)
+            self.composer.text.insertText("@\(name) ", replacementRange: self.composer.text.selectedRange())
+        }
 
         let d = UserDefaults.standard
         rightShown = d.object(forKey: "rightPanel") as? Bool ?? true
@@ -496,6 +539,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
             if let self = self, id == self.currentId, self.right.selected == "memory" { self.right.memory.reload() }
             // A turn that stopped to ask (plan approval) already said so.
             guard let self = self, let ss = ss, self.approvals[id]?.isEmpty ?? true else { return }
+            // The room says it.
+            if self.api?.backend.hosts[id]?.forRoom == true { return }
             Notify.post("Turn ended", ss.title(id), session: id)
         }
         proj.onChange = { [weak self] sid, key in
@@ -504,6 +549,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
             if key == "userQuestions", let q = self.projections?.get(sid, key) as? J, !q.objs("active").isEmpty {
                 Notify.post("Question for you", self.sessions?.title(sid) ?? "", session: sid)
             }
+            if key == "userQuestions", self.roomId != nil { self.renderCards() }
             guard sid == self.currentId else { return }
             if key == "userQuestions" || key == "plan" || key == "todos" || key == "*" { self.renderCards() }
             if key == "inbox" || key == "*" { self.renderQueue() }
@@ -515,16 +561,22 @@ final class MainWindow: NSObject, NSWindowDelegate {
         hub.onRequest = { [weak self] event, agent, request, reply in
             guard let self = self, event == "approval/request" else { reply(nil); return }
             self.approvals[agent, default: []].append((request, reply))
-            if agent == self.currentId { self.renderCards() }
+            if agent == self.currentId || self.roomId != nil { self.renderCards() }
             if !NSApp.isActive { NSApp.requestUserAttention(.criticalRequest) }
             Notify.post("Needs your approval", self.sessions?.title(agent) ?? "", session: agent)
             self.sidebarSoon()
+        }
+        // The turn ended without an answer: there is nothing left to allow.
+        hub.on("approval/withdrawn") { [weak self] v in
+            guard let self = self, let agent = (v as? [Any])?.first as? String ?? v as? String, self.approvals.removeValue(forKey: agent) != nil else { return }
+            if agent == self.currentId || self.roomId != nil { self.renderCards() }
         }
         hub.on("deepseek-account/session-expired") { [weak self] _ in
             showError("Your DeepSeek account session has expired. Sign in again in Settings.", in: self?.window)
         }
         hub.on("deepseek-account/model-sign-in-required") { [weak self] _ in self?.askForKey() }
         hub.on("credentials/record-updated") { [weak self] _ in self?.checkKey(); self?.reloadModelCatalog(again: true) }
+        hub.on("schedule/changed") { [weak self] _ in self?.refreshHeader() }
         hub.on("commands/change") { [weak self] _ in self?.commands = [:] }
         hub.on("agent-preset/selected") { [weak self] _ in self?.refreshControls() }
         hub.on("permission-presets/catalog-changed") { [weak self] _ in self?.loadCatalogs() }
@@ -539,6 +591,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         // A new install gets ~/Documents/Mieru Workspace; an existing list is left alone.
         withWorkspace { _ in }
         if let last = UserDefaults.standard.string(forKey: "lastSession") { open(last) } else { newSession(in: nil) }
+        if sidebar.teamMode { switchMode(true) }
         setStatus("", busy: false)
     }
 
@@ -552,6 +605,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         // Forget the open session, so attaching again loads it afresh instead of keeping the
         // cleared transcript ("Restart" left an empty chat until another session was opened).
         currentId = nil
+        leaveRoom()
         accountStream = nil
         for (_, list) in approvals { for a in list { a.reply(nil) } }
         approvals = [:]
@@ -594,7 +648,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         let signedIn = accountStatus == "credential-stored"
         sidebar.accountButton.title = signedIn || keyConfigured ? "Settings" : "Sign In or Add API Key"
         sidebar.accountButton.tint = signedIn || keyConfigured ? nil : .systemOrange
-        if current() != nil || draft { renderCards() }
+        if current() != nil || draft || roomId != nil { renderCards() }
     }
 
     func askForKey() {
@@ -609,7 +663,9 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     func open(_ id: String) {
         guard api != nil else { return }
+        if Rooms.room(id) != nil { return openRoom(id) }
         if id == currentId && !draft { return }
+        leaveRoom()
         model?.stop()
         let wasDraft = draft
         draft = false
@@ -617,8 +673,10 @@ final class MainWindow: NSObject, NSWindowDelegate {
         if wasDraft {
             applyDraftLayout()
         }
-        UserDefaults.standard.set(id, forKey: "lastSession")
+        // A bot's conversation is not what Chat comes back to.
+        if Team.bot(session: id) == nil { UserDefaults.standard.set(id, forKey: "lastSession") }
         transcript.clear()
+        transcript.empty.isHidden = true        // until it is known that there is nothing
         feedback = [:]
         let m = SessionModel(api: api!, sessionId: id)
         model = m
@@ -774,6 +832,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     }
 
     func newSession(in workspace: String?) {
+        leaveRoom()
         model?.stop()
         model = nil
         draft = true
@@ -896,6 +955,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     /// The messages of this session, oldest first.
     private func history() -> [String] {
+        if let r = roomId.flatMap(Rooms.room) { return r.messages.filter { $0.from.isEmpty && !$0.text.isEmpty }.map { $0.text } }
         var all = model?.items().filter { $0.kind == .user && !$0.text.isEmpty }.map { $0.text } ?? []
         // A command, or a message just sent, is not in the transcript (yet).
         if let t = sentHistory[current() ?? ""], !t.isEmpty, t != all.last { all.append(t) }
@@ -995,7 +1055,9 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     private func upload(_ url: URL, _ done: @escaping (String?) -> Void) {
         guard let data = try? Data(contentsOf: url) else { done(nil); return }
-        ensureSession { [weak self] id in
+        let room = roomId
+        func session(_ then: @escaping (String) -> Void) { if let r = room { then(r) } else { ensureSession(then) } }
+        session { [weak self] id in
             self?.api?.call("fileUploads/upload", ["agentId": id, "request": ["data": data.base64EncodedString(), "name": url.lastPathComponent]]) { r in
                 switch r {
                 case .success(let v): done((v as? J)?.str("receiptId"))
@@ -1006,6 +1068,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     }
 
     @objc func stop(_ sender: Any?) {
+        if let r = roomId { api?.backend.stopRoom(r); return }
         guard let id = current() else { return }
         api?.run("session/cancel", ["request": ["sessionId": id]], in: window)
     }
@@ -1182,7 +1245,64 @@ final class MainWindow: NSObject, NSWindowDelegate {
         if error && APIError(code: "", message: text).isMissingKey && session == currentId { renderCards() }
     }
 
+    /// The bot whose page this is: one in its conversation, or the Secretary in its room.
+    private var pageBot: Bot? {
+        if let r = roomId { return r == Team.secretaryId ? Team.bot(id: r) : nil }
+        return draft ? nil : currentId.flatMap { Team.bot(session: $0) }
+    }
+
+    /// What stands in for the messages until there are some: who is about to be written to.
+    private var emptyFor: (faces: [Face], words: [String]) = ([], [])
+    private func refreshEmpty(_ bot: Bot?) {
+        var faces = bot.map { [$0.look] } ?? [], words: [String] = []
+        if let r = roomId.flatMap(Rooms.room) {
+            if bot == nil { faces = Rooms.members(r).prefix(6).map { $0.look } }
+            words = [Rooms.title(r), bot == nil ? "Write to the bots in this room. Only their answers show here; click a bot's name to see its work."
+                : "Write what you need. I give it to the right bots and bring you their answers. They do not see this chat."]
+        } else if let b = bot {
+            words = [b.name, b.job.isEmpty ? "No job written yet. Double-click the name above to give \(b.name) one." : b.job]
+        }
+        guard (faces, words) != emptyFor else { return }
+        emptyFor = (faces, words)
+        transcript.empty.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        composer.text.placeholder = roomId == Team.secretaryId ? "Describe the work, or type @ to pick a bot yourself" : roomId != nil ? "Message the room, @ to pick a bot"
+            : bot.map { "Message \($0.name), / commands, @ files or sessions" } ?? ComposerText.usual
+        composer.text.needsDisplay = true
+        guard !words.isEmpty else { return }
+        let hint = makeLabel(words[1], size: 13, color: Theme.inkSoft)
+        hint.alignment = .center
+        hint.lineBreakMode = .byWordWrapping
+        hint.maximumNumberOfLines = 4
+        hint.cell?.truncatesLastVisibleLine = true
+        hint.preferredMaxLayoutWidth = 340
+        for v in [hstack(faces.map { FaceView($0, side: faces.count == 1 ? 64 : 44) }, spacing: 8), makeLabel(words[0], size: 18, weight: .semibold), hint] as [NSView] { transcript.empty.addArrangedSubview(v) }
+    }
+
     private func refreshHeader() {
+        let bot = pageBot
+        refreshEmpty(bot)
+        titleFace.isHidden = bot == nil
+        if let b = bot, b.look != titleFace.face { titleFace.face = b.look }
+        titleLabel.toolTip = bot == nil && roomId == nil ? "Double-click to rename" : "Double-click to edit"
+        tasksButton.isHidden = bot == nil
+        if let b = bot {
+            let n = api?.backend.schedules.of(b.id).filter { $0.str("status") == "active" }.count ?? 0
+            tasksButton.title = n == 0 ? " Tasks" : " Tasks \(n)"
+            tasksButton.toolTip = "What \(b.name) does by itself: at times you choose, or when another program calls"
+            tasksButton.setAccessibilityLabel(n == 0 ? "Automation tasks" : "Automation tasks, \(n) on")
+            tasksButton.invalidateIntrinsicContentSize()
+        }
+        if let r = roomId.flatMap(Rooms.room) {
+            titleLabel.stringValue = Rooms.title(r)
+            window.title = Rooms.title(r)
+            let names = Rooms.members(r).map { $0.name }
+            subtitle.stringValue = r.id == Team.secretaryId ? "Shares out what you write among your bots" : names.isEmpty ? "No bots yet" : names.joined(separator: ", ")
+            secretarySwitch.title = Rooms.secretary(r) == nil ? " Secretary off" : " Secretary on"
+            secretarySwitch.toolTip = Rooms.secretary(r) == nil ? "Name who a message is for with @. Turn on to have \(Team.bot(id: Team.secretaryId)?.name ?? "the Secretary") share it out."
+                : "A message that names nobody is shared out by \(Team.secretary?.name ?? ""), for one small request to a model. Turn off to always pick with @."
+            secretarySwitch.invalidateIntrinsicContentSize()
+            return
+        }
         if draft {
             titleLabel.stringValue = "New Session"
             subtitle.stringValue = ""
@@ -1191,6 +1311,14 @@ final class MainWindow: NSObject, NSWindowDelegate {
             return
         }
         guard let id = currentId else { return }
+        if let b = Team.bot(session: id) {
+            titleLabel.stringValue = b.name
+            window.title = b.name
+            let folder = workspaces?.workspaces[b.workspace].map { $0.title.isEmpty ? ($0.path as NSString).lastPathComponent : $0.title }
+            subtitle.stringValue = [b.job.split(separator: "\n").first.map(String.init), folder].compactMap { $0 }.joined(separator: " · ")
+            refreshFooter()
+            return
+        }
         // Its name has not arrived yet: say so, rather than "New Session".
         let t = model?.loaded == false && projections?.get(id, "title") == nil ? "Loading…" : sessions?.title(id) ?? "Session"
         titleLabel.stringValue = t
@@ -1238,6 +1366,11 @@ final class MainWindow: NSObject, NSWindowDelegate {
     }
 
     private func refreshRunning() {
+        if let r = roomId.flatMap(Rooms.room) {
+            composer.running = !r.tasks.isEmpty
+            let asks = roomAsks(r).isEmpty == false
+            return setStatus(asks ? "A bot needs you" : r.tasks.isEmpty ? "" : "Working…", busy: !asks && !r.tasks.isEmpty)
+        }
         let id = current()
         let running = id.flatMap { sessions?.sessions[$0]?.running } ?? false
         let streaming = model?.isStreaming ?? false
@@ -1311,11 +1444,11 @@ final class MainWindow: NSObject, NSWindowDelegate {
         footerFolder.title = " " + name
         footerFolder.toolTip = path ?? "The folder this session works in"
         footerFolder.invalidateIntrinsicContentSize()
-        guard let dir = path else { footerBranch.isHidden = true; return }
+        guard let dir = path, roomId == nil else { footerBranch.isHidden = true; return }
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let b = gitBranch(dir)
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self, self.roomId == nil else { return }
                 self.footerBranch.isHidden = b == nil
                 if let b = b { self.footerBranch.title = " " + b; self.footerBranch.invalidateIntrinsicContentSize() }
             }
@@ -1362,7 +1495,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
             }
         }
         if !draft || draftModel != nil { if let d = draftModel, draft { return d } }
-        if let d = catalog.obj("default"), let p = d.str("provider"), let m = d.str("model") { return (p, m, nil) }
+        if let d = catalog.obj("default"), let p = d.str("provider"), let m = d.str("model") { return (p, m, d.str("effort")) }
         return nil
     }
 
@@ -1497,6 +1630,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private func buildPlusMenu(_ menu: NSMenu) {
         while menu.items.count > 1 { menu.removeItem(at: 1) }
         menu.addItem(ClosureMenuItem("Attach Files…", symbol: "paperclip") { [weak self] in self?.attachFiles(nil) })
+        if roomId != nil { return }
         menu.addItem(.separator())
         let list = commands[commandScope()] ?? []
         // Read again in the background, so a skill installed a moment ago is there next time.
@@ -1564,6 +1698,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     }
     private func suggest(_ token: String, _ start: Int, refresh: Bool, _ done: @escaping ([Suggestion]) -> Void) {
         let q = String(token.dropFirst()).lowercased()
+        if let r = roomId.flatMap(Rooms.room) { return done(token.hasPrefix("@") ? roomNames(r, q, start) : []) }
         if token.hasPrefix("/") {
             let id = commandScope(), list = commands[id] ?? []
             // Read again while "/" is being typed (at most every few seconds): show what is
@@ -1616,6 +1751,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     // -- cards: approvals, questions, missing key --------------------------------------
 
     private func renderCards() {
+        if let r = roomId.flatMap(Rooms.room) { return renderRoomCards(r) }
         var cards: [NSView] = []
         var asks = false
         if let id = current() {
@@ -1683,10 +1819,11 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     private func approvalCard(_ session: String, _ index: Int, _ req: J) -> NSView {
         let tool = req.str("toolName") ?? "tool"
-        var views: [NSView] = [makeLabel(tool == "full_access" ? "Allow Full Access for this turn?" : "Allow \(humanize(tool.replacingOccurrences(of: "_", with: " ")))?", size: 14, weight: .semibold)]
+        var views: [NSView] = [makeLabel(req.str("title") ?? (tool == "full_access" ? "Allow Full Access for this turn?" : "Allow \(humanize(tool.replacingOccurrences(of: "_", with: " ")))?"), size: 14, weight: .semibold)]
         let reason = (req.obj("displayReason")?.str("en")) ?? req.str("reason")
         if let r = reason, !r.isEmpty { views.append(selectable(plain(r, size: 12.5, color: Theme.inkSoft))) }
-        if let cid = req.str("callId"), let it = model?.items().first(where: { $0.kind == .tool && $0.id == "c" + cid }) {
+        if let d = req.str("detail") { views.append(CodeBlockView(String(d.prefix(Team.maxText)), language: tool == "bash" ? "bash" : "text", header: false)) }
+        else if let cid = req.str("callId"), let it = (session == currentId ? model : askModels[session])?.items().first(where: { $0.kind == .tool && $0.id == "c" + cid }) {
             let detail = ToolText.body(it) ?? it.args.str("file_path") ?? it.args.str("url") ?? ToolText.title(it).detail
             if !detail.isEmpty {
                 let lang = it.name == "bash" ? "bash" : it.name == "pwsh" ? "powershell" : Highlighter.language(forPath: it.args.str("file_path") ?? "")
@@ -1696,7 +1833,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         if tool == "exit_plan_mode", let plan = (projections?.get(session, "plan") as? J)?.obj("pending"), let text = plan.str("plan") ?? plan.str("text") {
             for b in Markdown.blocks(text) { if case .text(let t) = b { views.append(selectable(t)) } }
         }
-        let allow = pushButton(tool == "exit_plan_mode" ? "Approve Plan" : tool == "full_access" ? "Allow This Turn" : "Allow Once", primary: true) { [weak self] in self?.answerApproval(session, index, "allowed-once") }
+        let allow = pushButton(tool == "exit_plan_mode" ? "Approve Plan" : tool == "full_access" || req.bool("turn") ? "Allow This Turn" : "Allow Once", primary: true) { [weak self] in self?.answerApproval(session, index, "allowed-once") }
         let reject = pushButton("Reject") { [weak self] in self?.answerApproval(session, index, "rejected") }
         reject.keyEquivalent = "\u{1b}"
         views.append(hstack([allow, reject, makeLabel("Return allows, Esc rejects", size: 11, color: Theme.inkSoft)], spacing: 8))
@@ -1879,11 +2016,21 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     private func buildMoreMenu(_ menu: NSMenu) {
         while menu.items.count > 1 { menu.removeItem(at: 1) }
+        if let r = roomId {
+            let built = roomMenu(r)
+            for item in built.items { built.removeItem(item); menu.addItem(item) }
+            return
+        }
         guard let id = current() else {
             menu.addItem(ClosureMenuItem("Add Workspace…") { [weak self] in self?.addWorkspace(nil) })
             return
         }
-        for item in sessionMenu(id).items.dropFirst() { item.menu?.removeItem(item); menu.addItem(item) }
+        // On a bot's page what is done to the bot, with Delete last.
+        let bot = pageBot
+        var own = bot.map { botMenu($0.id).items } ?? Array(sessionMenu(id).items.dropFirst())
+        let end = bot == nil ? [] : Array(own.suffix(2))
+        own.removeLast(end.count)
+        for item in own { item.menu?.removeItem(item); menu.addItem(item) }
         menu.addItem(.separator())
         menu.addItem(ClosureMenuItem("Side Chat", symbol: "bubble.left.and.bubble.right") { [weak self] in self?.openSideChat(nil) })
         menu.addItem(.separator())
@@ -1895,9 +2042,10 @@ final class MainWindow: NSObject, NSWindowDelegate {
         menu.addItem(ClosureMenuItem("Session Feedback…", symbol: "bubble.left") { [weak self] in
             prompt("Feedback about this session", in: self?.window) { t in self?.runCommand("/feedback \(t)") }
         })
+        for item in end { item.menu?.removeItem(item); menu.addItem(item) }
     }
 
-    @objc func renameCurrent() { if let id = current() { rename(id) } }
+    @objc func renameCurrent() { if let r = roomId { r == Team.secretaryId ? editBot(Team.bot(id: r)) : editRoom(Rooms.room(r)) } else if let b = pageBot { editBot(b) } else if let id = current() { rename(id) } }
 
     private func rename(_ id: String) {
         prompt("Rename session", value: sessions?.title(id) ?? "", in: window) { [weak self] t in
@@ -1959,14 +2107,18 @@ final class MainWindow: NSObject, NSWindowDelegate {
         plugins?.refresh()
     }
 
-    @objc func openAutomation(_ sender: Any?) {
+    /// Opens on the side the sidebar is on, at the bot whose page this is.
+    @objc func openAutomation(_ sender: Any?) { showAutomation(bot: pageBot?.id) }
+    private func showAutomation(bot: String?) {
         if automation == nil, let api = api, let hub = hub {
             automation = AutomationWindow(api: api, hub: hub)
             automation?.onOpenSession = { [weak self] id in self?.window.makeKeyAndOrderFront(nil); self?.open(id) }
+            automation?.onOpenBot = { [weak self] id in self?.window.makeKeyAndOrderFront(nil); self?.openBot(id) }
+            automation?.onHook = { [weak self] id in self?.automation.map { self?.editHook(id, in: $0.window) } }
             automation?.onNewTask = { [weak self] prompt in
                 guard let self = self else { return }
                 self.window.makeKeyAndOrderFront(nil)
-                self.newSession(in: nil)
+                self.newSessionAction(nil)
                 self.composer.text.string = prompt
                 self.composer.text.didChangeText()
                 self.composer.text.setSelectedRange(NSRange(location: (prompt as NSString).length, length: 0))
@@ -1975,10 +2127,13 @@ final class MainWindow: NSObject, NSWindowDelegate {
             automation?.sessionTitle = { [weak self] id in self?.sessions?.title(id) ?? id }
         }
         automation?.window.makeKeyAndOrderFront(nil)
-        automation?.reload()
+        automation?.show(team: bot != nil || sidebar.teamMode, bot: bot)
     }
 
-    @objc func newSessionAction(_ sender: Any?) { newSession(in: nil) }
+    @objc func newSessionAction(_ sender: Any?) {
+        sidebar.setTeamMode(false, tell: false)
+        newSession(in: nil)
+    }
 
     @objc func addWorkspace(_ sender: Any?) {
         let p = NSOpenPanel()
@@ -2192,7 +2347,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         right.show(sender.tag)
     }
 
-    @objc private func switchView() {
+    private func switchView() {
         let traj = tabs.selectedSegment == 1
         trajectory.isHidden = !traj
         transcript.isHidden = traj
@@ -2258,7 +2413,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         let paths = files.compactMap { $0.str("path") }.map { p -> String in
             p.hasPrefix("/") ? p : ((root ?? NSHomeDirectory()) as NSString).appendingPathComponent(p)
         }.filter { FileManager.default.fileExists(atPath: $0) && !AnteEngine.owns($0) && !$0.lowercased().hasSuffix(".svg") }   // an SVG is mostly a part of something else: its card opens it
-        if let deck = paths.first(where: { $0.lowercased().hasSuffix(".deck.json") }) { if !rightShown { toggleRight(nil) }; right.preview(deck); return }
+        if let deck = paths.first(where: { Creation.editable($0) }) { if !rightShown { toggleRight(nil) }; right.preview(deck); return }
         let rank = ["md", "pdf", "html", "htm", "xlsx", "csv", "docx", "pptx", "png", "jpg", "jpeg", "mp4", "mov"]
         guard let pick = paths.min(by: { (rank.firstIndex(of: ($0 as NSString).pathExtension.lowercased()) ?? 99) < (rank.firstIndex(of: ($1 as NSString).pathExtension.lowercased()) ?? 99) }) else { return }
         if LocalViewer.inBrowser(pick) || Documents.isDocument(pick) || root.map({ pick.hasPrefix($0 + "/") }) == true {
@@ -2437,9 +2592,350 @@ extension MainWindow {
 extension MainWindow: NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(stop(_:)): return current() != nil && composer.running
+        case #selector(stop(_:)): return (current() != nil || roomId != nil) && composer.running
         case #selector(renameCurrent), #selector(exportSession(_:)), #selector(openSideChat(_:)): return current() != nil
         default: return true
         }
+    }
+}
+
+// -- Mieru Teammates ----------------------------------------------------------------------
+
+extension MainWindow {
+    /// The sidebar went to Mieru Teammates or back: the conversation shown goes with it.
+    /// Teammates opens on the Secretary's chat.
+    private func switchMode(_ team: Bool) {
+        let onBot = currentId.flatMap { Team.bot(session: $0) } != nil
+        if team {
+            if onBot { sidebar.select(currentId); return }
+            if Team.secretary != nil { return openRoom(Team.secretaryId) }
+            if let b = mieruDefaults.string(forKey: "lastBot").flatMap({ Team.bot(id: $0) }) ?? Team.bots.first { openBot(b.id) }
+        } else if onBot || roomId != nil {
+            if let last = UserDefaults.standard.string(forKey: "lastSession"), Team.bot(session: last) == nil { open(last) } else { newSession(in: nil) }
+        } else {
+            sidebar.select(currentId)
+        }
+    }
+
+    func openBot(_ id: String) {
+        if id == Team.secretaryId { return openRoom(id) }
+        guard let api = api, let b = Team.bot(id: id) else { return }
+        mieruDefaults.set(id, forKey: "lastBot")
+        api.backend.botHost(b) { [weak self] r in
+            guard let self = self else { return }
+            switch r {
+            case .success(let h):
+                self.sessions?.reload()
+                self.open(h.id)
+                self.sidebar.select(h.id)
+                self.refreshHeader()
+            case .failure(let e): showError(e.message, in: self.window)
+            }
+        }
+    }
+
+    private func editBot(_ old: Bot?, in workspace: String? = nil) {
+        let folders = visibleWorkspaces.map { (id: $0.id, title: $0.title.isEmpty ? ($0.path as NSString).lastPathComponent : $0.title) }
+        guard !folders.isEmpty || old?.id == Team.secretaryId else { showError("Add a folder under Mieru Desk first: a bot works in one.", in: window); return }
+        let start = workspace.map { Bot(id: "", name: "", job: "", workspace: $0, color: 0, face: .random()) }
+        BotForm.ask(old, folders: folders, catalog: api?.backend.modelCatalog() ?? catalog, skills: { [weak self] in self?.api?.backend.skills(for: $0) ?? [] }, in: window, typed: start) { [weak self] made in
+            guard let self = self else { return }
+            guard let old = old else {
+                Team.bots.append(made)
+                self.sidebar.reload()
+                self.openBot(made.id)
+                return
+            }
+            // A conversation stays in the folder it started in, so a new folder means a new one.
+            let moved = made.workspace != old.workspace && old.id != Team.secretaryId
+            Team.update(old.id) { b in
+                let session = b.session
+                b = made
+                b.session = moved ? nil : session
+            }
+            if !moved, let s = Team.bot(id: old.id)?.session, let h = self.api?.backend.hosts[s] {
+                if (made.provider, made.model) != (old.provider, old.model) || made.effort != old.effort, let b = self.api?.backend { h.useModel(b.model(of: made)) }
+                h.reloadExtensions(added: [])     // the new name and job, from the next turn
+            }
+            self.sidebar.reload()
+            self.refreshHeader()
+            self.automation?.reload()
+            if moved { self.openBot(old.id) }
+        }
+    }
+
+    /// A bot's automation tasks: make one, and what can be done with each.
+    private func taskMenu(_ b: Bot) -> NSMenu {
+        guard let api = api else { return NSMenu() }
+        let mine = api.backend.schedules.of(b.id).map { e -> NSMenuItem in
+            let name = String((e.str("title") ?? "Task").prefix(50)), i = NSMenuItem(title: name, action: nil, keyEquivalent: "")
+            let failed = e.obj("lastDelivery")?.str("error"), detail = TaskForm.when(e) + "  " + (failed.map { "Did not go: \($0)" } ?? TaskForm.state(e))
+            let words = NSMutableAttributedString(string: name, attributes: [.font: NSFont.menuFont(ofSize: 0)])
+            words.append(NSAttributedString(string: "\n" + detail, attributes: [.font: NSFont.menuFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]))
+            i.attributedTitle = words
+            i.image = symbol(TaskForm.icon(e), name, size: 13)
+            i.submenu = makeMenu(TaskForm.actions(e, api: api, in: window).map { ClosureMenuItem($0.title, symbol: $0.symbol, $0.run) })
+            return i
+        }
+        let new = ClosureMenuItem("New Task…", symbol: "plus") { [weak self] in
+            if let w = self?.window { TaskForm.create(for: b, api: api, in: w) }
+        }
+        let hook = ClosureMenuItem("Webhook…", symbol: "link") { [weak self] in if let s = self { s.editHook(b.id, in: s.window) } }
+        hook.state = Team.bot(id: b.id)?.hook?.on == true ? .on : .off
+        return makeMenu([new, hook] + (mine.isEmpty ? [] : [nil] + mine) + [nil, ClosureMenuItem("All Automation Tasks…") { [weak self] in self?.showAutomation(bot: b.id) }])
+    }
+    private func editHook(_ id: String, in window: NSWindow) {
+        guard let api = api, let b = Team.bot(id: id) else { return }
+        let free = (b.session.flatMap { api.backend.hosts[$0]?.access } ?? api.backend.defaultAccess) == Access.full
+        HookForm.ask(b, open: free && id != Team.secretaryId, in: window) { [weak self] in
+            Hooks.serve(api.backend)
+            self?.automation?.reload()
+            if let why = Hooks.problem, Team.bot(id: id)?.hook?.on == true { showError(why, in: window) }
+        }
+    }
+    private func taskItem(_ b: Bot) -> NSMenuItem {
+        let i = NSMenuItem(title: "Automation Tasks", action: nil, keyEquivalent: "")
+        i.image = symbol("clock.arrow.circlepath", "Automation Tasks", size: 13)
+        i.submenu = taskMenu(b)
+        return i
+    }
+
+    private func botMenu(_ id: String) -> NSMenu {
+        if id == Team.secretaryId { return roomMenu(id) }
+        guard let b = Team.bot(id: id) else { return NSMenu() }
+        let fresh = ClosureMenuItem("New Conversation", symbol: "square.and.pencil") { [weak self] in
+            self?.api?.backend.leaveRooms(id)
+            Team.update(id) { $0.session = nil }
+            self?.openBot(id)
+        }
+        fresh.toolTip = "The earlier one stays, under Mieru Desk"
+        return makeMenu([
+            ClosureMenuItem("Edit Bot…", symbol: "pencil") { [weak self] in self?.editBot(b) },
+            taskItem(b),
+            fresh,
+            nil,
+            ClosureMenuItem("Delete Bot…", symbol: "trash") { [weak self] in
+                guard let self = self else { return }
+                let a = NSAlert()
+                a.messageText = "Delete \(b.name)?"
+                a.informativeText = "Its conversation is kept and appears under Mieru Desk. Its automation tasks and its webhook are deleted."
+                a.addButton(withTitle: "Delete")
+                a.addButton(withTitle: "Cancel")
+                a.beginSheetModal(for: self.window) { r in
+                    guard r == .alertFirstButtonReturn else { return }
+                    self.api?.backend.leaveRooms(id)
+                    self.api?.backend.hosts[b.session ?? ""]?.stopTeamWork()
+                    self.api?.backend.schedules.forget(bot: id)
+                    Hooks.save(id, token: nil, out: nil)
+                    Team.bots.removeAll { $0.id == id }
+                    for r in Rooms.all where r.bots.contains(id) { Rooms.update(r.id) { $0.bots.removeAll { $0 == id } } }
+                    self.sidebar.reload()
+                    self.refreshHeader()
+                }
+            },
+        ])
+    }
+}
+
+// -- meeting rooms (room.swift) -------------------------------------------------------------
+
+extension MainWindow {
+    func openRoom(_ id: String) {
+        guard api != nil, id != roomId, let r = Rooms.room(id) else { return }
+        leaveRoom()
+        model?.stop()
+        model = nil
+        draft = false
+        currentId = nil
+        applyDraftLayout()
+        roomId = id
+        if tabs.selectedSegment != 0 { showChat(nil) }
+        if !sidebar.teamMode { sidebar.setTeamMode(true, tell: false) }
+        transcript.clear()
+        // Its own tabs, but no folder, terminal or jobs of a session.
+        right.bind(api: nil, session: id, projections: nil)
+        if rightShown { setPanels(side: sideShown, right: false, opening: .right, remember: false) }
+        workspacePicker.isHidden = true
+        subtitle.isHidden = false
+        for v in [footerFolder, footerBranch, composer.access, composer.sandbox, contextMeter, tabs] as [NSView] { v.isHidden = true }
+        secretarySwitch.isHidden = id == Team.secretaryId
+        composer.inRoom = true
+        transcript.onAskSide = nil
+        sidebar.select(id)
+        refreshHeader()
+        usageText.stringValue = ""
+        renderQueue()
+        renderRoom()
+        transcript.scrollToEnd()
+        window.makeFirstResponder(composer.text)
+    }
+
+    /// Before a session or a new one is shown.
+    private func leaveRoom() {
+        guard roomId != nil else { return }
+        roomId = nil
+        roomCards = nil
+        dropAskModels(keep: [])
+        for v in [footerFolder, composer.access, composer.sandbox, contextMeter, tabs] as [NSView] { v.isHidden = false }
+        secretarySwitch.isHidden = true
+        composer.inRoom = false
+        transcript.onAskSide = { [weak self] text in self?.openSideChat(asking: text) }
+    }
+
+    private func roomSoon() {
+        guard roomId != nil, !roomScheduled else { return }
+        roomScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            self?.roomScheduled = false
+            self?.renderRoom()
+        }
+    }
+
+    private func renderRoom() {
+        guard let id = roomId else { return }
+        guard let r = Rooms.room(id) else {     // deleted, or the Secretary was turned off
+            leaveRoom()
+            return switchMode(true)
+        }
+        if Rooms.unread.remove(id) != nil { sidebarSoon() }
+        transcript.show(Rooms.items(r) { [weak self] b in
+            (self?.approvals[b.session ?? ""] ?? []).isEmpty ? self?.api?.backend.status(of: b) ?? .idle : .waiting
+        }, hasMore: false, loadEarlier: nil)
+        refreshHeader()
+        renderCards()
+    }
+
+    private func sendToRoom(_ text: String, _ files: [ComposerView.Attachment], _ notes: [String]) -> Bool {
+        guard let id = roomId, let backend = api?.backend else { return false }
+        var kept: [RoomFile] = []
+        for a in files {
+            if let r = a.receipt.flatMap(backend.upload) { kept.append(RoomFile(path: r.path, name: r.name)) }
+            else if let d = a.image, let p = try? backend.keepUpload(d, a.name.replacingOccurrences(of: "/", with: "_"), "img_" + ULID.make()) { kept.append(RoomFile(path: p, name: a.name, image: true)) }
+        }
+        let said = ([text] + notes).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        if let why = backend.post(id, text: said, files: kept) { showError(why, in: window); return false }
+        renderRoom()
+        transcript.scrollToEnd()
+        return true
+    }
+
+    /// The room's bots after "@", and all of them at once.
+    private func roomNames(_ r: Room, _ q: String, _ start: Int) -> [Suggestion] {
+        let bots = Rooms.members(r).filter { q.isEmpty || $0.name.lowercased().split(separator: " ").contains { $0.hasPrefix(q) } || $0.name.lowercased().hasPrefix(q) }
+        var out = bots.map { b in
+            Suggestion(title: b.name, detail: b.job.split(separator: "\n").first.map(String.init) ?? "", insert: "@\(b.name) ", replaceFrom: start, image: b.look.image(18))
+        }
+        if Rooms.members(r).count > 1, Rooms.everyone.hasPrefix(q) {
+            out.append(Suggestion(title: Rooms.everyone, detail: "Every bot here", insert: "@\(Rooms.everyone) ", replaceFrom: start, image: symbol("person.3", "Everyone", size: 12)))
+        }
+        return out
+    }
+
+    // -- what bots need from the user --
+
+    /// The bots at work here that wait for an answer, each with its approvals and questions.
+    private func roomAsks(_ r: Room) -> [(bot: Bot, session: String, approvals: [J], questions: [J])] {
+        var seen = Set<String>()
+        return r.tasks.filter { $0.started && seen.insert($0.bot).inserted }.compactMap { t in
+            guard let b = Team.bot(id: t.bot), let s = b.session else { return nil }
+            let asks = (approvals[s] ?? []).map { $0.request }
+            let questions = ((projections?.get(s, "userQuestions") as? J)?.objs("active") ?? []).filter { $0.str("state") != "answered" }
+            return asks.isEmpty && questions.isEmpty ? nil : (b, s, asks, questions)
+        }
+    }
+
+    private func renderRoomCards(_ r: Room) {
+        let asks = roomAsks(r)
+        dropAskModels(keep: Set(asks.filter { !$0.approvals.isEmpty }.map { $0.session }))
+        for a in asks where !a.approvals.isEmpty && askModels[a.session] == nil {
+            // What is to be allowed (the command, the file) is in the bot's own conversation.
+            guard let api = api else { break }
+            let m = SessionModel(api: api, sessionId: a.session)
+            askModels[a.session] = m
+            m.onChange = { [weak self, weak m] in
+                guard let m = m, m.loaded else { return }
+                m.onChange = nil
+                self?.renderCards()
+            }
+            m.start()
+        }
+        let noKey = !keyConfigured && accountStatus != "credential-stored" && r.messages.isEmpty
+        // Only when they change: an answer being typed must not be wiped by another bot's news.
+        let now = asks.map { a in a.session + a.approvals.map { ($0.str("callId") ?? "") + "\(askModels[a.session]?.loaded == true)" }.joined() + a.questions.map { $0.str("callId") ?? "" }.joined() }.joined(separator: "|") + "\(noKey)"
+        defer { refreshRunning() }
+        guard now != roomCards else { return }
+        roomCards = now
+        var cards: [NSView] = []
+        for a in asks {
+            let who = hstack([FaceView(a.bot.look, side: 20), makeLabel("\(a.bot.name) needs your \(a.approvals.isEmpty ? "answer" : "approval")", size: 12.5, weight: .medium)], spacing: 8)
+            who.alignment = .centerY
+            cards.append(who)
+            for (i, q) in a.approvals.enumerated() { cards.append(approvalCard(a.session, i, q)) }
+            cards += a.questions.map { questionCard(a.session, $0) }
+        }
+        if noKey { cards.append(keyCard()) }
+        transcript.setCards(cards, reveal: !asks.isEmpty)
+    }
+
+    private func dropAskModels(keep: Set<String>) {
+        for (s, m) in askModels where !keep.contains(s) { m.stop(); askModels[s] = nil }
+    }
+
+    // -- making and changing rooms --
+
+    private func editRoom(_ old: Room?) {
+        guard !Team.bots.isEmpty else { showError("Make a bot first, with New Bot: a room needs someone in it.", in: window); return }
+        RoomForm.ask(old, in: window) { [weak self] made in
+            guard let self = self else { return }
+            if let o = old {
+                for b in o.bots where !made.bots.contains(b) { for t in Rooms.room(o.id)?.tasks ?? [] where t.bot == b { self.api?.backend.stopRoom(o.id, task: t.id) } }
+                Rooms.update(o.id) { $0.name = made.name; $0.bots = made.bots; $0.secretary = made.secretary }
+            } else { Rooms.save(made) }
+            if made.secretary, Team.secretary == nil { Team.useSecretary(true) }
+            self.sidebar.reload()
+            old == nil ? self.openRoom(made.id) : self.renderRoom()
+        }
+    }
+
+    private func roomMenu(_ id: String) -> NSMenu {
+        guard let r = Rooms.room(id) else { return NSMenu() }
+        let own = id == Team.secretaryId
+        return makeMenu([
+            own ? ClosureMenuItem("Edit Secretary…", symbol: "pencil") { [weak self] in self?.editBot(Team.bot(id: id)) }
+                : ClosureMenuItem("Edit Room…", symbol: "pencil") { [weak self] in self?.editRoom(Rooms.room(id)) },
+        ] + (own ? Team.bot(id: id).map { [taskItem($0)] } ?? [] : []) + [
+            r.tasks.isEmpty ? nil : ClosureMenuItem("Stop Work", symbol: "stop.circle") { [weak self] in self?.api?.backend.stopRoom(id) },
+            ClosureMenuItem("Clear Messages…", symbol: "eraser") { [weak self] in
+                confirm("Clear the messages in \(Rooms.title(r))?", "What the bots did stays in their own conversations, and so do their files.", button: "Clear", in: self?.window) {
+                    self?.api?.backend.stopRoom(id)
+                    Rooms.update(id) { $0.messages = [] }
+                }
+            },
+            own ? ClosureMenuItem("Turn Off Secretary", symbol: "power") { [weak self] in self?.useSecretary(false) }
+                : ClosureMenuItem("Delete Room…", symbol: "trash") { [weak self] in
+                    confirm("Delete \(r.name)?", "Its messages are deleted. The bots, their own conversations and their files stay.", button: "Delete", in: self?.window) {
+                        self?.api?.backend.stopRoom(id)
+                        Rooms.delete(id)
+                    }
+                },
+        ])
+    }
+
+    /// Off: no message is shared out anywhere, and no tokens go to it.
+    private func useSecretary(_ on: Bool) {
+        if !on { for r in Rooms.all + [Rooms.room(Team.secretaryId)].compactMap({ $0 }) { for t in r.tasks where t.bot == Team.secretaryId { api?.backend.stopRoom(r.id, task: t.id) } } }
+        Team.useSecretary(on)
+        sidebar.reload()
+        guard roomId == Team.secretaryId, !on else { return refreshHeader() }
+        leaveRoom()
+        if let b = Team.bots.first { openBot(b.id) } else if let r = Rooms.all.first { openRoom(r.id) } else { sidebar.setTeamMode(false) }
+    }
+
+    private func toggleSecretary() {
+        guard let r = roomId.flatMap(Rooms.room) else { return }
+        let on = Rooms.secretary(r) == nil
+        if on, Team.secretary == nil { Team.useSecretary(true) }
+        Rooms.update(r.id) { $0.secretary = on }
+        refreshHeader()
     }
 }

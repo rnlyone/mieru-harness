@@ -185,6 +185,8 @@ struct Item {
     var children: [Item] = []
     /// For errors: the failure's code (TRANSPORT, TIMEOUT, HTTP_500…), when known.
     var code = ""
+    /// In a meeting room: who, and what it answers.
+    var line: RoomLine?
 }
 
 /// Splits `<think>…</think>` out of model text. Some models put their reasoning there
@@ -595,6 +597,11 @@ enum ToolText {
         case "update_goal": return ("Update goal", s("action") ?? "")
         case "exit_plan_mode": return ("Plan ready", "")
         case "schedule_create": return ("Schedule", s("title") ?? s("prompt") ?? "")
+        case "mcp__mieru__creation_guide": return ("Read the guide", s("type") == "slides" ? "Slides" : "Whiteboard")
+        case "mcp__mieru__creation_read": return ("Look at", s("path").map(Documents.stem) ?? "")
+        case "mcp__mieru__creation_edit": return ("Edit", s("path").map(Documents.stem) ?? "")
+        case "mcp__mieru__team_list": return ("Check the team", "")
+        case "mcp__mieru__team_send": return ("Ask " + (s("to") ?? "a teammate"), s("message") ?? "")
         case "workflow": return ("Workflow", "")
         case "job_output": return ("Job output", s("job_id") ?? "")
         case "job_kill": return ("Stop job", s("job_id") ?? "")
