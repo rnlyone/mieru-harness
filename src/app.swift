@@ -2401,10 +2401,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
         let root = current().flatMap { workspaces?.workspace(of: $0)?.path } ?? model?.header.str("cwd")
         let abs = path.hasPrefix("/") ? path : ((root ?? NSHomeDirectory()) as NSString).appendingPathComponent(path)
         guard MainWindow.autoPreviewOutputs, !AnteEngine.owns(abs) else { return }
-        if !rightShown { toggleRight(nil) }
-        right.show(.browser)
-        right.browser.openNote(URL(fileURLWithPath: abs))
         if text.isEmpty { NoteBridge.shared.finish(abs) } else { NoteBridge.shared.write(abs, text) }
+        right.openNote(URL(fileURLWithPath: abs))
     }
 
     private func autoPreview(_ files: [J]) {
@@ -2413,12 +2411,11 @@ final class MainWindow: NSObject, NSWindowDelegate {
         let paths = files.compactMap { $0.str("path") }.map { p -> String in
             p.hasPrefix("/") ? p : ((root ?? NSHomeDirectory()) as NSString).appendingPathComponent(p)
         }.filter { FileManager.default.fileExists(atPath: $0) && !AnteEngine.owns($0) && !$0.lowercased().hasSuffix(".svg") }   // an SVG is mostly a part of something else: its card opens it
-        if let deck = paths.first(where: { Creation.editable($0) }) { if !rightShown { toggleRight(nil) }; right.preview(deck); return }
+        if let deck = paths.first(where: { Creation.editable($0) }) { right.preview(deck, asked: false); return }
         let rank = ["md", "pdf", "html", "htm", "xlsx", "csv", "docx", "pptx", "png", "jpg", "jpeg", "mp4", "mov"]
         guard let pick = paths.min(by: { (rank.firstIndex(of: ($0 as NSString).pathExtension.lowercased()) ?? 99) < (rank.firstIndex(of: ($1 as NSString).pathExtension.lowercased()) ?? 99) }) else { return }
         if LocalViewer.inBrowser(pick) || Documents.isDocument(pick) || root.map({ pick.hasPrefix($0 + "/") }) == true {
-            if !rightShown { toggleRight(nil) }
-            right.preview(root.map { pick.hasPrefix($0 + "/") ? String(pick.dropFirst($0.count + 1)) : pick } ?? pick)
+            right.preview(root.map { pick.hasPrefix($0 + "/") ? String(pick.dropFirst($0.count + 1)) : pick } ?? pick, asked: false)
         }
     }
 

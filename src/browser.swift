@@ -255,34 +255,6 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         onChange?()
     }
 
-    /// A note the agent is writing: its editor page, live, in a tab of its own (or the tab
-    /// already showing that file).
-    func openNote(_ file: URL) {
-        if let i = tabs.firstIndex(where: { same($0.url, file) || same($0.viewing, file) }) {
-            select(i)
-            // Reloaded live, so the writing shows from the start. A tab brought back from
-            // the last launch has no page yet: it gets one here.
-            let t = tabs[i]
-            t.url = file
-            t.viewing = file
-            let w = webView(for: t)
-            w.isHidden = false
-            w.loadFileURL(LocalViewer.livePage(for: file), allowingReadAccessTo: URL(fileURLWithPath: "/"))
-            refresh()
-            return
-        }
-        let tab = BrowserTab(url: nil, title: file.lastPathComponent)
-        tabs.append(tab)
-        select(tabs.count - 1)
-        tab.url = file
-        tab.viewing = file
-        let w = webView(for: tab)
-        w.isHidden = false
-        w.loadFileURL(LocalViewer.livePage(for: file), allowingReadAccessTo: URL(fileURLWithPath: "/"))
-        refresh()
-        onChange?()
-    }
-
     /// Shown in the panel: never an empty strip, there is always at least a New Tab.
     func activate() {
         if tabs.isEmpty { newTab(focus: false) }
@@ -337,7 +309,6 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
-        config.userContentController.add(NoteBridge.shared, name: "mieruNote")
         // Full screen for videos (public from macOS 12.3 only).
         config.preferences.setValue(true, forKey: "fullScreenEnabled")
         config.mediaTypesRequiringUserActionForPlayback = []
@@ -493,9 +464,9 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
             let near = u.resolvingSymlinksInPath().path.hasPrefix(BrowserPanel.reach(mine, workspaceRoot?()).resolvingSymlinksInPath().path + "/")
             if same(u, mine) || LocalViewer.isViewerPage(u) { decisionHandler(.allow); return }
             if near {
-                // In a frame a page shows what it likes; on its own a document gets its tab, and notes their page.
-                let own = action.targetFrame?.isMainFrame == false, ext = u.pathExtension.lowercased()
-                if !own, Documents.isDocument(u.path) || LocalViewer.markdown.contains(ext) {
+                // In a frame a page shows what it likes; on its own a document gets its tab.
+                let own = action.targetFrame?.isMainFrame == false
+                if !own, Documents.isDocument(u.path) {
                     decisionHandler(.cancel)
                     var f = URLComponents(url: u, resolvingAgainstBaseURL: false)
                     f?.fragment = nil; f?.query = nil

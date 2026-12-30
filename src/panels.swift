@@ -220,23 +220,30 @@ final class RightPanel: NSView {
     }
 
     /// A file of this session's workspace: documents, code and pictures in a tab of their own,
-    /// what a browser runs (Markdown, HTML) in the Browser.
-    func preview(_ path: String, source: Bool = false) {
+    /// web pages in the Browser. Not `asked` for: it does not take the place of what is being watched.
+    func preview(_ path: String, source: Bool = false, asked: Bool = true) {
         guard session != nil else { return }
-        let abs = path.hasPrefix("/") ? path : workspaceRoot?().map { ($0 as NSString).appendingPathComponent(path) }
+        let abs = path.hasPrefix("/") ? path : workspaceRoot?().map { ($0 as NSString).appendingPathComponent(path) }, aside = !asked && watching
         if !source, let f = abs {
-            if Documents.isDocument(f) { return openDocument(URL(fileURLWithPath: f)) }
-            if LocalViewer.inBrowser(f) { show(.browser); browser.openLocal(URL(fileURLWithPath: f)); return }
+            if Documents.isDocument(f) { return openFile(URL(fileURLWithPath: f), f, aside: aside) }
+            if LocalViewer.inBrowser(f) { if !aside { show(.browser); browser.openLocal(URL(fileURLWithPath: f)) }; return }
         }
-        openFile(URL(fileURLWithPath: abs ?? path), path)
+        openFile(URL(fileURLWithPath: abs ?? path), path, aside: aside)
     }
     func openDocument(_ file: URL) { openFile(file, file.path) }
+    /// A note the agent began to write: in front only of another document.
+    func openNote(_ file: URL) { openFile(file, file.path, aside: watching || opened && tabs.contains { $0.id == selected && $0.kind != .preview }) }
+    /// What is in front is being followed or worked in: files the agent opens by itself get their tab behind it.
+    private var watching: Bool {
+        guard opened, let t = tabs.first(where: { $0.id == selected }) else { return false }
+        return t.kind == .terminal || t.kind == .jobs && jobsRunning > 0 || t.doc?.dirty == true
+    }
 
-    private func openFile(_ file: URL, _ path: String) {
-        onReveal?()
+    private func openFile(_ file: URL, _ path: String, aside: Bool = false) {
+        if !aside { onReveal?() }
         let id = "preview:" + file.standardizedFileURL.path
         if !tabs.contains(where: { $0.id == id }) { tabs.append(fileTab(file, path)); rebuildStrip() }
-        select(id)
+        if !aside { select(id) }
         save()
     }
     private func fileTab(_ file: URL, _ path: String) -> Tab {

@@ -23,9 +23,9 @@ struct DocComment {
 enum Documents {
     static func isDocument(_ path: String) -> Bool {
         let ext = (path as NSString).pathExtension.lowercased()
-        return ext == "pdf" || LocalViewer.word.contains(ext) || LocalViewer.sheets.contains(ext) || LocalViewer.media.contains(ext) || Deck.isDeck(path) || Creation.isBoard(path)
+        return ext == "pdf" || LocalViewer.markdown.contains(ext) || LocalViewer.word.contains(ext) || LocalViewer.sheets.contains(ext) || LocalViewer.media.contains(ext) || Deck.isDeck(path) || Creation.isBoard(path)
     }
-    static let types = ["pdf", "docx", "doc", "rtf", "odt", "pptx", "json"] + LocalViewer.sheets.sorted() + LocalViewer.media.sorted()
+    static let types = ["pdf", "docx", "doc", "rtf", "odt", "pptx", "json", "md"] + LocalViewer.sheets.sorted() + LocalViewer.media.sorted()
 
     static func icon(_ path: String) -> String {
         let ext = (path as NSString).pathExtension.lowercased()
@@ -115,6 +115,9 @@ enum Documents {
             case .success(let l):
                 lines = l.flatMap { s in ["", "--- Sheet \(s.name) ---"] + s.rows.enumerated().map { i, r in "\(i + 1)\t" + r.map { $0 is NSNull ? "" : "\($0)" }.joined(separator: "\t") } }
             }
+        } else if LocalViewer.markdown.contains(ext) {
+            guard let t = try? String(contentsOf: file, encoding: .utf8) else { return .failure(BrowserRefusal(stringLiteral: "\(name) could not be read as text.")) }
+            lines = t.components(separatedBy: .newlines)
         } else {
             switch Word.read(file, media: nil) {
             case .failure(let f): return .failure(BrowserRefusal(stringLiteral: f.message))
@@ -230,7 +233,9 @@ class DocView: NSView {
         guard !url.path.lowercased().hasSuffix(".deck.json"), let was = seen, let d = Documents.modified(url), d != was else { return }
         seen = d
         if Creation.isBoard(url.path), let board = self as? WebDoc, board.loaded { board.boardReload() }
-        else if dirty { theirs = true; banner.isHidden = false } else { reload() }
+        else if dirty { theirs = true; banner.isHidden = false }
+        else if LocalViewer.markdown.contains(url.pathExtension.lowercased()) { NoteBridge.shared.finish(url.path) }     // in place, and not over the agent's writing
+        else { reload() }
     }
     /// Asked before writing over the file: true when someone else wrote it and the person has
     /// not been told. A tab that is not on screen does not look, so this looks itself. Once per
@@ -253,7 +258,7 @@ private final class WeakHandler: NSObject, WKScriptMessageHandler {
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) { to?.userContentController(c, didReceive: m) }
 }
 
-/// Word, spreadsheets and slides: a page of Mieru's own in a web view.
+/// Word, spreadsheets, slides and Markdown notes: a page of Mieru's own in a web view.
 final class WebDoc: DocView, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
     private var web: WKWebView?
     private var loads = 0
@@ -267,6 +272,7 @@ final class WebDoc: DocView, WKScriptMessageHandler, WKNavigationDelegate, WKUID
     private var isBoard: Bool { Creation.isBoard(url.path) }
     private var isWord: Bool { LocalViewer.word.contains(url.pathExtension.lowercased()) }
     private var isSheet: Bool { LocalViewer.sheets.contains(url.pathExtension.lowercased()) }
+    private var isNote: Bool { LocalViewer.markdown.contains(url.pathExtension.lowercased()) }
     /// The sheet, cells and scrolling to go back to after a reload.
     private var place: String?
 
@@ -274,8 +280,8 @@ final class WebDoc: DocView, WKScriptMessageHandler, WKNavigationDelegate, WKUID
         loads += 1
         loaded = false
         shown = []
-        let n = loads, file = url
-        seen = Documents.modified(file)
+        let n = loads, file = url, live = isNote && NoteBridge.shared.writing(url.path)
+        seen = Documents.modified(file) ?? .distantPast      // one that is not there yet is read when it is
         if web == nil { show([centered(makeLabel("Opening \(file.lastPathComponent)…", size: 12, color: Theme.inkSoft))]) }
         else if isSheet { ask("mieruPlace()") { [weak self] r in self?.place = r as? String } }
         else { ask("document.querySelector('#desk')?.scrollTop || 0") { [weak self] r in self?.scroll = (r as? NSNumber)?.doubleValue ?? 0 } }
@@ -289,6 +295,7 @@ final class WebDoc: DocView, WKScriptMessageHandler, WKNavigationDelegate, WKUID
                     return LocalViewer.write(o.html, for: file).map { .success(($0, URL(fileURLWithPath: "/"))) } ?? .failure(Kit.Failure(message: "There is no room to show \(file.lastPathComponent): the disk may be full."))
                 }
             }
+            else if live { r = .success((LocalViewer.livePage(for: file), URL(fileURLWithPath: "/"))) }
             else { r = LocalViewer.page(for: file) }
             DispatchQueue.main.async {
                 guard let self = self, self.loads == n else { return }
@@ -314,6 +321,7 @@ final class WebDoc: DocView, WKScriptMessageHandler, WKNavigationDelegate, WKUID
         let c = WKWebViewConfiguration()
         c.userContentController.add(WeakHandler(self), name: "mieruDoc")
         c.userContentController.add(DeckBridge.shared, name: "mieruDeck")
+        c.userContentController.add(NoteBridge.shared, name: "mieruNote")
         // Presenting and reading full screen (public from macOS 12.3 only).
         c.preferences.setValue(true, forKey: "fullScreenEnabled")
         let w = WKWebView(frame: .zero, configuration: c)
@@ -400,10 +408,21 @@ final class WebDoc: DocView, WKScriptMessageHandler, WKNavigationDelegate, WKUID
 
     func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let text = message.body as? String, let m = parseJSON(text) as? J, LocalViewer.file(message, m.str("path")) == url else { return }
-        if isBoard { if let w = message.webView { board(m, w) } } else if isSheet { sheet(m, text) } else { word(m) }
+        if isBoard { if let w = message.webView { board(m, w) } } else if isSheet { sheet(m, text) } else if isNote { note(m) } else { word(m) }
     }
 
     private func say(_ t: String) { run("mieruSay(\(jsonString(t)))") }
+
+    private func note(_ m: J) {
+        switch m.str("op") {
+        case "dirty": dirty = m.bool("on")
+        case "save":
+            guard let t = m.str("text") else { return }
+            guard !changedUnder() else { return saved(false, changedWhy) }
+            do { try Documents.replace(url) { try Data(t.utf8).write(to: $0) }; saved(true, "") } catch { saved(false, "Not saved: \(error.localizedDescription)") }
+        default: break
+        }
+    }
 
     private func sheet(_ m: J, _ text: String) {
         guard let o = word else { return }

@@ -601,6 +601,14 @@ func runDocTest(_ folder: String) -> Never {
         p.preview("a.csv"); p.preview("b.csv"); p.preview("a.csv")
         check(names(p) == ["a.csv", "b.csv"] && p.document?.url.lastPathComponent == "a.csv", "each document has one tab: \(names(p))")
         let kept = p.document
+        // What the agent opens by itself does not push aside what is being followed or changed.
+        p.show(.info); p.openNote(dir.appendingPathComponent("plan.md"))
+        check(p.selected == "info" && names(p).last == "plan.md", "a note the agent writes gets its tab behind the one in front: \(p.selected ?? "-"), \(names(p))")
+        p.preview("a.csv", asked: false); p.document?.dirty = true; p.preview("b.csv", asked: false)
+        check(p.document === kept, "a document with unsaved changes stays in front")
+        kept?.dirty = false; p.openNote(dir.appendingPathComponent("plan.md"))
+        check(p.document?.url.lastPathComponent == "plan.md", "in front of another document it does show")
+        p.close(p.selected ?? ""); p.preview("a.csv")
         p.bind(api: nil, session: "two", projections: nil)
         check(names(p).isEmpty, "another session does not show them")
         p.show(.browser); p.browser.newTab(URL(string: "http://127.0.0.1:9/two")!); p.opened = false
@@ -640,30 +648,45 @@ func runDocTest(_ folder: String) -> Never {
 
     let md = dir.appendingPathComponent("note.md")
     try? "# One\r\n\r\n<img src=x onerror=\"window.pwned = 1\">\r\n".write(to: md, atomically: true, encoding: .utf8)
-    if case .success(let (page, access)) = LocalViewer.page(for: md) {
-        let c = WKWebViewConfiguration()
-        c.userContentController.add(NoteBridge.shared, name: "mieruNote")
-        let w = WKWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 400), configuration: c)
-        window.contentView?.addSubview(w)
-        w.loadFileURL(page, allowingReadAccessTo: access)
-        func js(_ s: String) -> String { var out: String?; w.evaluateJavaScript("String(\(s))") { r, _ in out = r as? String ?? "" }; until(5) { out != nil }; return out ?? "" }
+    do {
+        let n = WebDoc(md)
+        window.contentView = n
+        func js(_ s: String) -> String { var out: String?; n.ask("String(\(s))") { out = $0 as? String ?? "" }; until(5) { out != nil }; return out ?? "" }
         func disk() -> String { (try? String(contentsOf: md, encoding: .utf8)) ?? "" }
-        func type(_ t: String) { _ = js("(src.value = '\(t)', src.dispatchEvent(new Event('input')), $('#save').disabled = false, 1)") }
+        func type(_ t: String) { _ = js("(src.value = '\(t)', src.dispatchEvent(new Event('input')), 1)"); until(5) { n.dirty } }
         func save() { _ = js("($('#save').click(), 1)") }
-        until(10) { !w.isLoading }
+        until(10) { n.loaded }
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         check(js("!!document.querySelector('#doc h1') && !window.pwned") == "true", "a note renders, and HTML in it runs no script")
         type("mine")
+        check(n.dirty, "a changed note asks before its tab closes")
         try? "theirs".write(to: md, atomically: true, encoding: .utf8)
         save()
-        until(5) { disk() != "theirs" || js("$('.note').textContent").contains("Changed") }
+        until(5) { disk() != "theirs" || js("$('.note').textContent").contains("changed") }
         check(disk() == "theirs", "saving a note does not write over a newer change on disk")
         save(); until(5) { disk() == "mine" }
         check(disk() == "mine", "saving again does")
-        type("mine too"); save(); until(5) { disk() == "mine too" }
-        check(disk() == "mine too", "and the next save is a plain one")
-        w.removeFromSuperview()
-    } else { check(false, "note page") }
+        type("mine too")
+        var kept: Bool?
+        n.save { kept = $0 }; until(5) { kept != nil }
+        check(kept == true && disk() == "mine too" && !n.dirty, "and saving as its tab closes is a plain one")
+        try? "# Baru".write(to: md, atomically: true, encoding: .utf8)
+        until(6) { js("doc.textContent").contains("Baru") }
+        check(js("doc.textContent").contains("Baru"), "it follows its file")
+        check((try? Documents.text(md, page: 1).get())?.contains("# Baru") == true, "the agent reads it as text")
+        // One the agent is writing: shown as it arrives, before the file is there.
+        let soon = dir.appendingPathComponent("soon.md")
+        NoteBridge.shared.write(soon.path, "# Satu\n\nDua\n\nTiga")
+        let l = WebDoc(soon)
+        window.contentView = l
+        var live = ""
+        until(10) { l.ask("doc.textContent + '|' + $('.note').textContent") { live = $0 as? String ?? "" }; return live.contains("Satu") }
+        check(live.contains("Satu") && live.contains("writing"), "a note shows while it is written: \(live.debugDescription)")
+        try? "# Satu\n\nSelesai".write(to: soon, atomically: true, encoding: .utf8)
+        NoteBridge.shared.finish(soon.path)
+        until(10) { l.ask("doc.textContent + '|' + $('#edit').disabled") { live = $0 as? String ?? "" }; return live.contains("Selesai") }
+        check(live.contains("Selesai") && live.hasSuffix("false"), "and can be edited once it is done: \(live.debugDescription)")
+    }
 
     print("== pdf")
     let pdf = dir.appendingPathComponent("made.pdf"), made = PDFDocument()
@@ -1460,8 +1483,18 @@ func runBotTasks(_ backend: Backend, _ check: @escaping (Bool, String) -> Void, 
             check(got == "level=max", "a new conversation starts at the bot's level: \(got)")
             ask("min") { got in
                 check(got == "level=disabled", "Off reaches the model too: \(got)")
-                Team.update("bot_a") { $0 = old }
-                done()
+                guard let h = backend.hosts[Team.bot(id: "bot_a")?.session ?? ""] else { check(false, "its conversation"); return done() }
+                print("== more pictures than the model takes")
+                let many = h.cwd + "/many"
+                try? FileManager.default.createDirectory(atPath: many, withIntermediateDirectories: true)
+                let dot = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+                for i in 0..<32 { try? dot?.write(to: URL(fileURLWithPath: many + "/\(i).png")) }
+                h.prompt([["type": "text", "text": "Look at many pictures"]]) { _ in }
+                wait(60, { h.lastReply.hasPrefix("seen=") }) {
+                    check(h.lastReply == "seen=10 first=True", "the older pictures go, the work goes on by itself, and the rest is remembered: \(h.lastReply)")
+                    Team.update("bot_a") { $0 = old }
+                    done()
+                }
             }
         }
         }

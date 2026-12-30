@@ -1806,6 +1806,7 @@ final class SessionHost {
         updatedAt = nowMs()
         backend.refreshMeta(id)
         set("sessionStats", ["turns": turns, "toolCalls": translator.toolCalls] as J)
+        if tooManyPictures(reason) { return }
         if pendingModel { applyModel() }
         offered = false
         if let back = teamFrom {
@@ -1837,6 +1838,40 @@ final class SessionHost {
             self?.reloadExtensions(added: [])
             if let q = next { self?.run(queued: q) }
         }
+    }
+
+    /// A model takes only so many pictures in one request, and Ante sends every one the conversation
+    /// has seen: past that each turn failed, for good. The older ones are taken out and the work goes
+    /// on where it stopped, for the same teammate. True when it does.
+    private func tooManyPictures(_ reason: J) -> Bool {
+        let why = (reason.obj("error")?.str("message") ?? "").lowercased()
+        guard why.contains("image"), ["too many images", "too much media", "many-image", "at most"].contains(where: why.contains), !id.isEmpty else { return false }
+        terminate()         // it saves the conversation as it ends
+        let f = URL(fileURLWithPath: backend.sessionsDir + "/" + (anteId ?? id) + "/dialog.json")
+        // Nothing left to take out: the failure stands, so this never goes round in circles.
+        guard let d = try? Data(contentsOf: f), let all = try? JSONSerialization.jsonObject(with: d), let less = Self.fewerPictures(all, keep: 10),
+              let out = try? JSONSerialization.data(withJSONObject: less), (try? out.write(to: f, options: .atomic)) != nil else { return false }
+        // Not from inside the engine's own event.
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, !self.running, !self.starting else { return }
+            self.notice("This model takes only so many pictures in one conversation: the older ones were left out, and the work goes on.", error: false)
+            self.run("Continue.\n" + UserText.hidden("The last request failed only because the conversation held too many pictures. The older ones were taken out; look at one again if you need it. Go on with my last request where you stopped."), from: self.teamFrom)
+        }
+        return true
+    }
+    /// Ante's saved conversation with only its `keep` newest pictures; nil when it has no more than those.
+    // ponytail: a fixed 10, for limits of 20 and up; read the limit from the error if a model with a lower one turns up.
+    static func fewerPictures(_ o: Any, keep: Int) -> Any? {
+        var seen = 0
+        func trim(_ o: Any) -> Any {
+            if let a = o as? [Any] { return Array(a.reversed().map(trim).reversed()) }      // the newest come last
+            guard let j = o as? J else { return o }
+            guard j.count == 1, j["Image"] is J else { return j.mapValues(trim) }
+            seen += 1
+            return seen <= keep ? j : ["Text": "[An older picture was here.]"] as J
+        }
+        let less = trim(o)
+        return seen > keep ? less : nil
     }
 
     /// Skills or MCP servers changed on disk (Plugins, or the agent itself installed one):

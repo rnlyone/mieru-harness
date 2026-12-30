@@ -80,8 +80,7 @@ enum LocalViewer {
 
     /// Kinds that open in the Browser tab rather than as a preview: it can edit or run them.
     static func inBrowser(_ path: String) -> Bool {
-        let ext = (path as NSString).pathExtension.lowercased()
-        return markdown.contains(ext) || html.contains(ext)
+        html.contains((path as NSString).pathExtension.lowercased())
     }
 
     /// A path typed in the address bar: /…, ~/…, or file://….
@@ -110,7 +109,7 @@ enum LocalViewer {
         let ext = file.pathExtension.lowercased()
         let html: String
         guard let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int else { return .failure(Kit.Failure(message: "There is no file at \(file.path).")) }
-        if size == 0 { return .failure(Kit.Failure(message: "\(file.lastPathComponent) is empty.")) }
+        if size == 0, !markdown.contains(ext) { return .failure(Kit.Failure(message: "\(file.lastPathComponent) is empty.")) }
         if Creation.isBoard(file.path) {
             switch Creation.page(for: file) {
             case .success(let h): html = h
@@ -219,7 +218,7 @@ enum LocalViewer {
         body{display:flex;flex-direction:column;height:100vh;overflow:hidden}
         .bar{display:flex;gap:8px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--head)}
         .bar .name{font-weight:600;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-        .bar .note{color:var(--soft);white-space:nowrap}
+        .bar .note{color:var(--soft);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
         button{font:inherit;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:6px;padding:3px 10px;cursor:pointer}
         button:disabled{opacity:.45;cursor:default}
         button.on{background:var(--sel)}
@@ -252,7 +251,8 @@ enum LocalViewer {
         let text = \(jsonString(text)), live = \(live ? "true" : "false"), dirty = false, seq = 0, shown = 0;
         const $ = s => document.querySelector(s), doc = $('#doc'), src = $('#src');
         $('.name').textContent = path.split('/').pop();
-        const post = m => window.webkit.messageHandlers.mieruNote.postMessage(JSON.stringify(m));
+        const post = (m, to = 'mieruNote') => window.webkit.messageHandlers[to].postMessage(JSON.stringify(m));
+        const mark = on => { dirty = on; post({op:'dirty', path, on}, 'mieruDoc'); };
         const skeleton = '<div class="skeleton"><i class="h"></i><i></i><i></i><i></i><i></i></div>';
         function paint(html, growing){
           const before = doc.children.length;
@@ -267,18 +267,19 @@ enum LocalViewer {
           $('#save').disabled = live || !dirty;
           $('.note').textContent = live ? 'The agent is writing…' : (dirty ? 'Edited' : '');
         }
-        window.mieruStream = (html, done) => { live = !done; paint(html, !done); state(); };
+        window.mieruStream = (html, done) => { if (dirty) return; live = !done; paint(html, !done); state(); };
         window.mieruLoad = (t, html) => { if (dirty) return; text = t; src.value = t; live = false; paint(html, false); state(); };
         window.mieruRendered = (id, html) => { if (id === seq) paint(html, false); };
-        // `text` is the file as the page last knew it: a save says so, and a file that has changed since is not written over unasked.
-        let sent = '', overwrite = false;
-        window.mieruSaved = (ok, msg) => { if (ok) { dirty = false; text = sent; overwrite = false; } $('.note').textContent = ok ? 'Saved' : msg; $('#save').disabled = ok; };
-        window.mieruConflict = () => { overwrite = true; $('.note').textContent = 'Changed on disk since you opened it. Save again to overwrite.'; };
+        let sent = '';
+        const save = () => { sent = src.value; post({op:'save', path, text: sent}, 'mieruDoc'); };
+        // Typed on while it was being saved: still not saved.
+        window.mieruSaved = (ok, msg) => { if (ok) { text = sent; mark(src.value !== sent); } state(); $('.note').textContent = ok ? (dirty ? 'Edited' : 'Saved') : msg; };
+        window.mieruFlush = () => { if (!dirty) return true; save(); };
         let timer;
-        src.addEventListener('input', () => { dirty = true; state(); clearTimeout(timer); timer = setTimeout(() => post({op:'render', id: ++seq, text: src.value}), 180); });
+        src.addEventListener('input', () => { mark(true); state(); clearTimeout(timer); timer = setTimeout(() => post({op:'render', id: ++seq, text: src.value}), 180); });
         $('#edit').onclick = () => { document.body.classList.toggle('editing'); if (document.body.classList.contains('editing')) src.focus(); state(); };
-        $('#save').onclick = () => { sent = src.value; post({op:'save', path, text: sent, base: overwrite ? null : text}); };
-        document.addEventListener('keydown', e => { if ((e.metaKey||e.ctrlKey) && e.key === 's') { e.preventDefault(); if (dirty && !live) $('#save').click(); } });
+        $('#save').onclick = save;
+        document.addEventListener('keydown', e => { if ((e.metaKey||e.ctrlKey) && e.key === 's') { e.preventDefault(); if (dirty && !live) save(); } });
         src.value = text;
         if (live) paint('', true); else paint(\(jsonString(live ? "" : Kit.markdown(text))), false);
         state();
@@ -293,7 +294,7 @@ func jsonString(_ s: String) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// The note pages and Mieru: rendering while you type, saving, and the agent's writing
+// The note pages and Mieru: rendering while you type, and the agent's writing
 // ---------------------------------------------------------------------------
 
 final class NoteBridge: NSObject, WKScriptMessageHandler {
@@ -321,20 +322,12 @@ final class NoteBridge: NSObject, WKScriptMessageHandler {
                 let html = Kit.markdown(text)
                 DispatchQueue.main.async { web.evaluateJavaScript("mieruRendered(\(id), \(jsonString(html)))") }
             }
-        case "save":
-            let p = m.str("path") ?? "", text = m.str("text") ?? ""
-            if let base = m.str("base"), let now = try? String(contentsOfFile: p, encoding: .utf8), now != base, now != text {
-                web.evaluateJavaScript("mieruConflict()"); break
-            }
-            do {
-                try text.write(toFile: p, atomically: true, encoding: .utf8)
-                web.evaluateJavaScript("mieruSaved(true, \(jsonString(p)))")
-            } catch {
-                web.evaluateJavaScript("mieruSaved(false, \(jsonString(error.localizedDescription)))")
-            }
         default: break
         }
     }
+
+    /// The agent is writing it now.
+    func writing(_ path: String) -> Bool { streams[path] != nil }
 
     private func push(_ path: String, _ js: String) {
         views[path]?.removeAll { $0.web == nil }

@@ -204,10 +204,14 @@ final class AnteEngine {
     }
 
     private func received(_ d: Data) {
+        // What was here held no line end. Searched again with every piece, one line of 8 MB (a picture the agent
+        // looked at) kept the main thread for 1.8 s.
+        var from = buffer.count
         buffer.append(d)
-        while let nl = buffer.firstIndex(of: 0x0A) {
+        while let nl = buffer[(buffer.startIndex + from)...].firstIndex(of: 0x0A) {
             let line = buffer.subdata(in: buffer.startIndex..<nl)
             buffer.removeSubrange(buffer.startIndex...nl)
+            from = 0
             guard let msg = try? JSONSerialization.jsonObject(with: line, options: [.fragmentsAllowed]) as? J,
                   let event = msg["event"] else { continue }
             onEvent?(event, msg["parent"] as? String, AnteEngine.time(msg["timestamp"] as? String))
