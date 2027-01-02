@@ -22,6 +22,8 @@ struct RoomMessage: Codable {
     var files: [RoomFile] = []
     /// The message this answers.
     var re: String?
+    /// A comment on a document, as JSON (DocComment.block); `text` says the same in words.
+    var comment: String?
     /// Where the bot works, for links to files by a relative path.
     var folder: String?
     var time = nowMs()
@@ -182,7 +184,8 @@ enum Rooms {
             it.attachments = m.files.map { ["path": $0.path, "name": $0.name, "block": $0.image ? "image" : "file"] }
             var line = RoomLine()
             if m.from == "-" { it.line = line; return it }
-            if m.from.isEmpty { line.marks = mentions(m.text, bots).ranges } else {
+            if let c = m.comment.flatMap({ parseJSON($0) as? J }) { it.text = ""; it.attachments.append(c.merging(["block": "comment"]) { $1 }) }
+            if m.from.isEmpty { line.marks = mentions(it.text, bots).ranges } else {
                 let by = Team.bot(id: m.from), bot = desk ?? by
                 if desk != nil, m.from != r.id { it.text = "**\(by?.name ?? m.name):**\n\n" + m.text }
                 line.bot = bot?.id ?? m.from
@@ -333,7 +336,7 @@ enum Secretary {
 extension Backend {
     /// The user's message to a room. Returns why it cannot go anywhere, or nil once it is on its way.
     /// `auto`: a schedule or a webhook sends this, and here is the part of it that may name bots.
-    func post(_ id: String, text: String, files: [RoomFile] = [], auto: String? = nil) -> String? {
+    func post(_ id: String, text: String, files: [RoomFile] = [], comment: String? = nil, auto: String? = nil) -> String? {
         guard let r = Rooms.room(id) else { return "This room was deleted." }
         let members = Rooms.members(r), secretary = Rooms.secretary(r)
         guard !members.isEmpty else {
@@ -345,7 +348,7 @@ extension Backend {
         if named.isEmpty, members.count == 1, id != Team.secretaryId { to = [members[0].id] }
         guard !to.isEmpty || secretary != nil else { return "Nobody was named. Type @ to pick who gets this, or turn the Secretary on below to have work shared out." }
         Team.sent = 0
-        let m = RoomMessage(text: text, files: files, auto: auto == nil ? nil : true)
+        let m = RoomMessage(text: text, files: files, comment: comment, auto: auto == nil ? nil : true)
         Rooms.update(id) { r in
             r.messages.append(m)
             r.tasks += to.isEmpty ? [RoomTask(message: m.id, bot: Team.secretaryId, started: true)] : to.map { RoomTask(message: m.id, bot: $0) }
@@ -455,6 +458,7 @@ extension Backend {
         let bot = Team.bot(id: t.bot), name = bot?.name ?? "A bot", folder = bot?.session.flatMap { hosts[$0]?.cwd }
         let said = RoomMessage(from: t.bot, name: name, text: text.isEmpty ? "Done." : text,
                                files: files.map { RoomFile(path: $0, name: ($0 as NSString).lastPathComponent) }, re: t.message, folder: folder, failed: failed)
+        if !failed, let c = Rooms.room(id)?.messages.first(where: { $0.id == t.message })?.comment.flatMap({ parseJSON($0) as? J }) { Creation.answer(c, said.text, by: name) }
         Rooms.update(id) { r in
             r.tasks.removeAll { $0.id == task }
             r.messages.append(said)

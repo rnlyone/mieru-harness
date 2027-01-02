@@ -593,6 +593,11 @@ enum UserText {
     static let context = "<mieru-context>"
     static func hidden(_ t: String) -> String { context + t.replacingOccurrences(of: "\n", with: " ") + "</mieru-context>" }
 
+    /// A comment on a document, on a line of its own: the agent reads it, the transcript makes a card of it.
+    static let commentOpen = "<mieru-comment>", commentClose = "</mieru-comment>"
+    static func comment(_ b: J) -> String { commentOpen + jsonText(b.filter { $0.key != "type" }) + commentClose }
+    static func comments(_ text: String) -> [J] { text.contains(commentOpen) ? content(text).filter { $0.str("type") == "comment" } : [] }
+
     /// The text Ante receives: the message, then one line per attachment.
     static func compose(_ text: String, _ files: [(kind: String, path: String, name: String)]) -> String {
         var s = text
@@ -604,12 +609,12 @@ enum UserText {
         return s
     }
 
-    /// Content blocks for the transcript: the text, then each attachment as image or file.
+    /// Content blocks for the transcript: the text, then each attachment as image, file or comment.
     static func content(_ text: String) -> [J] {
         var text = text
         if text.hasPrefix("<mieru-mode") { text = text.components(separatedBy: "\n").dropFirst().joined(separator: "\n") }
         if text.contains(context) { text = text.components(separatedBy: "\n").filter { !$0.hasPrefix(context) }.joined(separator: "\n") }
-        guard text.contains(open) else { return [["type": "text", "text": text]] }
+        guard text.contains(open) || text.contains(commentOpen) else { return [["type": "text", "text": text]] }
         var blocks: [J] = []
         var lines: [String] = []
         for line in text.components(separatedBy: "\n") {
@@ -625,6 +630,10 @@ enum UserText {
                 let kind = attr("kind") ?? "file"
                 let name = attr("name") ?? (path as NSString).lastPathComponent
                 blocks.append(["type": kind == "image" ? "image" : "file", "name": name, "attachment": ["name": name, "path": path] as J])
+            } else if line.hasPrefix(commentOpen), line.hasSuffix(commentClose),
+                      var c = parseJSON(String(line.dropFirst(commentOpen.count).dropLast(commentClose.count))) as? J {
+                c["type"] = "comment"
+                blocks.append(c)
             } else if line != hint {
                 lines.append(line)
             }

@@ -107,7 +107,7 @@ enum Highlighter {
     private static let typeName = re("\\b[A-Z][A-Za-z0-9_]*[a-z][A-Za-z0-9_]*\\b")
     private static let decorator = re("@[A-Za-z_][\\w.]*")
     private static let shellVar = re("\\$\\{?[A-Za-z_][A-Za-z0-9_]*\\}?|\\$[0-9@#?*!$-]")
-    private static let shellFlag = re("(?<=\\s)--?[A-Za-z][\\w-]*")
+    private static let shellWord = re("(?<=\\s)(?!\\\\\\s)[^\\s|&;<>()]+")
     private static let shellCommand = re("(?:^|(?<=[|;&]\\s?)|(?<=\\$ ))\\s*([A-Za-z_./][\\w./-]*)", [.anchorsMatchLines])
     private static let jsonKey = re("\"(?:\\\\.|[^\"\\\\\\n])*\"(?=\\s*:)")
     private static let yamlKey = re("^\\s*-?\\s*([A-Za-z_][\\w.-]*)(?=\\s*:)", [.anchorsMatchLines])
@@ -162,11 +162,12 @@ enum Highlighter {
         }
         if lang == "bash" || lang == "powershell" || lang == "fish" {
             for m in shellVar.matches(in: code, range: all) { paint(m.range, CodeTheme.type) }
-            for m in shellFlag.matches(in: code, range: all) { paint(m.range, CodeTheme.number) }
             for m in shellCommand.matches(in: code, range: all) {
                 let r = m.range(at: 1)
-                if r.location != NSNotFound, !keywords.contains(ns.substring(with: r)) { paint(r, CodeTheme.function) }
+                if r.location != NSNotFound { paint(r, keywords.contains(ns.substring(with: r)) ? CodeTheme.keyword : CodeTheme.number) }
             }
+            // As a terminal shows it: the command in blue, what it is given in green.
+            for m in shellWord.matches(in: code, range: all) { paint(m.range, CodeTheme.attribute) }
         }
         if fam != .markup {
             for m in decorator.matches(in: code, range: all) { paint(m.range, CodeTheme.attribute) }
@@ -199,6 +200,7 @@ enum Highlighter {
 
 /// A dark code card. With `language` it shows a header with the language and a Copy
 /// button, the way replies show fenced code; without it, a plain dark box (tool output).
+/// A shell command has no header: Run and Copy sit beside it, as in Claude.
 final class CodeBlockView: NSView {
     private let code: String
     /// Runs a shell snippet in a new terminal of the right panel; set by the main window.
@@ -228,33 +230,30 @@ final class CodeBlockView: NSView {
         (text as? NSTextField)?.textColor = CodeTheme.plain     // a long one has its colours in the text
 
         if header {
-            let bar = NSView()
-            bar.wantsLayer = true
-            bar.layer?.backgroundColor = CodeTheme.header.cgColor
-            let name = Highlighter.language(language ?? "")
-            let label = makeLabel(name.isEmpty ? "code" : name, size: 11, color: CodeTheme.muted)
-            label.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
-            let copy = ActionButton("Copy", symbol: "doc.on.doc", size: 11, tint: CodeTheme.muted) {}
-            copy.contentTintColor = CodeTheme.muted
-            copy.attributedTitle = NSAttributedString(string: " Copy", attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: CodeTheme.muted])
+            let command = CodeBlockView.shells.contains((language ?? "").lowercased()) && CodeBlockView.runner != nil && !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let copy = ActionButton(command ? "" : "Copy", symbol: command ? "square.on.square" : "doc.on.doc", size: command ? 12 : 11, tint: CodeTheme.muted) {}
             copy.target = self
             copy.action = #selector(copyCode(_:))
-            copy.toolTip = "Copy code"
-            // Wide enough for "Copied" too: a message is held in frames once it is laid out.
-            copy.widthAnchor.constraint(greaterThanOrEqualToConstant: copy.intrinsicContentSize.width + 12).isActive = true
-            var tools: [NSView] = [label, NSView()]
-            let lang = (language ?? "").lowercased()
-            if CodeBlockView.shells.contains(lang), CodeBlockView.runner != nil, !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                let runButton = ActionButton("", symbol: "play.fill", size: 10, tint: CodeTheme.muted) {}
-                runButton.attributedTitle = NSAttributedString(string: " Run in Terminal", attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: CodeTheme.muted])
-                runButton.imagePosition = .imageLeading
-                runButton.setHandler { [weak self] in self?.startRun() }
-                runButton.toolTip = "Run in a new terminal in the side panel and follow its output here"
-                tools.append(runButton)
+            copy.toolTip = command ? "Copy" : "Copy code"
+            copy.setAccessibilityLabel("Copy")
+            let bar: NSView
+            if command {
+                let runButton = ActionButton("", symbol: "play", size: 12, tint: CodeTheme.muted) { [weak self] in self?.startRun() }
+                runButton.toolTip = "Run in Terminal"
+                runButton.setAccessibilityLabel("Run in Terminal")
+                bar = hstack([runButton, copy], spacing: 4)
+            } else {
+                copy.attributedTitle = NSAttributedString(string: " Copy", attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: CodeTheme.muted])
+                // Wide enough for "Copied" too: a message is held in frames once it is laid out.
+                copy.widthAnchor.constraint(greaterThanOrEqualToConstant: copy.intrinsicContentSize.width + 12).isActive = true
+                let name = Highlighter.language(language ?? "")
+                let label = makeLabel(name.isEmpty ? "code" : name, size: 11, color: CodeTheme.muted)
+                label.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
+                bar = NSView()
+                bar.wantsLayer = true
+                bar.layer?.backgroundColor = CodeTheme.header.cgColor
+                pin(hstack([label, NSView(), copy], spacing: 10), in: bar, NSEdgeInsets(top: 5, left: 12, bottom: 5, right: 10))
             }
-            tools.append(copy)
-            let row = hstack(tools, spacing: 10)
-            pin(row, in: bar, NSEdgeInsets(top: 5, left: 12, bottom: 5, right: 10))
             bar.translatesAutoresizingMaskIntoConstraints = false
             text.translatesAutoresizingMaskIntoConstraints = false
             runArea.orientation = .vertical
@@ -264,14 +263,21 @@ final class CodeBlockView: NSView {
             addSubview(bar)
             addSubview(text)
             addSubview(runArea)
-            NSLayoutConstraint.activate([
+            NSLayoutConstraint.activate(command ? [
+                bar.topAnchor.constraint(equalTo: topAnchor, constant: 9),
+                trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: 10),
+                text.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+                bar.leadingAnchor.constraint(equalTo: text.trailingAnchor, constant: 10),
+            ] : [
                 bar.topAnchor.constraint(equalTo: topAnchor),
                 bar.leadingAnchor.constraint(equalTo: leadingAnchor),
                 bar.trailingAnchor.constraint(equalTo: trailingAnchor),
                 text.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 10),
-                text.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
                 trailingAnchor.constraint(equalTo: text.trailingAnchor, constant: 12),
-                runArea.topAnchor.constraint(equalTo: text.bottomAnchor, constant: 10),
+            ])
+            NSLayoutConstraint.activate([
+                text.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+                runArea.topAnchor.constraint(equalTo: text.bottomAnchor, constant: command ? 12 : 10),
                 runArea.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
                 trailingAnchor.constraint(equalTo: runArea.trailingAnchor, constant: 12),
                 bottomAnchor.constraint(equalTo: runArea.bottomAnchor, constant: 0),
@@ -285,6 +291,12 @@ final class CodeBlockView: NSView {
     }
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// What is run: when the lines to type are marked with `$ `, only those, not the output shown among them.
+    static func command(_ code: String) -> String {
+        let typed = code.components(separatedBy: "\n").filter { $0.hasPrefix("$ ") }.map { String($0.dropFirst(2)) }
+        return (typed.isEmpty ? code : typed.joined(separator: "\n")).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// Starts the snippet in a terminal and shows its live output under the code.
     private func startRun() {
         guard run == nil || run?.finished == true, let runner = CodeBlockView.runner else { return }
@@ -296,7 +308,7 @@ final class CodeBlockView: NSView {
             return
         }
         runArea.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let r = SnippetRun(command: code.trimmingCharacters(in: .whitespacesAndNewlines))
+        let r = SnippetRun(command: CodeBlockView.command(code))
         run = r
         let rule = FillView(CodeTheme.border, radius: 0)
         rule.heightAnchor.constraint(equalToConstant: 1).isActive = true
@@ -329,6 +341,12 @@ final class CodeBlockView: NSView {
     @objc private func copyCode(_ sender: NSButton) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(code, forType: .string)
+        if sender.imagePosition == .imageOnly {
+            let old = sender.image
+            (sender.image, sender.contentTintColor) = (symbol("checkmark", "Copied", size: 12), CodeTheme.attribute)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { (sender.image, sender.contentTintColor) = (old, CodeTheme.muted) }
+            return
+        }
         let old = sender.attributedTitle
         sender.attributedTitle = NSAttributedString(string: " Copied", attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: CodeTheme.attribute])
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { sender.attributedTitle = old }

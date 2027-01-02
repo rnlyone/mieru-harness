@@ -36,6 +36,20 @@ try {
   el('a').text = 'Meta-analisis: 78 artikel, 117 analisis faktor, bifactor unggul (Yeung et al., 2020).';
   const wide = k => { z = k; render(); return document.querySelector('#els [data-id="a"] text').getBoundingClientRect().width / z; };
   const near = wide(1), far = wide(.2); ok(Math.abs(far - near) < 4, 'words keep their width zoomed far out ' + Math.round(near) + '>' + Math.round(far));
+  // Comments: made with the tool, answered from outside, replied to, resolved, taken away.
+  const sent = [], was = window.webkit; Object.defineProperty(window, 'webkit', { configurable: true, value: { messageHandlers: { mieruDoc: { postMessage: s => sent.push(JSON.parse(s)) } } } });
+  const ops = () => sent.splice(0).flatMap(m => m.op === 'edit' ? m.ops : [m]), card = () => document.querySelector('.thr'), type = t => { const f = card().querySelector('textarea'); f.value = t; f.oninput(); f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); };
+  z = 1; base = clone(doc); render(); fit(); ops(); tool = 'comment'; ev('pointerdown', ...mid('c')); ok(!!card() && tool === 'select', 'the comment tool opens a box');
+  type('uji ini cocok?'); let o = ops(); const c1 = doc.comments[0];
+  ok(c1.on === 'c' && c1.ask && o[0].comment === c1.id && o[1].op === 'comment' && o[1].text === 'uji ini cocok?' && !o[1].again, 'a comment is kept, and sent at once');
+  const seenBy = clone(doc); seenBy.comments[0].replies = [{ by: 'mieru', name: 'Mieru', text: '**Cocok.** <b>x</b>', at: 1 }]; mieruLoad(seenBy);
+  ok(card().querySelectorAll('.who').length === 2 && card().querySelector('.body b').textContent === 'Cocok.' && card().textContent.includes('<b>x</b>'), 'the answer shows in the open thread, its HTML as text');
+  type('kenapa?'); o = ops(); ok(o.length === 2 && o[0].say.text === 'kenapa?' && !o[0].replies && o[1].again, 'a reply goes as one more line, not as the whole thread');
+  const field = card().querySelector('textarea'); field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true })); type('catatan saja'); o = ops();
+  ok(o.length === 1 && o[0].say.ask === false, 'without @Mieru it is only a note');
+  card().querySelector('[aria-label=Resolve]').click(); ok(!card() && doc.comments[0].done && !document.querySelector('[data-pin]'), 'resolved, the pin goes'); ops();
+  Thread.open(c1.id, true); ok(!!card(), 'a resolved one still opens by name'); Thread.host.drop(c1.id); o = ops();
+  ok(!doc.comments.length && !card() && o[0].drop === true && JSON.stringify(apply(clone(seenBy), o).comments) === '[]', 'deleted here and in the file'); step(undo, redo, 'back'); ok(doc.comments.length === 1 && doc.comments[0].replies.length === 3, 'and undone');
 } catch (e) { r.push('FAIL threw ' + e.message + ' ' + (e.stack || '').split('\n')[0]); }
 return r.join('\n');
 })()

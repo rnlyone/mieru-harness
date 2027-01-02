@@ -475,7 +475,7 @@ final class SettingsWindow: PagedWindow {
         let fontRow = hstack([makeLabel("Interface font", size: 13), NSView(), fontNote, fonts], spacing: 8)
         _ = fontRow
         setPage([heading("General", "How Mieru behaves on this Mac."),
-                 card([row, selectable(plain("In-App Sidebar opens web links in a Browser tab of the side panel. Hold ⌘ while clicking to use your default browser once.", size: 11.5, color: Theme.inkSoft))]),
+                 card([row, selectable(plain("In-App Sidebar opens web links in a Browser tab of the side panel. Downloads and sites that need your own sign-in, such as Google Docs, open in your default browser. The mark after each link tells which: a panel for Mieru, an arrow for your browser. Hold ⌘ while clicking to use your default browser once.", size: 11.5, color: Theme.inkSoft))]),
                  card([auto, selectable(plain("When the agent finishes with a document, sheet, picture or video, it opens in the side panel right away.", size: 11.5, color: Theme.inkSoft))]),
                  card([crashRow, selectable(plain("When Mieru or its harness quits unexpectedly, a report with the technical details goes to the Mieru developers. Conversations, your user name, e-mail addresses and keys are never included. Failures in a chat have a Report Bug button.", size: 11.5, color: Theme.inkSoft))])])
     }

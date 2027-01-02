@@ -368,6 +368,7 @@ final class SessionModel {
                 a["block"] = kind == "image" ? "image" : "file"
                 attachments.append(a)
                 if kind == "image" { images += 1 } else { files.append(a.str("name") ?? "file") }
+            case "comment": attachments.append(b.merging(["block": "comment"]) { $1 })
             default: break
             }
         }

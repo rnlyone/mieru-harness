@@ -284,15 +284,25 @@ pub fn outline(path: &Path, ids: Option<&str>) -> Result<String, String> {
             }
         }
     }
-    let open: Vec<&Value> = list(&doc, "comments").iter().filter(|c| c["done"] != true).collect();
+    // Those Mieru has not answered: the others wait for the user, and notes ask nothing.
+    let open: Vec<&Value> = list(&doc, "comments").iter().filter(|c| c["done"] != true && waits(c)).collect();
     if !open.is_empty() {
         out += "\nOpen comments:";
         for c in open {
             let on = c["on"].as_str().or(c["element"].as_str()).or(c["slide"].as_str()).unwrap_or("the board");
             out += &format!("\n{} on {on}: {}", text(c, "id"), text(c, "text"));
+            if let Some(r) = list(c, "replies").last() {
+                out += &format!(" / then: {}", text(r, "text"));
+            }
         }
     }
     Ok(out)
+}
+
+/// A comment whose last word is a request to Mieru.
+fn waits(c: &Value) -> bool {
+    let last = list(c, "replies").last().unwrap_or(c);
+    c["reply"].is_null() && last["by"] != "mieru" && last["ask"] != false
 }
 
 // -- editing --------------------------------------------------------------------------------
@@ -521,7 +531,24 @@ fn apply(doc: &mut Value, kind: Kind, op: &Value, done: &mut Done) -> Result<(),
         }
         let all = doc["comments"].as_array_mut().expect("just made an array");
         let room = all.len() < 500;
+        if op.get("drop") == Some(&Value::Bool(true)) {
+            all.retain(|c| text(c, "id") != id);
+            done.removed.push(id.into());
+            return Ok(());
+        }
         match all.iter_mut().find(|c| text(c, "id") == id) {
+            // One more reply in its thread, whatever else was said meanwhile.
+            Some(c) if op.get("say").is_some_and(Value::is_object) => {
+                if !c["replies"].is_array() {
+                    c["replies"] = json!([]);
+                }
+                let replies = c["replies"].as_array_mut().expect("just made an array");
+                if replies.len() >= 200 {
+                    replies.remove(0);
+                }
+                replies.push(op["say"].clone());
+            }
+            None if op.get("say").is_some() && op.get("soft") == Some(&Value::Bool(true)) => return Ok(()),
             Some(c) => patch(c, op, &["comment", "id"]),
             // With words of its own it is a new one, pinned by the whiteboard.
             None if op.get("text").is_some_and(Value::is_string) && room => {
@@ -766,6 +793,15 @@ mod tests {
         edit(&f, r#"[{"del":"e1","soft":true},{"set":"e2","y":60},{"comment":"c1","text":"bigger","on":"e2"}]"#, &h).unwrap();
         assert!(outline(&f, None).unwrap().contains("c1 on e2: bigger"));
         assert!(edit(&f, r#"[{"comment":"c9","done":true}]"#, &h).is_err());
+        // A thread: replies add up, an answered comment is no longer listed, and one can go.
+        assert!(outline(&f, None).unwrap().contains("c1 on e2: bigger"));
+        edit(&f, r#"[{"comment":"c1","say":{"by":"mieru","text":"Done."}}]"#, &h).unwrap();
+        assert!(!outline(&f, None).unwrap().contains("Open comments"));
+        edit(&f, r#"[{"comment":"c1","say":{"by":"R","text":"smaller","ask":true}}]"#, &h).unwrap();
+        assert!(outline(&f, None).unwrap().contains("bigger / then: smaller"));
+        assert!(edit(&f, r#"[{"comment":"c9","say":{"text":"x"}}]"#, &h).is_err());
+        edit(&f, r#"[{"comment":"c9","say":{"text":"x"},"soft":true},{"comment":"c1","drop":true}]"#, &h).unwrap();
+        assert!(!outline(&f, None).unwrap().contains("bigger"));
         let oldest = kept(&versions_dir(&f, &h))[0];
         restore(&f, &h, &oldest.to_string()).unwrap();
         assert!(outline(&f, None).unwrap().contains("whiteboard, 0 elements"));

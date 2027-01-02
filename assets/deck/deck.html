@@ -43,8 +43,8 @@ button:hover{background:var(--line)}button:disabled{opacity:.4;cursor:default}bu
 #float{position:absolute;display:flex;gap:1px;align-items:center;padding:3px;border-radius:9px;background:var(--bg);box-shadow:0 0 0 1px var(--line),0 5px 18px rgba(0,0,0,.22);z-index:5}
 #float input[type=color]{width:24px;height:22px}
 input[type=color]{padding:0;border:1px solid var(--line);border-radius:5px;background:none;width:34px;height:22px;cursor:pointer}
-.pin{position:absolute;margin:-11px;width:22px;height:22px;border-radius:11px 11px 11px 2px;background:#f59e0b;color:#1a1200;font:600 11px/22px -apple-system;text-align:center;pointer-events:auto;cursor:pointer;padding:0}
-.pin.done{background:#22a06b;color:#fff}
+.pin,.pin:hover{position:absolute;margin-top:-28px;width:28px;height:28px;border-radius:50% 50% 50% 3px;background:#6a4fd0;color:#fff;border:2px solid #fff;font:600 11.5px/24px -apple-system;text-align:center;pointer-events:auto;cursor:pointer;padding:0;box-shadow:0 2px 8px rgba(0,0,0,.3)}
+.pin.done{opacity:.5}
 #notes{grid-area:notes;border-top:1px solid var(--line);display:flex}
 #notes textarea{flex:1;border:0;outline:0;resize:none;height:54px;padding:8px 12px;background:var(--bg)}
 #props{grid-area:props;border-left:1px solid var(--line);overflow:auto;padding:10px 12px}
@@ -70,6 +70,7 @@ body.fixed .edit{display:none}
 .speaker .text{grid-column:1/3;overflow:auto;font-size:21px;line-height:1.5;white-space:pre-wrap}
 .speaker .foot{grid-column:1/3;display:flex;align-items:center;gap:14px;font-variant-numeric:tabular-nums;font-size:17px}
 </style></head><body>
+<script>/*THREAD*/</script>
 <script>
 const BOOT = /*BOOT*/null;
 const $ = (s, r = document) => r.querySelector(s);
@@ -338,7 +339,7 @@ function show(i, tell = true, k = 0) {
 function move(d) { const [i, k] = beside(at, step, d); if (i !== at || k !== step) show(i, true, k); }
 /// The same place again, from a deck or data that changed under it.
 function redraw() { stage.replaceChildren(); show(at, false, step); }
-function start() { live = true; came = null; step = 0; stage.classList.add('live'); stage.classList.toggle('panel', BOOT.mode === 'edit'); stage.replaceChildren(); show(at); }
+function start() { window.Thread && Thread.close(); live = true; came = null; step = 0; stage.classList.add('live'); stage.classList.toggle('panel', BOOT.mode === 'edit'); stage.replaceChildren(); show(at); }
 /// Mieru puts the slides up: place is 'full', or 'menu' to ask where, under the button at `box`.
 function present(notes, place = 'full', box = {}) { commitText(); (document.activeElement || document.body).blur(); post({ op: 'present', place, notes: !!notes, deck, i: at, x: box.right, y: box.bottom }); }
 function stop() {
@@ -426,7 +427,8 @@ function marks() {
   for (const e of pick()) { const b = make('div', { className: 'ring' + (e.locked ? ' locked' : '') }); place(e, b); r.append(b);
     if (sel.length === 1 && !e.locked && !editing && !BOOT.fixed) for (const [x, y, c] of [[0, 0, 'nwse'], [.5, 0, 'ns'], [1, 0, 'nesw'], [1, .5, 'ew'], [1, 1, 'nwse'], [.5, 1, 'ns'], [0, 1, 'nesw'], [0, .5, 'ew']]) { const h = make('div', { className: 'h', style: `left:${x * 100}%;top:${y * 100}%;cursor:${c}-resize` }); h.dataset.h = x + ',' + y; b.append(h); } }
   for (const e of now().elements) if (e.click || e.until || e.by === 'line') r.append(make('span', { className: 'when', title: 'Clicks: comes on' + (e.until ? ', leaves' : ''), textContent: (e.by === 'line' ? '≡ ' : '') + (e.click || (e.by === 'line' ? 1 : '')) + (e.until ? ' – ' + e.until : ''), style: `left:${e.x * scale}px;top:${e.y * scale}px` }));
-  (deck.comments || []).forEach((c, i) => { if (c.slide !== now().id) return; const e = now().elements.find(x => x.id === c.element) || { x: 8, y: 8, w: 0 }; r.append(make('button', { className: 'pin' + (c.done ? ' done' : ''), textContent: i + 1, title: c.text, style: `left:${(e.x + e.w) * scale}px;top:${e.y * scale}px`, onclick: v => thread(c, v) })); });
+  for (const c of deck.comments || []) if (c.slide === now().id) { const p = pinned(c.element); r.append(make('button', { className: 'pin' + (c.done ? ' done' : ''), textContent: String(c.by || BOOT.me || 'M').slice(0, 1), 'data-pin': c.id, 'aria-label': 'Comment: ' + c.text, style: `left:${p.x}px;top:${p.y}px`, onclick: () => Thread.open(c.id) })); }
+  Thread.refresh();
   if (sel.length && !held && !BOOT.fixed) floating();
 }
 function floating() {
@@ -496,12 +498,25 @@ function pop(v, ...kids) {
 }
 const items = (...l) => l.map(i => i ? make('button', { textContent: i[0], onclick: () => { $('.pop')?.remove(); i[1](); } }) : make('hr'));
 const slideMenu = (i, v) => pop(v, ...items(...(BOOT.fixed ? [] : [...Object.entries(LAYOUTS).map(([k, l]) => ['Add: ' + l[0], () => addSlide(k, i)]), null, ['Duplicate', () => { at = i; sel = []; dup(); }], ['Move earlier', () => shift(i, i - 1)], ['Move later', () => shift(i, i + 1)], [deck.slides[i].skip ? 'Show when presenting' : 'Skip when presenting', () => change(() => deck.slides[i].skip = !deck.slides[i].skip)], null, ['Delete slide', () => dropSlide(i)]])));
-function comment(e, v) {
-  document.body.classList.remove('comment'); const t = make('textarea', { placeholder: e ? 'What should change here?' : 'What should change on this slide?' }), go = () => { const text = t.value.trim(); if (!text) return; m.remove();
-    const c = { id: uid('c'), slide: now().id, element: e ? e.id : null, text, done: false }; change(() => (deck.comments = deck.comments || []).push(c)); clearTimeout(timer); saved = JSON.stringify(deck, null, 2); post({ op: 'comment', json: saved, comment: c, n: at + 1, title: deck.title, quote: e ? e.text || e.alt || e.shape || e.type : '' }); say('Added to your message.'); };
-  t.onkeydown = x => { if (x.key === 'Enter' && !x.shiftKey) { x.preventDefault(); go(); } }; const m = pop(v, t, make('button', { className: 'go', textContent: 'Add to message', style: 'align-self:flex-end;margin:2px 4px', onclick: go }));
+/// Where a comment's pin points: the top right of its element, always on the slide.
+const pinned = id => { const e = now().elements.find(x => x.id === id) || { x: 8, y: 0, w: 0 }; return { x: Math.max(0, Math.min((e.x + e.w) * scale, deck.size.w * scale - 28)), y: Math.max(32, e.y * scale) }; };
+const sendComment = (c, text) => { clearTimeout(timer); saved = JSON.stringify(deck, null, 2); const i = deck.slides.findIndex(s => s.id === c.slide), e = i < 0 ? null : deck.slides[i].elements.find(x => x.id === c.element);
+  post({ op: 'comment', json: saved, comment: c, text, n: i + 1, title: deck.title, quote: e ? e.text || e.alt || e.shape || e.type : '' }); say('Sent to Mieru.'); };
+// Only the editor's page has threads (Creation.template).
+if (window.Thread) Thread.host = {
+  me: BOOT.me || 'M', name: BOOT.name || 'You', find: id => (deck.comments || []).find(c => c.id === id), change: f => change(f), send: sendComment,
+  drop: id => change(() => deck.comments = deck.comments.filter(c => c.id !== id)),
+  go: id => { const c = deck.comments.find(c => c.id === id), i = deck.slides.findIndex(s => s.id === c.slide); if (i >= 0 && i !== at) { at = i; sel = []; refresh(); } },
+};
+function comment(e) {
+  document.body.classList.remove('comment'); const slide = now().id, id = e ? e.id : null;
+  Thread.start(() => { const r = $('#ring').getBoundingClientRect(), p = pinned(id); return { x: r.left + p.x, y: r.top + p.y }; }, (text, ask) => {
+    const c = { id: uid('c'), slide, element: id, text, at: Date.now(), by: BOOT.me || 'M', ask, done: false };
+    // A PowerPoint file keeps none of Mieru's threads: its comment is only sent.
+    if (BOOT.fixed) { sendComment(c, text); return null; }
+    change(() => (deck.comments = deck.comments || []).push(c)); if (ask) sendComment(c, text); return c.id;
+  });
 }
-const thread = (c, v) => pop(v, make('p', {}, make('b', { textContent: c.text })), c.reply ? make('p', { textContent: c.reply }) : null, ...items([c.done ? 'Reopen' : 'Mark done', () => change(() => c.done = !c.done)], ['Remove comment', () => change(() => deck.comments = deck.comments.filter(x => x !== c))]));
 const waiting = {};
 function take(file, then) { if (!file) return; const r = new FileReader(); r.onload = () => { const id = uid('a'); waiting[id] = then; post({ op: 'asset', id, name: file.name || 'picture.png', data: r.result.split(',')[1] }); }; r.readAsDataURL(file); }
 const placed = src => { const i = new Image(); i.onload = i.onerror = () => { const k = Math.min(1, deck.size.w * .5 / (i.width || 800), deck.size.h * .6 / (i.height || 450)); add({ type: 'image', src, w: Math.round((i.width || 800) * k), h: Math.round((i.height || 450) * k) }); }; i.src = source(src); };

@@ -7,8 +7,8 @@ import AppKit
 import PDFKit
 import WebKit
 
-/// A comment made on a document, waiting in the message box: what the user reads and sends, and
-/// what only the agent needs to find the place.
+/// A comment made on a document: what the user reads and sends, and what only the agent needs to
+/// find the place. It waits in the message box, or goes at once from a comment thread.
 struct DocComment {
     let file: URL
     var title: String = ""
@@ -17,7 +17,28 @@ struct DocComment {
     let quote: String
     let text: String
     var context: String = ""
+    /// Sent as soon as it is made.
+    var now = false
+    /// Its id on a whiteboard or slides: the answer goes into its thread (Creation.answer).
+    var thread = ""
     var name: String { title.isEmpty ? file.lastPathComponent : title }
+
+    /// As a part of a message: the transcript draws it as a card, the agent reads it as it is.
+    var block: J {
+        ["file": file.path, "title": name, "place": place, "quote": quote, "text": text, "how": context, "thread": thread].filter { !$0.value.isEmpty }
+            .merging(["type": "comment"]) { $1 }
+    }
+    /// As plain words, where no card is drawn.
+    var quoted: String {
+        let at = [place, "“\(name)”"].filter { !$0.isEmpty }.joined(separator: " of ")
+        return (at + (quote.isEmpty ? "" : ":\n" + quote)).components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n") + "\n\n" + text
+    }
+}
+extension DocComment {
+    init(_ b: J) {
+        self.init(file: URL(fileURLWithPath: b.str("file") ?? ""), title: b.str("title") ?? "", place: b.str("place") ?? "", quote: b.str("quote") ?? "",
+                  text: b.str("text") ?? "", context: b.str("how") ?? "", thread: b.str("thread") ?? "")
+    }
 }
 
 enum Documents {
@@ -365,6 +386,9 @@ final class WebDoc: DocView, WKScriptMessageHandler, WKNavigationDelegate, WKUID
     /// Slides, full screen: now, or once the page is there.
     func present() { if loaded { run("present()") } else { presents = true } }
     private var presents = false
+    /// A comment's thread, beside its pin: now, or once the page is there.
+    func openThread(_ id: String) { if loaded { run("Thread.open(\(jsonString(id)), true)") } else { opens = id } }
+    private var opens: String?
     private(set) var loaded = false
     func run(_ js: String) { web?.evaluateJavaScript(js) }
     // For the document test (testkit.swift).
@@ -379,6 +403,7 @@ final class WebDoc: DocView, WKScriptMessageHandler, WKNavigationDelegate, WKUID
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         loaded = true
         if presents { presents = false; present() }
+        if let t = opens { opens = nil; openThread(t) }
         if let p = place { place = nil; run("mieruGo(\(Deck.script(json: p)))") }
         if scroll > 0 { run("typeof all === 'function' && all(); (d => d && (d.scrollTop = \(scroll)))(document.querySelector('#desk'))") }
     }

@@ -309,10 +309,10 @@ final class MainWindow: NSObject, NSWindowDelegate {
         overlay.maximumNumberOfLines = 6
         main.addSubview(overlay)
 
-        composer.onSend = { [weak self] text, att, notes in
+        composer.onSend = { [weak self] text, att, comments in
             guard let self = self else { return false }
-            if self.roomId != nil { return self.sendToRoom(text, att, notes) }
-            self.send(text, att, kept: notes.map { ["type": "context", "text": $0] })
+            if self.roomId != nil { return self.sendToRoom(text, att, comments) }
+            self.send(text, att, kept: comments.map { $0.block })
             return true
         }
         composer.text.recall = { [weak self] in self?.history() ?? [] }
@@ -338,7 +338,10 @@ final class MainWindow: NSObject, NSWindowDelegate {
         right.info.onJumpToSeq = { [weak self] seq in self?.jump(to: seq) }
         right.info.onOpenSession = { [weak self] id in self?.open(id) }
         right.onReveal = { [weak self] in if self?.rightShown == false { self?.toggleRight(nil) } }
-        DocView.onComment = { [weak self] c in self?.composer.comment(c) }
+        DocView.onComment = { [weak self] c in
+            guard let self = self else { return }
+            if !c.now { self.composer.comment(c) } else if self.roomId != nil { _ = self.sendToRoom("", [], [c]) } else { self.send("", [], kept: [c.block]) }
+        }
         DocView.onOpen = { [weak self] f in self?.right.openDocument(f) }
         DocView.onDraft = { [weak self] u in
             guard let self = self else { return }
@@ -408,6 +411,12 @@ final class MainWindow: NSObject, NSWindowDelegate {
         applyPanelStyle()
         NotificationCenter.default.addObserver(forName: MainWindow.panelStyleChanged, object: nil, queue: .main) { [weak self] _ in
             self?.applyPanelStyle()
+        }
+        // The links in the chat say where they open.
+        NotificationCenter.default.addObserver(forName: LinkOpening.changed, object: nil, queue: .main) { [weak self] _ in
+            guard let self = self, self.roomId != nil || self.model != nil else { return }
+            self.transcript.clear()
+            if self.roomId != nil { self.renderRoom() } else { self.render() }
         }
         sideOff = back.leadingAnchor.constraint(equalTo: side.trailingAnchor, constant: 4)
         rightPanel.isHidden = !rightShown
@@ -516,6 +525,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         lastStatus = nil
         BrowserAddress.appOrigin = nil
         LinkField.onOpen = { [weak self] u in self?.openLink(u) ?? false }
+        LinkField.onBrowse = { [weak self] u in self?.browse(u) }
         overlay.isHidden = true
         composer.isHidden = false
         let hub = EventHub(api: api)
@@ -988,12 +998,12 @@ final class MainWindow: NSObject, NSWindowDelegate {
     }
 
     private func send(_ text: String, _ attachments: [ComposerView.Attachment], kept: [J] = [], replacing cut: Int? = nil) {
-        sentHistory[current() ?? ""] = text
+        if !text.isEmpty { sentHistory[current() ?? ""] = text }
         // A skill named anywhere in the message ("make this with /frontend-design"): the message
         // runs through the first one, and names any others, which the agent loads as well.
         let skill = MainWindow.firstSkill(in: text, among: Set((commands[commandScope()] ?? []).filter { $0["skill"] as? Bool == true }.compactMap { $0.str("name") }))
         // Slash commands run directly.
-        if text.hasPrefix("/") {
+        if text.hasPrefix("/"), kept.isEmpty {
             let name = String(text.dropFirst().split(whereSeparator: { $0.isWhitespace }).first ?? "")
             let known = ["compact", "context", "export", "feedback", "goal", "permission", "plan", "rewind"]
             if known.contains(name) || (commands[commandScope()]?.contains { $0.str("name") == name && $0["skill"] as? Bool != true } ?? false) {
@@ -1012,7 +1022,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
             }
             content += kept
             if !self.composer.running || cut != nil {
-                self.showPending(text, content.filter { !["text", "context"].contains($0.str("type")) }.map { var b = $0; b["block"] = b["type"]; return b }, replacing: cut)
+                self.showPending(text, content.filter { $0.str("type") != "text" }.map { var b = $0; b["block"] = b["type"]; return b }, replacing: cut)
             }
             var req: J = ["requestId": UUID().uuidString.lowercased(), "sessionId": id, "mode": "queue", "content": content,
                           "clientTimeZone": TimeZone.current.identifier]
@@ -2328,14 +2338,17 @@ final class MainWindow: NSObject, NSWindowDelegate {
         UserDefaults.standard.set(Double(rightWidth.constant), forKey: "rightPanelWidth")
     }
 
-    /// A chat link: web pages go to the Browser tab when that is the preference,
-    /// files go to Files; anything else is left to the system.
+    /// A chat link: web pages go to the Browser tab when that is the preference and it can show
+    /// them (LinkOpening), files go to Files; anything else is left to the system.
     func openLink(_ u: URL) -> Bool {
         if u.isFileURL { openPath(u.path); return true }
-        guard let s = u.scheme?.lowercased(), s == "http" || s == "https", LinkOpening.inSidebar else { return false }
+        guard LinkOpening.inMieru(u) else { return false }
+        browse(u)
+        return true
+    }
+    private func browse(_ u: URL) {
         right.show(.browser)
         right.browser.open(u.absoluteString)
-        return true
     }
 
     @objc func newBrowserTab(_ sender: Any?) {
@@ -2367,6 +2380,14 @@ final class MainWindow: NSObject, NSWindowDelegate {
         if reveal { p = String(p.dropFirst(7)) }
         let present = p.hasPrefix("present:")
         if present { p = String(p.dropFirst(8)) }
+        // "thread:<id>:<path>": a comment on a whiteboard or slides.
+        if p.hasPrefix("thread:"), let cut = p.dropFirst(7).firstIndex(of: ":") {
+            let file = String(p[p.index(after: cut)...])
+            guard FileManager.default.fileExists(atPath: file) else { return showAlert("“\((file as NSString).lastPathComponent)” is no longer there", "It was moved, renamed or deleted since the comment was made.", in: window) }
+            right.openDocument(URL(fileURLWithPath: file))
+            (right.document as? WebDoc)?.openThread(String(p[p.index(p.startIndex, offsetBy: 7)..<cut]))
+            return
+        }
         if p.hasPrefix("file://") { p = URL(string: p)?.path ?? p }
         if p.contains("://") { if let u = URL(string: p) { NSWorkspace.shared.open(u) }; return }
         let root = current().flatMap { workspaces?.workspace(of: $0)?.path } ?? model?.header.str("cwd")
@@ -2568,9 +2589,10 @@ extension MainWindow {
             case .failure(let e): showAlert("Can't rewind", e.message, in: self.window)
             case .success(let v):
                 let content = (v as? J)?.objs("content") ?? []
-                let old = content.compactMap { $0.str("text") }.joined(separator: "\n")
-                // The message's own pictures and files go along again.
-                let kept = content.filter { $0["attachment"] != nil }
+                let comments = content.filter { $0.str("type") == "comment" }
+                let old = content.filter { $0.str("type") == "text" }.compactMap { $0.str("text") }.joined(separator: "\n")
+                // The message's own pictures, files and comments go along again.
+                let kept = content.filter { $0["attachment"] != nil } + comments
                 let cut = (v as? J)?.int("seq")
                 switch after {
                 case .resend: self.send(old, [], kept: kept, replacing: cut)
@@ -2578,6 +2600,7 @@ extension MainWindow {
                 case .intoBox:
                     self.composer.text.string = old
                     self.composer.text.didChangeText()
+                    comments.forEach { self.composer.comment(DocComment($0)) }
                     self.window.makeFirstResponder(self.composer.text)
                 }
             }
@@ -2802,15 +2825,17 @@ extension MainWindow {
         renderCards()
     }
 
-    private func sendToRoom(_ text: String, _ files: [ComposerView.Attachment], _ notes: [String]) -> Bool {
+    private func sendToRoom(_ text: String, _ files: [ComposerView.Attachment], _ comments: [DocComment]) -> Bool {
         guard let id = roomId, let backend = api?.backend else { return false }
         var kept: [RoomFile] = []
         for a in files {
             if let r = a.receipt.flatMap(backend.upload) { kept.append(RoomFile(path: r.path, name: r.name)) }
             else if let d = a.image, let p = try? backend.keepUpload(d, a.name.replacingOccurrences(of: "/", with: "_"), "img_" + ULID.make()) { kept.append(RoomFile(path: p, name: a.name, image: true)) }
         }
-        let said = ([text] + notes).filter { !$0.isEmpty }.joined(separator: "\n\n")
-        if let why = backend.post(id, text: said, files: kept) { showError(why, in: window); return false }
+        let said = (comments.map { $0.quoted } + [text] + comments.map { "File: \($0.file.path). \($0.context)" }).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        // One comment and nothing else: the room draws its card, and answers go into its thread.
+        let card = comments.count == 1 && text.isEmpty && files.isEmpty ? jsonText(comments[0].block) : nil
+        if let why = backend.post(id, text: said, files: kept, comment: card) { showError(why, in: window); return false }
         renderRoom()
         transcript.scrollToEnd()
         return true

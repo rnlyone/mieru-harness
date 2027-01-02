@@ -77,11 +77,13 @@ After that, Mieru updates itself: **Mieru → Check for Updates…**.
   have the agent change it, present full screen with a notes window, and export to
   PowerPoint, PDF, PNG or a single HTML file. A deck is a readable `.deck.json` file.
 - **A browser the agent can use.** It opens pages, clicks, hovers, drags, types and answers
-  dialogs in the Browser tab while you watch, and Stop takes the page back.
-- **Comments on documents.** Select text or draw a box in a PDF, Word or PowerPoint
-  document. The comment waits in the message box as a card until you send it.
-- **Code blocks with Run in Terminal.** Shell blocks run in a terminal tab, and the output
-  follows under the block.
+  dialogs in the Browser tab while you watch, and Stop takes the page back. A mark after
+  each link in the chat tells whether it opens there or in your default browser.
+- **Comments.** On a whiteboard or slides a comment is a thread: it goes to the chat as a
+  card, and the answer comes back beside the pin. In a PDF or Word document, select text or
+  draw a box; the comment waits in the message box as a card until you send it.
+- **Commands with Run and Copy.** Shell commands run in a terminal tab, and the output
+  follows under the command.
 - **Skills and MCP servers.** Add them in **Plugins** or let the agent add them: they work
   in the same session within seconds and show in the `/` menu. Remote MCP servers that
   need a sign-in open the provider's consent page and come back to Mieru.

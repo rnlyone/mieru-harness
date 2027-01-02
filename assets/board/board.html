@@ -44,6 +44,7 @@ svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stro
 </svg>
 <div id="pages" class="float"></div><div id="top" class="float"></div><div id="tools" class="float" role="toolbar" aria-label="Tools"></div><div id="zoom" class="float"></div>
 <div id="say" role="status"></div>
+<script>/*THREAD*/</script>
 <script>
 const BOOT = /*BOOT*/null;
 const post = m => { try { webkit.messageHandlers.mieruDoc.postMessage(JSON.stringify({ path: BOOT.path, ...m })); } catch (e) {} };
@@ -79,7 +80,15 @@ function diff(a, b) {
     else { const set = changes(o, e); if (set) ops.push({ set: e.id, soft: true, ...clone(set) }); }
   });
   for (const p of a.pages) if (!b.pages.some(x => x.id === p.id)) ops.push({ delpage: p.id, soft: true });
-  for (const c of b.comments) { const o = a.comments.find(x => x.id === c.id), set = changes(o || {}, c); if (set) { delete set.id; ops.push({ comment: c.id, ...clone(set) }); } }
+  for (const c of b.comments) {
+    const o = a.comments.find(x => x.id === c.id), set = changes(o || {}, c), had = o && list(o.replies), all = list(c.replies);
+    if (!set) continue;
+    delete set.id;
+    // A new reply goes by itself, so one that came in meanwhile stays.
+    if (had && all.length > had.length && JSON.stringify(all.slice(0, had.length)) === JSON.stringify(had)) { delete set.replies; for (const say of all.slice(had.length)) ops.push({ comment: c.id, say: clone(say), soft: true }); }
+    if (Object.keys(set).length) ops.push({ comment: c.id, ...clone(set) });
+  }
+  for (const c of a.comments) if (!b.comments.some(x => x.id === c.id)) ops.push({ comment: c.id, drop: true });
   return ops;
 }
 function apply(d, ops) {
@@ -87,6 +96,8 @@ function apply(d, ops) {
     if (op.del != null) d.elements = d.elements.filter(e => e.id !== op.del && !(e.type === 'arrow' && (e.from === op.del || e.to === op.del)));
     else if (op.add) { if (!d.elements.some(e => e.id === op.add.id)) { const n = d.elements.findIndex(e => e.id === op.before); d.elements.splice(n < 0 ? d.elements.length : n, 0, clone(op.add)); } }
     else if (op.set != null) { const e = d.elements.find(e => e.id === op.set); if (e) for (const [k, v] of Object.entries(op)) if (k !== 'set') v === null ? delete e[k] : e[k] = clone(v); }
+    else if (op.comment != null && op.drop) d.comments = d.comments.filter(c => c.id !== op.comment);
+    else if (op.comment != null && op.say) { const c = d.comments.find(c => c.id === op.comment); if (c) c.replies = [...list(c.replies), clone(op.say)]; }
     else if (op.comment != null) { let c = d.comments.find(c => c.id === op.comment); if (!c) d.comments.push(c = { id: op.comment, done: false }); for (const [k, v] of Object.entries(op)) if (k !== 'comment') v === null ? delete c[k] : c[k] = v; }
     else if (op.delpage != null) {
       if (d.pages.length > 1 && d.pages.some(p => p.id === op.delpage)) {
@@ -278,7 +289,7 @@ function view() {
   $('#world').setAttribute('transform', `translate(${px} ${py}) scale(${z})`);
   $('#dots').setAttribute('patternTransform', `translate(${px % (24 * z)} ${py % (24 * z)}) scale(${z})`);
   $('#zoom .pct') && ($('#zoom .pct').textContent = Math.round(z * 100) + '%');
-  place();
+  place(); Thread.refresh();
 }
 const corners = b => [[b.x, b.y, 'nw'], [b.x + b.w, b.y, 'ne'], [b.x, b.y + b.h, 'sw'], [b.x + b.w, b.y + b.h, 'se']];
 const sized = ['shape', 'note', 'section', 'image', 'table', 'text', 'sticker'];
@@ -298,8 +309,8 @@ function marks() {
   for (const c of doc.comments) {
     const at = pinAt(c);
     if (!at) continue;
-    const g = svg('g', { 'data-pin': c.id, style: 'cursor:pointer;pointer-events:all', transform: `translate(${at.x} ${at.y}) scale(${u})` }, svg('circle', { r: 11, fill: '#7a5bc8', stroke: T.bg, 'stroke-width': 2 }));
-    g.append(words([{ runs: [{ t: String(c.by || BOOT.me || 'M').slice(0, 1) }], w: 0 }], 0, -8, 12, '#fff', 'middle', true));
+    const g = svg('g', { 'data-pin': c.id, style: 'cursor:pointer;pointer-events:all', transform: `translate(${at.x} ${at.y}) scale(${u})` }, svg('path', { d: 'M1 -1V-14A13 13 0 1 1 14 -1Z', fill: '#6a4fd0', stroke: '#fff', 'stroke-width': 2 }));
+    g.append(words([{ runs: [{ t: String(c.by || BOOT.me || 'M').slice(0, 1) }], w: 0 }], 14, -22, 12, '#fff', 'middle', true));
     out.push(g);
   }
   $('#over').replaceChildren(...out);
@@ -391,23 +402,21 @@ function goPage(id) { commitText(); page = id; sel = new Set(); render(); fit();
 const shapeMenu = at => pop(at, ...[['rounded', 'Rounded'], ['rect', 'Rectangle'], ['ellipse', 'Ellipse'], ['diamond', 'Diamond'], ['pill', 'Pill']].map(([k, l]) => item((k === shapeKind ? '✓ ' : '   ') + l, () => { shapeKind = k; pick('shape'); })));
 const stickerMenu = at => pop(at, make('div', { className: 'row' }, ...['👍', '❤️', '⭐️', '✅', '❓', '🔥', '💡', '⚠️', '🎯', '🚀'].map(s => item(s, () => { stickerIs = s; pick('sticker'); }))));
 const quoteOf = ids => ids.map(el).filter(Boolean).map(e => e.text || e.label || e.alt || e.type).join(', ').slice(0, 160);
-function sendComment(c) { post({ op: 'comment', id: c.id, text: c.text, on: c.on || null, page: doc.pages.find(p => p.id === (c.on && el(c.on) ? pageOf(el(c.on)) : c.page || doc.pages[0].id))?.name || '', quote: c.on ? quoteOf([c.on]) : '' }); mieruSay('Added to your message.'); }
-function openComment(id, at) {
-  const c = doc.comments.find(c => c.id === id);
-  if (!c) return;
-  opener = null;
-  pop(at, make('p', { textContent: String(c.text || '') }), ...(c.reply ? [make('p', { textContent: 'Mieru: ' + c.reply })] : []),
-    make('div', { className: 'row' }, item('Resolve', () => change(() => c.done = true)), item('Ask Mieru', () => sendComment(c))));
-}
+const placeOf = c => c.on && el(c.on) ? pageOf(el(c.on)) : c.page || doc.pages[0].id;
+function sendComment(c, text) { post({ op: 'comment', id: c.id, text, on: c.on || null, page: doc.pages.find(p => p.id === placeOf(c))?.name || '', quote: c.on ? quoteOf([c.on]) : '', again: list(c.replies).length > 0 }); }
+Thread.host = {
+  me: BOOT.me || 'M', name: BOOT.name || 'You', find: id => doc.comments.find(c => c.id === id), change, send: sendComment,
+  drop: id => change(() => doc.comments = doc.comments.filter(c => c.id !== id)),
+  go: id => {
+    const c = doc.comments.find(c => c.id === id);
+    if (placeOf(c) !== page) goPage(placeOf(c));
+    const t = pinAt(c), x = t && px + t.x * z, y = t && py + t.y * z;
+    if (t && (x < 10 || y < 70 || x > innerWidth - 40 || y > innerHeight - 70)) { px = innerWidth / 3 - t.x * z; py = innerHeight / 3 - t.y * z; view(); }
+  },
+};
 function commentMenu(at) {
-  const open = doc.comments.filter(c => !c.done);
-  pop(at, ...(open.length ? open.map(c => item(String(c.text || '').slice(0, 80), () => {
-    const e = c.on && el(c.on), p = e ? pageOf(e) : c.page || doc.pages[0].id;
-    if (p !== page) goPage(p);
-    const t = pinAt(c);
-    if (t) { px = innerWidth / 2 - t.x * z; py = innerHeight / 2 - t.y * z; view(); }
-    openComment(c.id, $('#top'));
-  })) : [make('p', { textContent: 'No open comments. Pick the comment tool and click the board.' })]));
+  const row = c => item((c.done ? '✓ ' : '') + String(c.text || '').slice(0, 80), () => Thread.open(c.id, true)), open = doc.comments.filter(c => !c.done), done = doc.comments.filter(c => c.done);
+  pop(at, ...(open.length ? open.map(row) : [make('p', { textContent: 'No open comments. Pick the comment tool and click the board.' })]), ...(done.length ? [make('hr'), ...done.map(row)] : []));
 }
 function shareMenu(at) {
   pop(at, item('Export as PNG…', () => exportAs('png')), item('Export as SVG…', () => exportAs('svg')), make('hr'),
@@ -490,7 +499,7 @@ board.onpointerdown = v => {
   v.preventDefault();
   board.setPointerCapture?.(v.pointerId);
   const p = at(v), hit = hitAt(v), handle = v.target.dataset?.h, pin = v.target.closest('[data-pin]')?.dataset.pin;
-  if (pin) return openComment(pin, v.target.closest('[data-pin]'));
+  if (pin) return Thread.open(pin);
   if (tool === 'hand' || space || v.button === 1) drag = { kind: 'pan', x: v.clientX - px, y: v.clientY - py };
   else if (v.button !== 0) return;
   else if (handle) { begin(); const id = [...sel][0]; drag = { kind: 'size', id, h: handle, p, from: clone(el(id)), b: { ...box[id] } }; }
@@ -505,7 +514,16 @@ board.onpointerdown = v => {
     } else { if (!v.shiftKey) sel = new Set(); drag = { kind: 'marquee', p, q: p, keep: [...sel] }; }
   } else if (tool === 'draw') drag = { kind: 'draw', pts: [p.x, p.y] };
   else if (tool === 'arrow') drag = { kind: 'arrow', from: joinable(hit) ? hit : [snap(p.x), snap(p.y)], p, q: p };
-  else if (tool === 'comment') { const spot = { getBoundingClientRect: () => ({ left: v.clientX, top: v.clientY, bottom: v.clientY }), title: '' }; ask('Comment', '', 'Comment', t => { const c = { id: uid('c'), text: t.slice(0, 4000), done: false, by: BOOT.me || 'M', ...(hit ? { on: hit } : { x: snap(p.x), y: snap(p.y), page }) }; change(() => doc.comments.push(c)); sendComment(c); pick('select'); }, spot); return; }
+  else if (tool === 'comment') {
+    const q = { x: snap(p.x), y: snap(p.y) };
+    pick('select');
+    return Thread.start(() => { const b = hit && box[hit], w = b ? { x: b.x + b.w, y: b.y } : q; return { x: px + w.x * z, y: py + w.y * z }; }, (text, ask) => {
+      const c = { id: uid('c'), text, at: Date.now(), done: false, ask, by: BOOT.me || 'M', ...(hit ? { on: hit } : { ...q, page }) };
+      change(() => doc.comments.push(c));
+      if (ask) sendComment(c, text);
+      return c.id;
+    });
+  }
   else drag = { kind: 'make', p, q: p };
   marks(); selBar();
 };

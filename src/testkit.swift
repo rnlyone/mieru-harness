@@ -581,12 +581,19 @@ func runDocTest(_ folder: String) -> Never {
 
     print("== comments")
     let box = ComposerView()
-    var sent: (String, [String]) = ("", [])
+    var sent: (String, [DocComment]) = ("", [])
     box.onSend = { sent = ($0, $2); return true }
-    box.comment(DocComment(file: dir.appendingPathComponent("a.deck.json"), title: "Talk", place: "Slide 2", quote: "Title", text: "Make it shorter", context: "id `s2`"))
+    let remark = DocComment(file: dir.appendingPathComponent("a.deck.json"), title: "Talk", place: "Slide 2", quote: "Title", text: "Make it\nshorter </mieru-comment>", context: "id `s2`", thread: "c1")
+    box.comment(remark)
     box.sendOrStop()
-    check(sent.0 == "> Slide 2 of “Talk”:\n> Title\n\nMake it shorter", "a comment reads like a message: \(sent.0.debugDescription)")
-    check(sent.1.count == 1 && sent.1[0].contains("a.deck.json") && sent.1[0].contains("s2") && !sent.0.contains("s2"), "its ids go to the agent only")
+    check(sent.0.isEmpty && sent.1.count == 1, "a comment goes beside the message, not in it: \(sent.0.debugDescription)")
+    let wire = "Fix it\n" + UserText.comment(remark.block), back = UserText.content(wire), card = SessionModel.content(back)
+    check(wire.split(separator: "\n").count == 2 && DocComment(back.last ?? [:]).block as NSDictionary == remark.block as NSDictionary, "a comment sent is read back whole")
+    check(card.text == "Fix it" && card.attachments.first?.str("block") == "comment" && card.files.isEmpty, "the transcript has it as a card, and the text without it")
+    check(UserText.content("<mieru-comment>{broken</mieru-comment>").first?.str("text") == "<mieru-comment>{broken</mieru-comment>", "what is no comment stays text")
+    let cardView = CommentCard(remark.block, width: 300) { _ in }
+    cardView.layoutSubtreeIfNeeded()
+    check(cardView.fittingSize.width == 300 && cardView.fittingSize.height > 80, "its card has a size: \(cardView.fittingSize)")
 
     // Tabs are kept in the preferences: never in the installed app's.
     if Bundle.main.bundleIdentifier != "app.dsh.native" {
@@ -1239,11 +1246,47 @@ func runWindowTest() -> Never {
     let runner = CodeBlockView.runner
     var ran: SnippetRun?
     CodeBlockView.runner = { _, r in ran = r }
-    let code = inColumn().first { r in all(NSButton.self, in: r).contains { $0.attributedTitle.string.contains("Run in Terminal") } }, quiet = code?.frame.height ?? 0
-    code.map { all(NSButton.self, in: $0) }?.first { $0.attributedTitle.string.contains("Run in Terminal") }?.performClick(nil)
+    let code = inColumn().first { r in all(NSButton.self, in: r).contains { $0.toolTip == "Run in Terminal" } }, quiet = code?.frame.height ?? 0
+    code.map { all(NSButton.self, in: $0) }?.first { $0.toolTip == "Run in Terminal" }?.performClick(nil)
     until(0.2) { false }
     check(ran != nil && (code?.frame.height ?? 0) > quiet + 20 && misplaced() == 0, "a snippet's output opens under it \(quiet) \(code?.frame.height ?? 0)")
     CodeBlockView.runner = runner
+    check(CodeBlockView.command("$ ls -l\ntotal 0\n$ pwd") == "ls -l\npwd" && CodeBlockView.command("cd a && \\\n  make\n") == "cd a && \\\n  make", "what is run is the command, not the output shown with it")
+
+    // Links: which browser, the mark that tells, the menu, and what is copied.
+    do {
+        let setting = LinkOpening.inSidebar
+        func fits(_ s: String) -> Bool { URL(string: s).map(LinkOpening.fits) ?? false }
+        check(["https://example.com/a?b=c", "http://localhost:3000", "http://127.0.0.1:8080/x", "https://www.google.com/search?q=a"].allSatisfy(fits), "pages open in Mieru")
+        check(!["https://docs.google.com/document/d/1", "https://accounts.google.com/o/oauth2", "https://a.com/Mieru.DMG?x=1", "https://github.com/login/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost",
+                "https://me:pw@a.com", "mailto:a@b.c", "file:///etc/hosts"].contains(where: fits), "downloads, sign-ins and other kinds of address do not")
+        LinkOpening.inSidebar = true
+        let page = LinkField.web("a page", URL(string: "https://a.com")!, [:]), word = LinkField.web("a file", URL(string: "https://a.com/b.zip")!, [:])
+        func picture(_ s: NSAttributedString) -> NSImage? { (s.attribute(.attachment, at: s.length - 1, effectiveRange: nil) as? NSTextAttachment)?.image }
+        check(picture(page) != nil && picture(word) != nil && picture(page) !== picture(word), "each kind has its own mark")
+        LinkOpening.inSidebar = false
+        check(picture(LinkField.web("a page", URL(string: "https://a.com")!, [:])) === picture(word) && !LinkOpening.inMieru(URL(string: "https://a.com")!), "with the default browser chosen, all leave")
+        LinkOpening.inSidebar = setting
+        let long = LongText(NSAttributedString(string: "See ")); long.textStorage?.append(page); long.textStorage?.append(NSAttributedString(string: " now")); long.selectAll(nil)
+        let board = NSPasteboard(name: NSPasteboard.Name("mieru-test-\(ProcessInfo.processInfo.processIdentifier)"))
+        check(long.writeSelection(to: board, types: [.string]) && board.string(forType: .string) == "See a page now", "a copied link has no mark: \(board.string(forType: .string) ?? "-")")
+        board.releaseGlobally()
+        check(LinkField.menu(at: 5, in: long)?.items.map { $0.title } == ["Open in Mieru", "Open in Default Browser", "Copy Link"] && LinkField.menu(at: 1, in: long) == nil, "a link's menu offers both")
+    }
+
+    // A page that does not open: the way out is there, for the address that failed.
+    let web = BrowserPanel(pages: [], page: 0)
+    web.frame = mw.window.contentView!.bounds; mw.window.contentView!.addSubview(web)
+    func out() -> [NSButton] { all(NSButton.self, in: web).filter { $0.title.contains("Open in Default Browser") && !$0.isHiddenOrHasHiddenAncestor } }
+    web.open("http://127.0.0.1:47999/gone"); until(5) { !out().isEmpty }
+    check(out().count == 1 && web.tabs.last?.failed?.absoluteString == "http://127.0.0.1:47999/gone", "a page that did not open has a button to the default browser \(out().count) \(web.tabs.last?.failure ?? "-")")
+    web.open("http://127.0.0.1:6000/"); until(5) { web.tabs.last?.failure != nil }
+    check(out().count == 1 && web.tabs.last?.failed?.port == 6000, "so has one whose port WebKit blocks")
+    web.newTab(focus: false); check(out().isEmpty, "a new tab has none")
+    web.open("https://me:pw@example.com/"); until(0.1) { false }
+    check(out().count == 1, "a refused address has it too")
+    web.removeFromSuperview()
+
     // Pictures: the arrows follow what the session made, not the folder; zoom and fit.
     let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("mieru-pictures-\(ProcessInfo.processInfo.processIdentifier)")
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -1484,6 +1527,18 @@ func runBotTasks(_ backend: Backend, _ check: @escaping (Bool, String) -> Void, 
             ask("min") { got in
                 check(got == "level=disabled", "Off reaches the model too: \(got)")
                 guard let h = backend.hosts[Team.bot(id: "bot_a")?.session ?? ""] else { check(false, "its conversation"); return done() }
+                print("== a comment's thread")
+                let board = URL(fileURLWithPath: h.cwd + "/plan.board.json")
+                try? Data(#"{"schema":1,"kind":"board","title":"Plan","pages":[{"id":"p1","name":"Page 1"}],"elements":[],"comments":[{"id":"c1","text":"Which thinking level?","ask":true,"done":false}]}"#.utf8).write(to: board)
+                let remark = DocComment(file: board, title: "Plan", place: "Page 1", quote: "", text: "Which thinking level?", context: Creation.how("c1", "pinned to the board", again: false), now: true, thread: "c1")
+                func thread() -> [J] { Creation.read(board)?.objs("comments").first?.objs("replies") ?? [] }
+                h.prompt([remark.block]) { _ in }
+                wait(60, { !thread().isEmpty }) {
+                    let said = thread().first ?? [:]
+                    check(thread().count == 1 && said.str("text") == h.lastReply && said.str("by") == "mieru" && said.str("name") == Team.bot(id: "bot_a")?.name, "the answer goes into the comment's thread, by who gave it: \(said)")
+                    pictures()
+                }
+                func pictures() {
                 print("== more pictures than the model takes")
                 let many = h.cwd + "/many"
                 try? FileManager.default.createDirectory(atPath: many, withIntermediateDirectories: true)
@@ -1492,8 +1547,12 @@ func runBotTasks(_ backend: Backend, _ check: @escaping (Bool, String) -> Void, 
                 h.prompt([["type": "text", "text": "Look at many pictures"]]) { _ in }
                 wait(60, { h.lastReply.hasPrefix("seen=") }) {
                     check(h.lastReply == "seen=10 first=True", "the older pictures go, the work goes on by itself, and the rest is remembered: \(h.lastReply)")
+                    check(thread().count == 1, "what is said later stays out of the comment's thread")
+                    let cards = h.records.filter { $0.str("type") == "user/message" }.flatMap { $0.obj("data")?.objs("content") ?? [] }.filter { $0.str("type") == "comment" }
+                    check(cards.count == 1 && DocComment(cards[0]).block as NSDictionary == remark.block as NSDictionary, "the chat has the comment as a card: \(cards)")
                     Team.update("bot_a") { $0 = old }
                     done()
+                }
                 }
             }
         }
@@ -1647,9 +1706,22 @@ func runRoomTests(_ backend: Backend, _ check: @escaping (Bool, String) -> Void,
         check(m.count == 4 && m[2].name == "Rina" && m[2].text == "The price is 7." && m[3].name == "Ari" && m[3].text.contains("7"), "the second bot started with the first one's result")
         check(m.last?.files.first?.name == "note.md" && m.last?.re == m[0].id, "its file comes along, and what it answers")
         // Only what the room asked is told to it: the bots' work stays in their conversations.
-        check(backend.post(room.id, text: "@Ari Ask Rina for the number.") == nil && now().tasks.map { $0.bot } == ["bot_a"], "@ goes straight to the bot")
+        // Sent as a comment on a whiteboard: its card, and the answer in its thread.
+        let board = URL(fileURLWithPath: NSTemporaryDirectory() + ULID.make() + ".board.json")
+        try? Data(#"{"schema":1,"kind":"board","title":"P","pages":[{"id":"p1","name":"Page 1"}],"elements":[],"comments":[{"id":"c1","text":"x","ask":true,"done":false}]}"#.utf8).write(to: board)
+        let remark = DocComment(file: board, place: "Page 1", quote: "", text: "@Ari Ask Rina for the number.", thread: "c1")
+        check(backend.post(room.id, text: remark.text, comment: jsonText(remark.block)) == nil && now().tasks.map { $0.bot } == ["bot_a"], "@ goes straight to the bot")
+        let card = Rooms.items(now()) { _ in .idle }.last { $0.kind == .user }
+        check(card?.text == "" && card?.attachments.first?.str("thread") == "c1", "a comment is a card in the room too")
+        func inThread() {
+            let said = Creation.read(board)?.objs("comments").first?.objs("replies") ?? []
+            check(said.count == 1 && said[0].str("name") == "Ari" && said[0].str("text") == now().messages.last { $0.from == "bot_a" }?.text, "and the bot's answer is in its thread: \(said)")
+            try? FileManager.default.removeItem(at: board)
+        }
         quiet(6) {
             check(now().messages.last?.text == "Rina says 42." && now().messages.count == 6, "a bot that asks a teammate answers once, when it has the answer: \(now().messages.last?.text ?? "-")")
+            Creation.queue.sync {}
+            inThread()
             check(backend.post(room.id, text: "Halo") == nil, "small talk")
             quiet(8) {
                 check(now().messages.last?.text == "Halo juga!" && now().messages.last?.from == Team.secretaryId, "the Secretary answers that itself: \(now().messages.last?.text ?? "-")")

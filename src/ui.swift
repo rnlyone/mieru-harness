@@ -18,10 +18,69 @@ func makeLabel(_ text: String, size: CGFloat = 13, weight: NSFont.Weight = .regu
     return l
 }
 
+/// The text view a label is selected in, and a long text: what is copied has no link marks in it.
+class MarkedText: NSTextView {
+    override func writeSelection(to board: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        guard let all = textStorage, all.mutableString.contains(LinkField.mark) else { return super.writeSelection(to: board, types: types) }
+        let s = NSMutableAttributedString()
+        for r in selectedRanges { s.append(all.attributedSubstring(from: r.rangeValue)) }
+        s.mutableString.replaceOccurrences(of: LinkField.mark, with: "", range: NSRange(location: 0, length: s.length))
+        board.clearContents()
+        return board.writeObjects([s])
+    }
+}
+
+/// Lets a label with links be selected in a text view of its own (see MarkedText).
+private final class LinkCell: NSTextFieldCell {
+    override func fieldEditor(for view: NSView) -> NSTextView? { (view as? LinkField)?.editor ?? super.fieldEditor(for: view) }
+}
+
 /// A label whose link clicks go to `LinkField.onOpen` (chat links into the Browser,
 /// file links into Files). A click with ⌘ keeps the system behaviour.
 final class LinkField: NSTextField {
     static var onOpen: ((URL) -> Bool)?
+    /// Opens a page in Mieru's browser whatever the setting: the link's menu.
+    static var onBrowse: ((URL) -> Void)?
+    override class var cellClass: AnyClass? { get { LinkCell.self } set {} }
+    private lazy var ownEditor: NSTextView = { let t = MarkedText(); t.isFieldEditor = true; return t }()
+    fileprivate var editor: NSTextView? { hasLinks ? ownEditor : nil }
+
+    /// After a web link, small: the side panel when it opens in Mieru, an arrow when it leaves for the default browser.
+    static let mark = "\u{202F}\u{FFFC}"
+    private static func icon(_ name: String, _ label: String) -> NSImage {
+        let s = symbol(name, label, size: 10, weight: .regular)
+        let i = NSImage(size: s.size, flipped: false) { r in s.draw(in: r); Theme.inkSoft.set(); r.fill(using: .sourceAtop); return true }
+        i.accessibilityDescription = label
+        return i
+    }
+    private static let here = icon("sidebar.right", "opens in Mieru"), away = icon("arrow.up.right", "opens in your default browser")
+    static func web(_ text: String, _ u: URL, _ attrs: [NSAttributedString.Key: Any]) -> NSAttributedString {
+        let inside = LinkOpening.inMieru(u), page = ["http", "https"].contains(u.scheme?.lowercased() ?? "")
+        let tip = u.absoluteString + "\n" + (inside ? "Opens in Mieru. ⌘-click for your default browser." : page ? "Opens in your default browser." : "Opens in its own app.")
+        let all = attrs.merging(style) { $1 }.merging([.link: u, .toolTip: tip]) { $1 }
+        let a = NSTextAttachment()
+        a.image = inside ? here : away
+        a.bounds = NSRect(origin: NSPoint(x: 0, y: -0.5), size: a.image?.size ?? .zero)
+        let m = NSMutableAttributedString(string: "\u{202F}")
+        m.append(NSAttributedString(attachment: a))
+        m.addAttributes(all.filter { $0.key != .underlineStyle }, range: NSRange(location: 0, length: m.length))
+        m.insert(NSAttributedString(string: text, attributes: all), at: 0)
+        return m
+    }
+    /// A right-click on a web link: where to open it.
+    static func menu(at i: Int, in t: NSTextView) -> NSMenu? {
+        guard let s = t.textStorage, i >= 0, i < s.length, let u = s.attribute(.link, at: i, effectiveRange: nil) as? URL, !u.isFileURL else { return nil }
+        let page = ["http", "https"].contains(u.scheme?.lowercased() ?? "")
+        return makeMenu([
+            page ? ClosureMenuItem("Open in Mieru", symbol: "sidebar.right") { onBrowse?(u) } : nil,
+            ClosureMenuItem(page ? BrowserPanel.outside : "Open in Its Own App", symbol: "arrow.up.right") { NSWorkspace.shared.open(u) },
+            ClosureMenuItem("Copy Link", symbol: "link") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(u.absoluteString, forType: .string) },
+        ].compactMap { $0 })
+    }
+    @objc(textView:menu:forEvent:atIndex:)
+    func textView(_ t: NSTextView, menu: NSMenu, for event: NSEvent, at i: Int) -> NSMenu? { LinkField.menu(at: i, in: t) ?? menu }
+    private var tips: [NSString] = []
+
     /// Links read as links whatever is behind them: the text's own colour, underlined,
     /// rather than blue (which vanished on the blue backdrop). The hand cursor marks them.
     static var style: [NSAttributedString.Key: Any] {
@@ -42,6 +101,8 @@ final class LinkField: NSTextField {
     /// A pointing hand over each link, before and while the text is selected.
     override func resetCursorRects() {
         super.resetCursorRects()
+        removeAllToolTips()
+        tips = []
         guard hasLinks, bounds.width > 4 else { return }
         let text = attributedStringValue
         var ranges: [NSRange] = []
@@ -55,11 +116,14 @@ final class LinkField: NSTextField {
         storage.addLayoutManager(layout)
         layout.ensureLayout(for: container)
         for r in ranges {
+            let tip = text.attribute(.toolTip, at: r.location, effectiveRange: nil) as? NSString
+            tip.map { tips.append($0) }       // a tip's owner is not kept by AppKit
             let glyphs = layout.glyphRange(forCharacterRange: r, actualCharacterRange: nil)
             layout.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: container) { rect, _ in
                 var x = rect.offsetBy(dx: 2, dy: 0)
                 if !self.isFlipped { x.origin.y = self.bounds.height - x.maxY }
                 self.addCursorRect(x, cursor: .pointingHand)
+                if let t = tip { self.addToolTip(x, owner: t, userData: nil) }
             }
         }
     }
@@ -81,7 +145,7 @@ final class LinkField: NSTextField {
 /// A long text, in a text view: TextKit keeps the layout, so scrolling draws only the lines
 /// that come into view. A text field this long set all of its text again for every strip it
 /// uncovered, 60 to 110 ms each on a reply of a few thousand characters.
-final class LongText: NSTextView {
+final class LongText: MarkedText {
     static let threshold = 1000
 
     convenience init(_ text: NSAttributedString) {
@@ -105,6 +169,9 @@ final class LongText: NSTextView {
         let width = frame.width
         super.setFrameSize(s)
         if s.width != width { invalidateIntrinsicContentSize() }
+    }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        LinkField.menu(at: characterIndexForInsertion(at: convert(event.locationInWindow, from: nil)), in: self) ?? super.menu(for: event)
     }
     override func clicked(onLink link: Any, at charIndex: Int) {
         if !LinkField.open(link) { super.clicked(onLink: link, at: charIndex) }

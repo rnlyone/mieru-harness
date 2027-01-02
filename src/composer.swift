@@ -109,7 +109,7 @@ final class ComposerView: NSView {
     /// Text quoted from the conversation, sent above the message as a Markdown quote.
     private var quotes: [Quote] = []
     /// A quote, or a comment made on a document: where it is, what it is about, what to do.
-    private struct Quote { var title = "Quote"; let shown: String; let sent: String; var context: String? }
+    private struct Quote { var title = "Quote"; let shown: String; let sent: String; var comment: DocComment? }
     private let quoteStack = vstack([], spacing: 4)
     private let suggestionCard = FillView(Theme.solid, radius: 12, border: Theme.hairline)
     private let suggestionStack = vstack([], spacing: 0)
@@ -122,9 +122,9 @@ final class ComposerView: NSView {
     private(set) var attachments: [Attachment] = []
 
     var running = false { didSet { if oldValue != running { refreshSend() } } }
-    /// The message, its attachments, and notes only the agent reads.
+    /// The message, its attachments, and the comments made on documents.
     /// False when it cannot go: it stays in the box.
-    var onSend: ((String, [Attachment], [String]) -> Bool)?
+    var onSend: ((String, [Attachment], [DocComment]) -> Bool)?
     /// Return in an empty box: true when a card took it.
     var onReturn: ((NSEvent) -> Bool)?
     var onStop: (() -> Void)?
@@ -242,11 +242,8 @@ final class ComposerView: NSView {
         var value = text.string.trimmingCharacters(in: .whitespacesAndNewlines)
         if empty { if running { onStop?() }; return }
         guard !attachments.contains(where: { $0.uploading }) else { NSSound.beep(); return }
-        if !quotes.isEmpty {
-            let quoted = quotes.map { $0.sent }.joined(separator: "\n\n")
-            value = value.isEmpty ? quoted : quoted + "\n\n" + value
-        }
-        guard onSend?(value, attachments, quotes.compactMap { $0.context }) == true else { return }
+        value = (quotes.filter { $0.comment == nil }.map { $0.sent } + [value]).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        guard onSend?(value, attachments, quotes.compactMap { $0.comment }) == true else { return }
         text.string = ""
         attachments = []
         quotes = []
@@ -275,8 +272,7 @@ final class ComposerView: NSView {
     func comment(_ c: DocComment) {
         let about = c.quote.trimmingCharacters(in: .whitespacesAndNewlines), place = [c.place, "“\(c.name)”"].filter { !$0.isEmpty }.joined(separator: " of ")
         quotes.append(Quote(title: place, shown: about.isEmpty ? c.text : c.text + "\n“" + about.replacingOccurrences(of: "\n", with: " ") + "”",
-                            sent: ComposerView.quoted(place + (about.isEmpty ? "" : ":\n" + about)) + "\n\n" + c.text,
-                            context: "File: \(c.file.path). \(c.place). \(c.context)"))
+                            sent: "", comment: c))
         refreshQuotes()
         window?.makeFirstResponder(text)
     }
@@ -287,7 +283,7 @@ final class ComposerView: NSView {
             let card = FillView(Theme.fillStrong, radius: 8)
             let accent = FillView(Theme.inkSoft, radius: 1.5)
             accent.widthAnchor.constraint(equalToConstant: 3).isActive = true
-            let icon = NSImageView(image: symbol(q.context == nil ? "arrowshape.turn.up.left" : "text.bubble", q.title, size: 11))
+            let icon = NSImageView(image: symbol(q.comment == nil ? "arrowshape.turn.up.left" : "text.bubble", q.title, size: 11))
             icon.contentTintColor = Theme.inkSoft
             let title = makeLabel(q.title, size: 11, weight: .semibold, color: Theme.inkSoft)
             let body = makeLabel(q.shown, size: 12, color: Theme.ink)
@@ -303,7 +299,7 @@ final class ComposerView: NSView {
                 self.quotes.remove(at: i)
                 self.refreshQuotes()
             }
-            remove.toolTip = q.context == nil ? "Remove quote" : "Remove comment"
+            remove.toolTip = q.comment == nil ? "Remove quote" : "Remove comment"
             let words = vstack([hstack([icon, title], spacing: 4), body], spacing: 2)
             let row = hstack([accent, words, NSView(), remove], spacing: 8)
             row.alignment = .top

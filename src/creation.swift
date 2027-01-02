@@ -37,11 +37,33 @@ enum Creation {
         return out
     }
 
+    /// An editor's page, with the comment threads both share (assets/thread.js) in it.
+    static func template(_ name: String, threads: Bool = true) -> String? {
+        guard let p = ProcessInfo.processInfo.environment["MIERU_" + name.uppercased()] ?? Bundle.main.path(forResource: name, ofType: "html", inDirectory: name),
+              let html = try? String(contentsOfFile: p, encoding: .utf8) else { return nil }
+        let js = threads ? try? String(contentsOf: URL(fileURLWithPath: p).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("thread.js"), encoding: .utf8) : nil
+        return html.replacingOccurrences(of: "/*THREAD*/", with: js ?? "")
+    }
+    /// Who comments: the letter on the pin, and the name in the thread.
+    static var person: J { ["me": String(NSFullUserName().prefix(1)).uppercased(), "name": NSFullUserName()] }
+
+    /// What Mieru (or a bot) answered to a comment, put into its thread. The open page picks it up from the file.
+    static func answer(_ comment: J, _ text: String, by name: String) {
+        guard let file = comment.str("file"), let id = comment.str("thread"), editable(file) else { return }
+        let say: J = ["by": "mieru", "name": name, "text": text.count > 8000 ? String(text.prefix(8000)) + "…" : text, "at": nowMs()]
+        queue.async { _ = run("edit", URL(fileURLWithPath: file), [history, "editor"], input: jsonText([["comment": id, "say": say] as J])) }
+    }
+    /// What the agent is told with a comment that has a thread.
+    static func how(_ id: String, _ at: String, again: Bool) -> String {
+        "It is comment `\(id)`, \(at). Do what it asks, or answer it. Read with mcp__mieru__creation_read, change with mcp__mieru__creation_edit. "
+            + (again ? "It goes on a thread: creation_read with ids `\(id)` has what was said before. " : "")
+            + "Your last message is shown as the reply in its thread: keep it short, don't mention ids, and leave the comment itself to the user."
+    }
+
     static func page(for file: URL) -> Result<String, Kit.Failure> {
-        guard let p = ProcessInfo.processInfo.environment["MIERU_BOARD"] ?? Bundle.main.path(forResource: "board", ofType: "html", inDirectory: "board"),
-              let html = try? String(contentsOfFile: p, encoding: .utf8) else { return .failure(Kit.Failure(message: "This copy of Mieru does not include the whiteboard.")) }
+        guard let html = template("board") else { return .failure(Kit.Failure(message: "This copy of Mieru does not include the whiteboard.")) }
         guard let doc = read(file), doc["elements"] is [Any] else { return .failure(Kit.Failure(message: "\(file.lastPathComponent) isn't a Mieru whiteboard: it has no list of elements.")) }
-        let boot: J = ["path": file.path, "doc": doc, "pictures": pictures(doc, beside: file), "me": String(NSFullUserName().prefix(1)).uppercased()]
+        let boot = (["path": file.path, "doc": doc, "pictures": pictures(doc, beside: file)] as J).merging(person) { $1 }
         return .success(html.replacingOccurrences(of: "/*BOOT*/null", with: Deck.script(boot)))
     }
 
@@ -126,8 +148,9 @@ extension WebDoc {
                 }
             }
         case "comment":
-            comment(m.str("page") ?? "Whiteboard", m.str("text") ?? "", "This is comment id `\(m.str("id") ?? "")` in the whiteboard's `comments`"
-                + (m.str("on").map { ", pinned to element `\($0)`" } ?? "") + ". Change the board with mcp__mieru__creation_edit and add the op {\"comment\":\"\(m.str("id") ?? "")\",\"done\":true,\"reply\":\"…\"}. Don't mention ids to the user.")
+            let id = m.str("id") ?? ""
+            DocView.onComment?(DocComment(file: file, title: title, place: m.str("page") ?? "Whiteboard", quote: m.str("quote") ?? "", text: m.str("text") ?? "",
+                                          context: Creation.how(id, m.str("on").map { "pinned to element `\($0)`" } ?? "pinned to the board", again: m.bool("again")), now: true, thread: id))
         case "ask":
             let ids = (m["ids"] as? [Any])?.compactMap { $0 as? String } ?? []
             comment(m.str("page") ?? "Whiteboard", m.str("text") ?? "", "About this Mieru whiteboard" + (ids.isEmpty ? "" : "; the selected element ids are \(ids.prefix(60).joined(separator: ", "))")

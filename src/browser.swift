@@ -49,12 +49,32 @@ enum BrowserAddress {
     }
 }
 
-/// Where ordinary clicks on chat links go: "sidebar" (default) or "external".
+/// Where ordinary clicks on chat links go: "sidebar" (default) or "external". With "sidebar", what
+/// Mieru's browser cannot show still goes to the default browser; a mark after each link tells which.
 enum LinkOpening {
+    static let changed = Notification.Name("MieruLinkOpeningChanged")
     static var inSidebar: Bool {
         get { (UserDefaults.standard.string(forKey: "linkOpening") ?? "sidebar") == "sidebar" }
-        set { UserDefaults.standard.set(newValue ? "sidebar" : "external", forKey: "linkOpening") }
+        set {
+            UserDefaults.standard.set(newValue ? "sidebar" : "external", forKey: "linkOpening")
+            NotificationCenter.default.post(name: changed, object: nil)
+        }
     }
+
+    // ponytail: known cases only; any other page that fails has a button to the default browser.
+    /// Google lets nobody sign in inside another app's browser, and these are no use signed out. The App Store is an app.
+    private static let signedIn = Set(["accounts", "myaccount", "docs", "drive", "mail", "calendar", "meet", "chat", "contacts", "photos", "keep", "gemini", "aistudio",
+                                       "notebooklm", "colab.research", "console.cloud", "analytics", "ads"].map { $0 + ".google.com" } + ["apps.apple.com"])
+    private static let downloads: Set<String> = ["dmg", "pkg", "zip", "gz", "tgz", "bz2", "xz", "7z", "rar", "iso", "exe", "msi", "deb", "rpm", "apk", "ipa", "jar", "torrent",
+                                                 "doc", "docx", "xls", "xlsx", "ppt", "pptx", "epub"]
+    static func needsSignIn(_ u: URL) -> Bool { u.host.map { signedIn.contains($0.lowercased()) } ?? false }
+
+    /// Whether Mieru's browser can show it: a page, not a download, nor one that needs the browser the user is signed in with.
+    static func fits(_ u: URL) -> Bool {
+        guard !u.isFileURL, case .success(let p) = BrowserAddress.parse(u.absoluteString) else { return false }
+        return !needsSignIn(p) && !downloads.contains(p.pathExtension.lowercased()) && !(p.query ?? "").contains("redirect_uri=")
+    }
+    static func inMieru(_ u: URL) -> Bool { inSidebar && fits(u) }
 }
 
 final class BrowserTab: NSObject {
@@ -65,8 +85,11 @@ final class BrowserTab: NSObject {
     var viewing: URL?
     /// A local file is being turned into a page (off the main thread).
     var preparing = false
-    /// Why the last load did not show, in words; nil when it did.
-    var failure: String?
+    /// Why the last load did not show, in words; nil when it did. And its address, which the tab may not be at.
+    var failure: String? { didSet { if failure == nil { failed = nil } } }
+    var failed: URL?
+    /// Nothing is on: the failure takes the page's place.
+    var blank: Bool { failure != nil && web?.isLoading != true && (web?.backForwardList.currentItem == nil || web?.url?.scheme == "about") }
     /// What kind each address turned out to be: going back asks no server again.
     var mimes: [URL: String] = [:]
     var mime: String { web?.url.flatMap { mimes[$0] } ?? "" }
@@ -98,8 +121,16 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
     var onShowSource: ((URL) -> Void)?
     private let progress = NSProgressIndicator()
     private let notice = makeLabel("", size: 11.5, color: .systemOrange)
+    /// Beside the notice, and in the card a page that did not open leaves: the same address, elsewhere.
+    private let elsewhere = ActionButton(BrowserPanel.outside, symbol: "arrow.up.right", size: 11.5, tint: Theme.ink) {}
+    private var noticeRow = NSStackView()
+    private var away: URL?
+    static let outside = "Open in Default Browser"
     private let host = NSView()
     private let guide = NSStackView()
+    private let lost = NSStackView()
+    private let lostWhy = makeLabel("", size: 12, color: Theme.inkSoft)
+    private let lostOut = pushButton(BrowserPanel.outside) {}
     /// The tab the browser agent works in (see agent.swift), and its cursor over the page.
     private weak var agentTab: BrowserTab?
     /// The page's own dialog now on screen, in its words.
@@ -121,7 +152,7 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         reload.setHandler { [weak self] in self?.reloadOrStop() }
         reload.toolTip = "Reload"
         external.setHandler { [weak self] in self?.openExternally() }
-        external.toolTip = "Open in system browser"
+        external.toolTip = BrowserPanel.outside
         source.setHandler { [weak self] in if let f = self?.currentTab?.viewing { self?.onShowSource?(f) } }
         source.toolTip = "Show the HTML source"
         source.isHidden = true
@@ -149,8 +180,11 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         progress.maxValue = 1
         progress.isHidden = true
         progress.translatesAutoresizingMaskIntoConstraints = false
-        notice.isHidden = true
         notice.maximumNumberOfLines = 3
+        notice.lineBreakMode = .byWordWrapping
+        elsewhere.setHandler { [weak self] in if let u = self?.away { NSWorkspace.shared.open(u) } }
+        noticeRow = vstack([notice, elsewhere], spacing: 2)
+        noticeRow.isHidden = true
 
         host.wantsLayer = true
         host.layer?.cornerRadius = 10
@@ -160,19 +194,34 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         let globe = NSImageView(image: symbol("globe", "Browser", size: 30) ?? NSImage())
         globe.contentTintColor = .systemBlue
         let openNew = pushButton("New Tab  ⌘T") { [weak self] in self?.newTab() }
-        guide.orientation = .vertical
-        guide.alignment = .centerX
-        guide.spacing = 10
         for v in [globe, makeLabel("Browser", size: 15, weight: .semibold),
                   makeLabel("Open web pages and local dev servers beside the session.", size: 12, color: Theme.inkSoft), openNew] {
             guide.addArrangedSubview(v)
         }
-        guide.translatesAutoresizingMaskIntoConstraints = false
 
-        let stack = vstack([top, bar, notice], spacing: 6)
-        for v in [stack, progress, host, guide] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
-        for v in [top, bar] { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
-        notice.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
+        // In place of a page that did not open.
+        let sign = NSImageView(image: symbol("exclamationmark.triangle", "Not opened", size: 26))
+        sign.contentTintColor = .systemOrange
+        lostWhy.alignment = .center
+        lostWhy.maximumNumberOfLines = 6
+        lostWhy.lineBreakMode = .byWordWrapping
+        lostWhy.preferredMaxLayoutWidth = 320
+        (lostOut as? ClosureButton)?.setHandler { [weak self] in if let u = self?.away { NSWorkspace.shared.open(u) } }
+        let again = pushButton("Try Again") { [weak self] in
+            guard let self = self, let t = self.currentTab, let u = t.failed ?? t.viewing ?? t.url else { return }
+            self.load(u, in: t)
+        }
+        for v in [sign, makeLabel("This page didn't open in Mieru", size: 15, weight: .semibold), lostWhy, hstack([again, lostOut], spacing: 8)] { lost.addArrangedSubview(v) }
+        for s in [guide, lost] {
+            s.orientation = .vertical
+            s.alignment = .centerX
+            s.spacing = 10
+        }
+        lost.isHidden = true
+
+        let stack = vstack([top, bar, noticeRow], spacing: 6)
+        for v in [stack, progress, host, guide, lost] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        for v in [top, bar, noticeRow] { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: topAnchor),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
@@ -188,6 +237,9 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
             guide.centerXAnchor.constraint(equalTo: host.centerXAnchor),
             guide.centerYAnchor.constraint(equalTo: host.centerYAnchor),
             guide.widthAnchor.constraint(lessThanOrEqualTo: host.widthAnchor, constant: -24),
+            lost.centerXAnchor.constraint(equalTo: host.centerXAnchor),
+            lost.centerYAnchor.constraint(equalTo: host.centerYAnchor),
+            lost.widthAnchor.constraint(lessThanOrEqualTo: host.widthAnchor, constant: -24),
         ])
         overlay.translatesAutoresizingMaskIntoConstraints = false
         host.addSubview(overlay)
@@ -274,15 +326,19 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
     @discardableResult
     func open(_ text: String) -> Bool {
         switch BrowserAddress.parse(text) {
-        case .success(let u): newTab(u); return true
-        case .failure(let m): newTab(); show(notice: m.message); address.stringValue = text; return false
+        case .success(let u):
+            // An empty tab in front is used, not left behind.
+            if let t = currentTab, t.url == nil, t.web == nil, !handOver(u) { load(u, in: t) } else { newTab(u) }
+            return true
+        case .failure(let m): newTab(); show(notice: m.message, URL(string: text)); address.stringValue = text; return false
         }
     }
 
     private func select(_ i: Int) {
         current = i
         for (k, t) in tabs.enumerated() { t.web?.isHidden = k != i }
-        notice.isHidden = true
+        noticeRow.isHidden = true
+        if let t = currentTab, let why = t.failure { show(notice: why, t.failed) }
         refresh()
         wake()
         onChange?()
@@ -379,17 +435,20 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
     /// A page is on: the tab takes its address from it, wherever it came from (a link, Back, Forward).
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard let tab = tabs.first(where: { $0.web === webView }), let u = webView.url else { return }
+        // WebKit puts an empty page, and no error, in place of an address whose port it blocks (6000, 10080…).
+        if u.scheme == "about" { return fail(tab, "WebKit, the engine of this browser, blocks this address, most likely for its port. Use another port.") }
         // A page without a colour of its own is written for a white one; Mieru's pages sit on the glass.
         webView.setValue(!LocalViewer.isViewerPage(u), forKey: "drawsBackground")
         let file = LocalViewer.source(of: u) ?? (u.isFileURL && !LocalViewer.isViewerPage(u) ? u : nil)
         if file != nil || !u.isFileURL { tab.viewing = file; tab.url = file ?? u }
         if let f = file { tab.title = f.lastPathComponent }
         webChanged(webView)
+        if tab === currentTab, tab.failure == nil, LinkOpening.needsSignIn(u) { show(notice: "This site may not let you sign in here.", u) }
     }
 
     private func webChanged(_ w: WKWebView) {
         guard let tab = tabs.first(where: { $0.web === w }) else { return }
-        if let u = w.url, !u.isFileURL {
+        if let u = w.url, !u.isFileURL, u.scheme != "about" {
             tab.url = u
             if let t = w.title, !t.isEmpty { tab.title = t }
         } else if let v = tab.viewing, LocalViewer.html.contains(v.pathExtension.lowercased()), let t = w.title, !t.isEmpty { tab.title = t }
@@ -404,10 +463,10 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         switch BrowserAddress.parse(text) {
         case .success(let u):
+            noticeRow.isHidden = true
             if currentTab == nil { newTab(u) } else { load(u, in: currentTab!) }
-            notice.isHidden = true
         case .failure(let m):
-            show(notice: m.message)
+            show(notice: m.message, URL(string: text))
         }
     }
 
@@ -423,9 +482,16 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         if let u = currentTab?.url ?? URL(string: address.stringValue) { NSWorkspace.shared.open(u) }
     }
 
-    private func show(notice text: String) {
+    /// A line under the address. With the address it is about comes the way to open that outside Mieru.
+    private func show(notice text: String, _ u: URL? = nil) {
         notice.stringValue = text
-        notice.isHidden = false
+        lostWhy.stringValue = text
+        away = u.flatMap { ["http", "https", "file"].contains($0.scheme?.lowercased() ?? "") ? $0 : nil }
+        elsewhere.title = " " + (away?.isFileURL == true ? "Open with Default App" : BrowserPanel.outside)
+        lostOut.title = elsewhere.title.trimmingCharacters(in: .whitespaces)
+        elsewhere.isHidden = away == nil
+        lostOut.isHidden = away == nil
+        noticeRow.isHidden = false
     }
 
     private func refreshPicker() {
@@ -438,6 +504,8 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         let w = tab?.web
         // A new tab with nothing loaded shows the start card.
         guide.isHidden = tab?.url != nil
+        lost.isHidden = tab?.blank != true
+        if tab?.failure != nil { noticeRow.isHidden = !lost.isHidden }
         if window?.firstResponder != address.currentEditor() || tab?.web?.isLoading == true {
             address.stringValue = tab?.url?.absoluteString ?? ""
         }
@@ -484,7 +552,7 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
             return
         }
         if action.targetFrame?.isMainFrame ?? true, case .failure(let m) = BrowserAddress.parse(u.absoluteString) {
-            show(notice: m.message)
+            show(notice: m.message, u)
             decisionHandler(.cancel)
             return
         }
@@ -495,10 +563,11 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         if response.isForMainFrame, let tab = tabs.first(where: { $0.web === webView }) {
             if let u = response.response.url { tab.mimes[u] = response.response.mimeType ?? "" }
             let status = (response.response as? HTTPURLResponse)?.statusCode ?? 200
-            tab.failure = status >= 400 ? "The server answered with an error (HTTP \(status))." : nil
+            tab.failure = nil
+            if status >= 400 { fail(tab, "The server answered with an error (HTTP \(status)).", response.response.url) }
             if !response.canShowMIMEType {
                 fail(tab, response.response.url?.isFileURL == true ? "This kind of file (\(response.response.mimeType ?? "unknown")) can't be shown here."
-                    : "This address is a download (\(response.response.mimeType ?? "a file")), not a page. Use “Open in system browser” to download it.")
+                    : "This address is a download (\(response.response.mimeType ?? "a file")), not a page. Your default browser can download it.", response.response.url)
                 decisionHandler(.cancel)
                 return
             }
@@ -508,7 +577,7 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         if let tab = tabs.first(where: { $0.web === webView }) { tab.failure = nil; tab.pdf = nil }
-        if webView === currentWeb { notice.isHidden = true }
+        if webView === currentWeb { noticeRow.isHidden = true; lost.isHidden = true }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed(webView, error) }
@@ -519,19 +588,25 @@ final class BrowserPanel: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFiel
         // 102: frame load interrupted; 204: "Plug-in handled load", which WebKit reports for
         // media it plays itself: neither is a failure the user should see.
         if e.code == NSURLErrorCancelled || (e.domain == "WebKitErrorDomain" && (e.code == 102 || e.code == 204)) { return }
-        if let tab = tabs.first(where: { $0.web === w }) { fail(tab, "Couldn't load the page: \(e.localizedDescription)") }
+        if let tab = tabs.first(where: { $0.web === w }) { fail(tab, "Couldn't load the page: \(e.localizedDescription)", e.userInfo[NSURLErrorFailingURLErrorKey] as? URL) }
         refresh()
     }
 
-    private func fail(_ tab: BrowserTab, _ why: String) {
+    private func fail(_ tab: BrowserTab, _ why: String, _ u: URL? = nil) {
         tab.failure = why
-        if tab === currentTab { show(notice: why) }
+        tab.failed = u ?? tab.viewing ?? tab.url
+        if tab === currentTab { show(notice: why, tab.failed); refresh() }
     }
 
     /// Pages that open a new window (target=_blank) get a new tab.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let u = action.request.url, case .success(let ok) = BrowserAddress.parse(u.absoluteString) { newTab(ok) }
+        if let u = action.request.url {
+            switch BrowserAddress.parse(u.absoluteString) {
+            case .success(let ok): newTab(ok)
+            case .failure(let m): show(notice: m.message, u)
+            }
+        }
         return nil
     }
 

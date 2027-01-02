@@ -51,11 +51,11 @@ enum Deck {
         read(file).flatMap { page($0, file: file, mode: mode) }
     }
     static func page(_ deck: J, file: URL, mode: String, extra: J = [:]) -> Result<String, Kit.Failure> {
-        let dev = ProcessInfo.processInfo.environment["MIERU_DECK"]
-        guard let p = dev ?? Bundle.main.path(forResource: "deck", ofType: "html", inDirectory: "deck"), let html = try? String(contentsOfFile: p, encoding: .utf8) else {
+        guard let html = Creation.template("deck", threads: mode == "edit") else {
             return .failure(Kit.Failure(message: "This copy of Mieru does not include the slide editor."))
         }
         var boot: J = ["path": file.path, "dir": file.deletingLastPathComponent().path, "mode": mode, "deck": deck, "fixed": file.pathExtension.lowercased() == "pptx"]
+        if mode == "edit" { boot.merge(Creation.person) { $1 } }
         boot.merge(extra) { $1 }
         return .success(html.replacingOccurrences(of: "/*BOOT*/null", with: script(boot)))
     }
@@ -131,10 +131,10 @@ final class DeckBridge: NSObject, WKScriptMessageHandler {
         case "comment":
             save(m.str("json") ?? "", to: file, web)
             guard let k = m.obj("comment") else { return }
-            let fixed = file.pathExtension.lowercased() == "pptx", at = "slide id `\(k.str("slide") ?? "")`" + (k.str("element").map { ", element id `\($0)`" } ?? "")
-            DocView.onComment?(DocComment(file: file, title: m.str("title") ?? "", place: "Slide \(m.int("n") ?? 1)", quote: m.str("quote") ?? "", text: k.str("text") ?? "", context: fixed
-                ? "Make this change in the PowerPoint file (\(at))."
-                : "This is comment id `\(k.str("id") ?? "")` in the deck file's `comments` list (\(at)). Make the change in the deck file, then set `done: true` and a one-line `reply` on that comment. Don't mention ids to the user."))
+            let fixed = file.pathExtension.lowercased() == "pptx", id = k.str("id") ?? "", again = !k.objs("replies").isEmpty
+            let at = "on slide `\(k.str("slide") ?? "")`" + (k.str("element").map { ", element `\($0)`" } ?? "")
+            DocView.onComment?(DocComment(file: file, title: m.str("title") ?? "", place: "Slide \(m.int("n") ?? 1)", quote: m.str("quote") ?? "", text: m.str("text") ?? k.str("text") ?? "",
+                                          context: fixed ? "Make this change in the PowerPoint file (\(at))." : Creation.how(id, at, again: again), now: true, thread: fixed ? "" : id))
         case "data":
             let ref = m.str("ref") ?? ""
             disk.async {

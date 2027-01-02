@@ -231,6 +231,7 @@ final class Backend {
     func title(_ id: String) -> String {
         if let t = titles[id], !t.isEmpty { return t }
         if let h = hosts[id], let t = h.title, !t.isEmpty { return t }
+        if let t = options[id]?["first"] as? String { return t }
         if let m = disk[id] {
             if let t = m.str("title"), !t.isEmpty { return t }
             if let f = m.str("first_user_message"), !f.isEmpty { return String(f.prefix(80)) }
@@ -1555,6 +1556,8 @@ final class SessionHost {
     user asked for), use the mcp__mieru__browser_* tools: they drive Mieru's Browser panel while the user \
     watches your cursor. Ask the user before anything that buys, pays, sends, posts, deletes or signs in, \
     and let them type passwords and other secrets themselves. \
+    A command the user should run themselves goes alone in its own ```bash block, on one line, without a prompt \
+    sign or its output: it gets a Run button. \
     The user works in Mieru's window, not in a terminal: never tell them to run `ante` commands, open a \
     terminal, or start a new session to use something. Skills and MCP servers you add are reloaded by \
     Mieru within seconds and work in this same session; say they are ready. Point to Mieru's own controls \
@@ -1688,7 +1691,7 @@ final class SessionHost {
             }
             switch b.str("type") {
             case "text": text.append(b.str("text") ?? "")
-            case "context": text.append(UserText.hidden(b.str("text") ?? ""))
+            case "comment": text.append(UserText.comment(b))
             case "image":
                 guard let d = b.str("data").flatMap({ Data(base64Encoded: $0) }) else { continue }
                 let name = (b.str("name") ?? "image.png").replacingOccurrences(of: "/", with: "_")
@@ -1734,7 +1737,10 @@ final class SessionHost {
     /// A message is on its way but its turn has not started: the process must not be replaced now.
     private var starting: Bool { inputWaiting || Date().timeIntervalSince(sentAt) < 3 }
     private var stopOnStart = false
+    /// The comments this turn answers: what it says at its end goes into their threads.
+    private var threads: [J] = []
     private func run(_ text: String, skill: String? = nil, from: String? = nil) {
+        threads = UserText.comments(text)
         planRefused()       // another message instead of an answer to it
         teamFrom = from
         forRoom = from?.hasPrefix(Rooms.tag) == true && !Hooks.isKey(from)
@@ -1746,6 +1752,8 @@ final class SessionHost {
             self.sentAt = Date()
             let plan = text.hasPrefix(UserText.planLine + "\n") ? UserText.planLine + "\n" : "", rest = text.dropFirst(plan.count)
             let head = plan + self.news()
+            // Ante names a session by its first message as sent, and a comment is sent as data.
+            if rest.hasPrefix(UserText.commentOpen), let c = self.threads.first?.str("text"), self.backend.title(self.id).isEmpty { self.backend.setOption(self.id, "first", String(c.prefix(80))) }
             guard let k = skill else { self.send(["UserInput": head + rest]); return }
             // The skill's own name in front is not one of its arguments.
             let args = head + (rest.hasPrefix("/" + k) ? rest.dropFirst(k.count + 1).drop { $0 == " " } : rest)
@@ -1775,7 +1783,7 @@ final class SessionHost {
             queue[i]["text"] = t
         case "steer":
             let q = queue.remove(at: i)
-            if running { send(["Steer": q.str("text") ?? ""]) } else { run(queued: q) }
+            if running { threads += UserText.comments(q.str("text") ?? ""); send(["Steer": q.str("text") ?? ""]) } else { run(queued: q) }
         default: break
         }
         publishQueue()
@@ -1807,6 +1815,12 @@ final class SessionHost {
         backend.refreshMeta(id)
         set("sessionStats", ["turns": turns, "toolCalls": translator.toolCalls] as J)
         if tooManyPictures(reason) { return }
+        let commented = threads
+        threads = []
+        if reason.str("kind") == "completed", !translator.lastReply.isEmpty {
+            let name = Team.bot(session: id)?.name ?? "Mieru"
+            commented.forEach { Creation.answer($0, translator.lastReply, by: name) }
+        }
         if pendingModel { applyModel() }
         offered = false
         if let back = teamFrom {
@@ -1855,7 +1869,9 @@ final class SessionHost {
         DispatchQueue.main.async { [weak self] in
             guard let self = self, !self.running, !self.starting else { return }
             self.notice("This model takes only so many pictures in one conversation: the older ones were left out, and the work goes on.", error: false)
+            let commented = self.threads
             self.run("Continue.\n" + UserText.hidden("The last request failed only because the conversation held too many pictures. The older ones were taken out; look at one again if you need it. Go on with my last request where you stopped."), from: self.teamFrom)
+            self.threads = commented
         }
         return true
     }

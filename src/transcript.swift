@@ -406,7 +406,7 @@ final class TranscriptView: NSView {
               ((tv.delegate as? NSView) ?? tv).isDescendant(of: doc) else { return nil }
         let r = tv.selectedRange()
         guard r.length > 0, let lm = tv.layoutManager, let tc = tv.textContainer else { return nil }
-        let text = (tv.string as NSString).substring(with: r).trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = (tv.string as NSString).substring(with: r).replacingOccurrences(of: LinkField.mark, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
         let glyphs = lm.glyphRange(forCharacterRange: r, actualCharacterRange: nil)
         var box = lm.boundingRect(forGlyphRange: glyphs, in: tc)
@@ -745,7 +745,7 @@ final class RowView: NSView {
         let width = owner?.rowWidth ?? 780
         func lines() -> CGFloat { item.text.split(separator: "\n", omittingEmptySubsequences: false).reduce(0) { $0 + max(1, ceil(CGFloat($1.utf16.count) * 7.2 / width)) } }
         switch item.kind {
-        case .user: return lines() * 18 + 52
+        case .user: return lines() * 18 + 52 + CGFloat(item.attachments.filter { $0.str("block") == "comment" }.count) * 124
         case .text: return lines() * 18 + 30
         case .notice, .compaction, .error: return 42
         default: return 20
@@ -1039,7 +1039,12 @@ final class RowView: NSView {
         column.alignment = .trailing
         column.spacing = 6
         let images = it.attachments.filter { $0.str("block") == "image" }
-        let files = it.attachments.filter { $0.str("block") != "image" }
+        let comments = it.attachments.filter { $0.str("block") == "comment" }
+        let files = it.attachments.filter { !["image", "comment"].contains($0.str("block")) }
+        for c in comments {
+            column.addArrangedSubview(CommentCard(c, width: min(400, max(200, (owner?.rowWidth ?? 780) - 80))) { [weak self] p in self?.owner?.onOpenPath?(p) })
+        }
+        let said = (comments.compactMap { $0.str("text") } + [it.text]).filter { !$0.isEmpty }.joined(separator: "\n\n")
         if !images.isEmpty {
             let row = hstack(images.prefix(4).map { a -> NSView in
                 let t = AttachmentThumb(a)
@@ -1093,7 +1098,7 @@ final class RowView: NSView {
             }
         }
         // Underneath: when it was sent, Copy and Fork.
-        let copy = ActionButton("", symbol: "doc.on.doc", size: 11) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(it.text, forType: .string) }
+        let copy = ActionButton("", symbol: "doc.on.doc", size: 11) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(said, forType: .string) }
         copy.toolTip = "Copy"
         let fork = ActionButton("", symbol: "arrow.triangle.branch", size: 11) { [weak self] in self?.owner?.onFork?(it) }
         fork.toolTip = "Fork from here"
@@ -1102,6 +1107,7 @@ final class RowView: NSView {
         pinButton.toolTip = pinned ? "Unpin chapter" : "Pin as a chapter"
         let edit = ActionButton("", symbol: "pencil", size: 11) { [weak self] in self?.edit(it.text) }
         edit.toolTip = "Edit and send again"
+        edit.isHidden = it.text.isEmpty && !comments.isEmpty
         let rewind = ActionButton("", symbol: "arrow.uturn.backward", size: 11) { [weak self] in self?.owner?.onRewind?(it) }
         rewind.toolTip = "Rewind: remove this message and what came after"
         var meta: [NSView] = []
@@ -1111,7 +1117,7 @@ final class RowView: NSView {
         // Not yet in the session (still on its way) or being edited: nothing to act on.
         if editing == nil, !it.live {
             let row = hstack(meta, spacing: 2)
-            if it.line != nil { row.setHuggingPriority(.required, for: .horizontal) }
+            if it.line != nil || !comments.isEmpty { row.setHuggingPriority(.required, for: .horizontal) }
             column.addArrangedSubview(row)
         }
         column.translatesAutoresizingMaskIntoConstraints = false
@@ -1305,8 +1311,10 @@ final class RowView: NSView {
             let label = (m.string as NSString).substring(with: match.range(at: 1))
             let target = (m.string as NSString).substring(with: match.range(at: 2))
             var attrs = m.attributes(at: match.range.location, effectiveRange: nil)
-            if target.contains("://") {
-                attrs[.link] = URL(string: target) as Any
+            if target.range(of: "^[A-Za-z][A-Za-z0-9+.-]*://|^(mailto|tel):", options: .regularExpression) != nil {
+                guard let u = URL(string: target) else { continue }
+                if !u.isFileURL { m.replaceCharacters(in: match.range, with: LinkField.web(label, u, attrs)); continue }
+                attrs[.link] = u
             } else {
                 // A path relative to the workspace (out/video.mp4), ~/…, or absolute.
                 var path = target.replacingOccurrences(of: "#L[0-9-L]+$", with: "", options: .regularExpression)
@@ -1321,10 +1329,10 @@ final class RowView: NSView {
             m.replaceCharacters(in: match.range, with: NSAttributedString(string: label, attributes: attrs))
         }
         let bare = try! NSRegularExpression(pattern: "https?://[^\\s<>()\\[\\]\"'`]+[^\\s<>()\\[\\]\"'`.,;:!?]")
-        for match in bare.matches(in: m.string, range: NSRange(location: 0, length: m.length)) {
-            guard m.attribute(.link, at: match.range.location, effectiveRange: nil) == nil,
-                  let u = URL(string: (m.string as NSString).substring(with: match.range)) else { continue }
-            m.addAttributes(LinkField.style.merging([.link: u]) { a, _ in a }, range: match.range)
+        for match in bare.matches(in: m.string, range: NSRange(location: 0, length: m.length)).reversed() {
+            let text = (m.string as NSString).substring(with: match.range)
+            guard m.attribute(.link, at: match.range.location, effectiveRange: nil) == nil, let u = URL(string: text) else { continue }
+            m.replaceCharacters(in: match.range, with: LinkField.web(text, u, m.attributes(at: match.range.location, effectiveRange: nil)))
         }
         return m
     }
@@ -1645,6 +1653,45 @@ final class AttachmentThumb: NSView {
         }
         return nil
     }
+}
+
+/// A comment sent from a document: what it was made on, its words, and the way back to it.
+final class CommentCard: NSView {
+    init(_ c: J, width: CGFloat, open: @escaping (String) -> Void) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        let file = c.str("file") ?? "", thread = c.str("thread") ?? ""
+        let head = ActionButton("Comment on “\(c.str("title") ?? (file as NSString).lastPathComponent)” sent to Mieru", symbol: "bubble.left", size: 12.5) { open(file) }
+        head.font = .systemFont(ofSize: 12.5)
+        head.cell?.lineBreakMode = .byTruncatingTail
+        head.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        head.toolTip = "Open the document"
+        let text = selectable(plain(c.str("text") ?? "", size: 14))
+        text.preferredMaxLayoutWidth = width - 28
+        let foot = ActionButton(thread.isEmpty ? "Open document" : "View thread", size: 12.5, tint: Theme.ink) { open(thread.isEmpty ? file : "thread:\(thread):\(file)") }
+        foot.title += "  "
+        foot.image = symbol("chevron.right", "", size: 10)
+        foot.imagePosition = .imageTrailing
+        foot.imageHugsTitle = true
+        let place = makeLabel(thread.isEmpty ? c.str("place") ?? "" : "", size: 12, color: Theme.inkSoft)
+        place.lineBreakMode = .byTruncatingTail
+        place.toolTip = c.str("quote")
+        place.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let line = FillView(Theme.hairline, radius: 0)
+        line.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        let card = FillView(Theme.bubble, radius: 14, border: Theme.hairline), rows = vstack([], spacing: 0)
+        func add(_ v: NSView, _ i: NSEdgeInsets) { let box = NSView(); pin(v, in: box, i); addFull(box, to: rows) }
+        let more = NSImageView(image: symbol("chevron.right", "", size: 10))
+        more.contentTintColor = Theme.inkSoft
+        add(hstack([head, NSView(), more], spacing: 4), NSEdgeInsets(top: 9, left: 7, bottom: 5, right: 16))
+        add(text, NSEdgeInsets(top: 0, left: 14, bottom: 11, right: 14))
+        addFull(line, to: rows)
+        add(hstack([place, NSView(), foot], spacing: 8), NSEdgeInsets(top: 5, left: 14, bottom: 6, right: 8))
+        pin(rows, in: card)
+        pin(card, in: self)
+        widthAnchor.constraint(equalToConstant: width).isActive = true
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
 }
 
 /// One presented file: what it is at a glance, its name and its kind. A click opens it; the
